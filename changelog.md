@@ -1,4 +1,4 @@
-# Unreleased — user-visible changes
+# 0.6.5 — user-visible changes
 
 ## Breaking: the spine moves from `sys.inputs.rheo-context` to `sys.inputs.rheo-spine`
 
