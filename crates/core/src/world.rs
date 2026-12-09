@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::config::RESERVED_INPUT_KEY;
+use crate::config::{RESERVED_INPUT_KEY, RESERVED_VERSION_INPUT_KEY};
 use crate::diagnostics::DiagnosticReport;
 use crate::keyed_store::KeyedStore;
 use crate::packages::PackageResolver;
@@ -50,7 +50,7 @@ use typst_library::visualize::ImageElem;
 /// spike found `json.encode`/`json(bytes(..))` silently turns a `datetime`
 /// into its `repr()` string form, so neither is ever JSON-encoded.
 ///
-/// `rheo-context` and the stores are inserted LAST, so none can be displaced
+/// `rheo-version` is always seeded, context or not. `rheo-context` and the stores are inserted LAST, so none can be displaced
 /// by a user key even if a caller of this library bypasses the CLI's own
 /// rejection of rheo's reserved keys.
 fn build_inputs(
@@ -59,11 +59,18 @@ fn build_inputs(
     stores: &[&KeyedStore],
 ) -> Dict {
     let mut dict = Dict::new();
-    let reserved =
-        |key: &str| key == RESERVED_INPUT_KEY || stores.iter().any(|s| s.kind().input_key == key);
+    let reserved = |key: &str| {
+        key == RESERVED_INPUT_KEY
+            || key == RESERVED_VERSION_INPUT_KEY
+            || stores.iter().any(|s| s.kind().input_key == key)
+    };
     for (key, value) in user_inputs.iter().filter(|(k, _)| !reserved(k)) {
         dict.insert(key.as_str().into(), Value::Str(value.as_str().into()));
     }
+    dict.insert(
+        RESERVED_VERSION_INPUT_KEY.into(),
+        Value::Str(env!("CARGO_PKG_VERSION").into()),
+    );
     if let Some(ctx) = rheo_context {
         dict.insert(RESERVED_INPUT_KEY.into(), ctx.to_value());
     }
@@ -954,6 +961,12 @@ mod tests {
         let empty = build_inputs(None, &HashMap::new(), &[&KeyedStore::ligaments(None)]);
         assert!(!empty.contains("rheo-context"));
         assert!(!empty.contains("rheo-target"));
+        for d in [&dict, &empty] {
+            assert_eq!(
+                d.at("rheo-version".into(), None).unwrap(),
+                Value::Str(env!("CARGO_PKG_VERSION").into())
+            );
+        }
     }
 
     /// A `datetime` attach value stays a real `datetime` through the store —
@@ -1140,7 +1153,8 @@ mod tests {
             epilogue: String::new(),
         };
         let main = format!(
-            r#"#assert(("rheo-context" in sys.inputs) == {seeded})
+            r#"#assert("rheo-version" in sys.inputs)
+#assert(("rheo-context" in sys.inputs) == {seeded})
 #assert(("rheo-spine" in sys.inputs) == {seeded})
 #assert(_rheo-ctx.ext == "html")
 #assert(_rheo-handles() == ("p0", "p1"))

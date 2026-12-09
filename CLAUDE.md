@@ -173,12 +173,14 @@ This is #rheo-context().handle of #rheo-context().spine-flat.len() pages.
 **Detecting a rheo build (for a friendly native-Typst error).** rheo also seeds `sys.inputs` with a `rheo-context` key (a plain **data dict**, not a function) carrying the file-independent context (`target`/`ext`; the spine is on `sys.inputs.rheo-spine`). Because `sys.inputs` is global to the whole bundle compile, it does **not** carry the per-file `handle` — that comes from calling the per-vertebra `rheo-context()`. A package (or author) uses `sys.inputs` to detect a rheo build and turn native-Typst compilation into a friendly message:
 
 ```typst
-#show: template.with(ctx: if "rheo-context" in sys.inputs { rheo-context() } else {
+#show: template.with(ctx: if "rheo-version" in sys.inputs { rheo-context() } else {
   panic("This document must be compiled with Rheo — https://rheo.ohrg.org")
 })
 ```
 
-A package needing only the shared spine can read `sys.inputs.rheo-spine.get("spine")` (or `"spine-flat"`) directly and never call the per-file `rheo-context()`; to also run on an older rheo it falls back to `sys.inputs.rheo-context.spine` when `rheo-spine` is absent. A project seeds its own `sys.inputs` keys via a `rheo.toml` `[inputs]` table and `--input KEY=VALUE` (values always strings; `rheo-context`, `rheo-spine` and `rheo-ligaments` reserved), which is how a build script parameterises a compile — see `docs/contract.md`'s "Project-supplied `sys.inputs`". (`rheo migrate` rewrites the old bare `rheo-context` binding to the `rheo-context()` call form.)
+Detect with `"rheo-version"`, not `"rheo-context"`: it is a top-level string key rheo seeds in every world, including `rheo lsp`, which can pass tinymist only string inputs and so omits `rheo-context`.
+
+A package needing only the shared spine can read `sys.inputs.rheo-spine.get("spine")` (or `"spine-flat"`) directly and never call the per-file `rheo-context()`; to also run on an older rheo it falls back to `sys.inputs.rheo-context.spine` when `rheo-spine` is absent. A project seeds its own `sys.inputs` keys via a `rheo.toml` `[inputs]` table and `--input KEY=VALUE` (values always strings; `rheo-version`, `rheo-context`, `rheo-spine` and `rheo-ligaments` reserved), which is how a build script parameterises a compile — see `docs/contract.md`'s "Project-supplied `sys.inputs`". (`rheo migrate` rewrites the old bare `rheo-context` binding to the `rheo-context()` call form.)
 
 **Output format.** rheo injects a `target()` polyfill into every file so Typst's own `target()` returns the output format (`"epub"`/`"html"`, or native `"paged"` for PDF), returning the format directly (the name is baked into the injected `#let target() = "<format>"`, so it captures nothing). Authored files should detect the format with `target()` (e.g. `target() == "epub"`); it is the only per-file API. The `sys.inputs.rheo-context.target` key stays for other readers and is the same value for every vertebra but is not in scope where the polyfill isn't (it is global, so reachable via `sys.inputs`). The older `sys.inputs.rheo-target` key has been **removed**.
 
