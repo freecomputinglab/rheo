@@ -2636,11 +2636,13 @@ dependencies = [
  "rheo-epub",
  "rheo-html",
  "rheo-pdf",
+ "serde_json",
  "tempfile",
  "toml 1.1.2+spec-1.1.0",
  "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "typst",
  "typst-syntax",
  "walkdir",
 ]

@@ -17,6 +17,7 @@ pub mod logging;
 
 mod diagnostics;
 mod events;
+mod lsp;
 mod migrate;
 mod reporter;
 
@@ -101,6 +102,7 @@ fn build_cli(plugins: &[Box<dyn FormatPlugin>]) -> Command {
         .subcommand(build_clean_command())
         .subcommand(build_init_command())
         .subcommand(build_migrate_command())
+        .subcommand(build_lsp_command())
         .subcommand_required(true)
         .arg_required_else_help(true)
 }
@@ -371,6 +373,10 @@ fn build_init_command() -> Command {
                 .index(1)
                 .help("Path to the new project directory"),
         )
+}
+
+fn build_lsp_command() -> Command {
+    Command::new("lsp").about("Run the rheo language server (proxies tinymist) on stdio")
 }
 
 fn build_migrate_command() -> Command {
@@ -677,6 +683,7 @@ pub fn run() -> Result<()> {
         Some(("watch", sub)) => run_watch(sub, plugins),
         Some(("clean", sub)) => run_clean(sub),
         Some(("migrate", sub)) => run_migrate(sub),
+        Some(("lsp", _)) => lsp::run(),
         Some(("init", sub)) => {
             let path = PathBuf::from(
                 sub.get_one::<String>(arg::PATH)
