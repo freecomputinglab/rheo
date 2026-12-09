@@ -6,7 +6,7 @@
 
 use rheo_core::diagnostics::report::{DiagnosticReport, Severity, SourceFile};
 use rheo_core::labels::LabelIndex;
-use rheo_core::{Buffers, Build};
+use rheo_core::{Buffers, Build, CheckSession};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -38,10 +38,12 @@ pub struct Checked {
 
 /// One prepared project build, checked on a worker thread. A request made
 /// while a check runs replaces any already waiting, and the running check's
-/// now-stale result is discarded; results go to `done`.
+/// now-stale result is discarded; results go to `done`. Each check
+/// recompiles only what changed since the one before, which `session` keeps.
 pub struct ProjectChecker {
     build: Arc<Build>,
     root: PathBuf,
+    session: Arc<Mutex<CheckSession>>,
     queue: Arc<Mutex<Queue>>,
     done: Sender<Checked>,
 }
@@ -58,6 +60,7 @@ impl ProjectChecker {
         Self {
             root: build.project().root.clone(),
             build,
+            session: Arc::default(),
             queue: Arc::default(),
             done,
         }
@@ -74,15 +77,21 @@ impl ProjectChecker {
         drop(queue);
         let (build, root) = (self.build.clone(), self.root.clone());
         let (queue, done) = (self.queue.clone(), self.done.clone());
+        let session = self.session.clone();
         thread::spawn(move || {
             let mut request = request;
             loop {
                 // A panicking check must still clear `running`, or no later
                 // check would ever start.
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    Self::run(&build, &root, &request)
+                    let mut session = session.lock().unwrap_or_else(|e| e.into_inner());
+                    Self::run(&build, &root, &mut session, &request)
                 }))
-                .unwrap_or_else(|_| Self::panicked(&request));
+                .unwrap_or_else(|_| {
+                    // Whatever state the panic left is not one to narrow from.
+                    *session.lock().unwrap_or_else(|e| e.into_inner()) = CheckSession::default();
+                    Self::panicked(&request)
+                });
                 let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
                 match queue.next.take() {
                     Some(next) => request = next,
@@ -111,9 +120,14 @@ impl ProjectChecker {
         }
     }
 
-    fn run(build: &Build, root: &Path, request: &CheckRequest) -> Checked {
+    fn run(
+        build: &Build,
+        root: &Path,
+        session: &mut CheckSession,
+        request: &CheckRequest,
+    ) -> Checked {
         let started = Instant::now();
-        let checked = match build.check(&request.buffers) {
+        let checked = match build.check_in(session, &request.buffers) {
             Ok((report, labels)) => {
                 let failed = report
                     .diagnostics()
@@ -136,6 +150,7 @@ impl ProjectChecker {
         let count: usize = checked.diagnostics.values().map(Vec::len).sum();
         info!(
             elapsed_ms = started.elapsed().as_millis() as u64,
+            path = ?session.last(),
             "checked the project, finding {count} problems"
         );
         checked

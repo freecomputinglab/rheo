@@ -7,6 +7,7 @@
 
 use crate::assets::AssetResolver;
 use crate::buffers::Buffers;
+use crate::check_session::{Baseline, CheckPath, CheckSession, Stamps};
 use crate::compile::export_bundle;
 use crate::config::{NarrowMode, PluginSection};
 use crate::diagnostics::DiagnosticReport;
@@ -225,14 +226,14 @@ impl RebuildPath {
 /// attaches nobody binds narrows; one that others bind narrows only once its
 /// last edit is known to have left its attaches unchanged.
 #[derive(Debug, Default)]
-struct AutoNarrow {
+pub(crate) struct AutoNarrow {
     last_edit_changed_attaches: HashMap<Handle, bool>,
 }
 
 impl AutoNarrow {
     /// The full-rebuild reason naming one changed page that may not narrow,
     /// or `None` when every page in `changed` may.
-    fn blocker(&self, changed: &HashSet<Handle>, cached: &Ligaments) -> Option<String> {
+    pub(crate) fn blocker(&self, changed: &HashSet<Handle>, cached: &Ligaments) -> Option<String> {
         changed.iter().find_map(|h| {
             let keys = &cached.per_page.get(h)?.attaches;
             let binders = cached
@@ -255,7 +256,12 @@ impl AutoNarrow {
 
     /// Remember, per page in `changed`, whether its attaches moved between
     /// `before` and `after` this rebuild.
-    fn record(&mut self, changed: &HashSet<Handle>, before: &Ligaments, after: &Ligaments) {
+    pub(crate) fn record(
+        &mut self,
+        changed: &HashSet<Handle>,
+        before: &Ligaments,
+        after: &Ligaments,
+    ) {
         let attaches = |lig: &Ligaments, h| {
             lig.per_page
                 .get(h)
@@ -291,6 +297,31 @@ enum NarrowOutcome {
         pruned: Vec<String>,
     },
     ThresholdExceeded(String),
+}
+
+/// What [`Build::chase`] runs per round: compile the handles against the
+/// ligament cache, returning what they harvested, or `None` if that failed.
+type ChaseRound<'a> = dyn FnMut(&HashSet<Handle>, &Ligaments) -> Result<Option<Ligaments>> + 'a;
+
+/// How [`Build::chase`] ended.
+enum Chase {
+    /// No round found a new dependent: the rounds run, every handle compiled
+    /// in order, and the final ligament cache.
+    Settled {
+        rounds: usize,
+        order: Vec<Handle>,
+        ligaments: Ligaments,
+    },
+    /// A round's dependents crossed the threshold or the rounds never settled.
+    Exceeded(String),
+    /// A round's compile failed, leaving nothing to chase from.
+    Aborted,
+}
+
+/// One narrowed compile of a check; see [`Build::check_round`].
+struct CheckRound {
+    report: DiagnosticReport,
+    compiled: Option<(LabelIndex, Ligaments)>,
 }
 
 /// The result of [`Build::compile_spine`]: the built spine, the compiled
@@ -532,6 +563,7 @@ impl LspSession {
             &self.resolver,
             true,
             buffers,
+            self.build.incoming_ligaments.lock().clone(),
         )
     }
 }
@@ -1074,46 +1106,234 @@ impl Build {
     /// Every diagnostic and label a compile of the project reports, with
     /// `buffers` read in place of the files they name; a compile that fails
     /// has no labels. Compiles one format (HTML when selected, else the
-    /// first) and writes nothing.
+    /// first) in full and writes nothing.
     pub fn check(&self, buffers: &Buffers) -> Result<(DiagnosticReport, LabelIndex)> {
+        self.check_in(&mut CheckSession::default(), buffers)
+    }
+
+    /// [`Build::check`], recompiling only the pages `buffers` and the files on
+    /// disk changed since `session`'s last check, plus their ligament
+    /// dependents, the way a `watch` rebuild narrows; the rest of the result
+    /// is the last check's. Compiles in full when there is no previous
+    /// check, when narrowing is off, or when the change reaches more than
+    /// pages (`rheo.toml`, the prelude, marrow, the set of pages).
+    pub fn check_in(
+        &self,
+        session: &mut CheckSession,
+        buffers: &Buffers,
+    ) -> Result<(DiagnosticReport, LabelIndex)> {
         let plugin = self
             .plugins
             .iter()
             .find(|p| p.name() == "html")
             .or_else(|| self.plugins.first())
             .ok_or_else(|| RheoError::project_config("no format is selected for this build"))?;
-        let (world, spine) = self.plugin_world(plugin.as_ref(), false, buffers)?;
+        let plugin = plugin.as_ref();
+        let stamps = Stamps::of(
+            self.project
+                .current_typ_files()?
+                .into_iter()
+                .chain(self.project.config_path.clone()),
+        );
+        let (prepared, resolver) = self.prepare_plugin(plugin, buffers)?;
         let content_dir = resolve_effective_content_dir(&self.project);
         let content_dir = content_dir
             .strip_prefix(&self.project.root)
             .unwrap_or(&content_dir);
-        // A failed compile's errors are already in the world's report.
-        let labels = world
-            .compile_bundle()
-            .map(|bundle| LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir))
-            .unwrap_or_default();
-        Ok((world.take_diagnostics(), labels))
-    }
 
-    /// The world `plugin`'s whole spine compiles in, and that spine, prepared
-    /// from scratch and single-pass, so its context never carries title
-    /// overrides.
-    fn plugin_world(
-        &self,
-        plugin: &dyn FormatPlugin,
-        inline_context: bool,
-        buffers: &Buffers,
-    ) -> Result<(RheoWorld, VirtualSpine)> {
-        let (prepared, resolver) = self.prepare_plugin(plugin, buffers)?;
+        if let Some(done) = self.check_narrowed(
+            plugin,
+            session,
+            &prepared.virtual_spine,
+            &resolver,
+            (buffers, stamps.clone()),
+        )? {
+            return Ok(done);
+        }
+
         let world = self.bundle_world(
             plugin,
             &prepared.moulded,
             prepared.global_context(&HashMap::new()),
             &resolver,
-            inline_context,
+            false,
             buffers,
+            None,
         )?;
-        Ok((world, prepared.virtual_spine))
+        let spine = &prepared.virtual_spine;
+        let handles: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
+        // A failed compile's errors are already in the world's report.
+        let compiled = world.compile_bundle().ok().map(|bundle| {
+            let labels = LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir);
+            (labels, Self::harvest(&bundle, &handles).ligaments)
+        });
+        let report = world.take_diagnostics();
+        let labels = compiled.as_ref().map(|(labels, _)| labels.clone());
+        session.baseline = compiled.map(|(labels, ligaments)| Baseline {
+            buffers: buffers.clone(),
+            stamps,
+            handles,
+            ligaments,
+            labels,
+            report: report.clone(),
+        });
+        Ok((report, labels.unwrap_or_default()))
+    }
+
+    /// [`Build::check_in`]'s narrowed path: `None` when it declines, naming
+    /// why in `session`.
+    fn check_narrowed(
+        &self,
+        plugin: &dyn FormatPlugin,
+        session: &mut CheckSession,
+        spine: &VirtualSpine,
+        resolver: &Arc<crate::packages::PackageResolver>,
+        (buffers, stamps): (&Buffers, Stamps),
+    ) -> Result<Option<(DiagnosticReport, LabelIndex)>> {
+        let mut decline = |reason: &str| {
+            debug!(reason, "checking the whole project");
+            session.last = CheckPath::Full(reason.to_string());
+            Ok(None)
+        };
+        let Some(mut base) = session.baseline.take() else {
+            return decline("no previous check to narrow from");
+        };
+        if plugin.assembles_whole_spine() {
+            return decline("the format assembles the whole spine into one file");
+        }
+        let handles: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
+        if handles != base.handles {
+            return decline("the set of pages changed");
+        }
+        let changed_files = base.changed_files(buffers, &stamps);
+        if changed_files.is_empty() {
+            base.buffers = buffers.clone();
+            base.stamps = stamps;
+            let done = (base.report.clone(), base.labels.clone());
+            session.baseline = Some(base);
+            session.last = CheckPath::Unchanged;
+            return Ok(Some(done));
+        }
+        let changed = match Self::dispatch_decision(
+            spine,
+            &changed_files,
+            &self.project.root,
+            true,
+            self.project.config.narrowed_rebuilds_enabled(),
+        ) {
+            RebuildDecision::Narrow(changed) => changed,
+            RebuildDecision::Full(reason) => return decline(&reason),
+        };
+        if self.project.config.narrow_mode() == NarrowMode::Auto
+            && let Some(reason) = session.auto.blocker(&changed, &base.ligaments)
+        {
+            return decline(&reason);
+        }
+
+        let (mut report, mut labels) = (base.report.clone(), base.labels.clone());
+        let files = |handles: &HashSet<Handle>| -> HashSet<String> {
+            spine
+                .vertebrae
+                .iter()
+                .filter(|v| handles.contains(&v.handle))
+                .map(|v| v.rel_path.clone())
+                .collect()
+        };
+        let chased = self.chase(
+            spine.vertebrae.len(),
+            &changed,
+            base.ligaments.clone(),
+            &mut |round, cached| {
+                let fresh = self.check_round(plugin, spine, round, cached, resolver, buffers)?;
+                let files = files(round);
+                report = report.replaced_by(fresh.report, &files);
+                Ok(fresh.compiled.map(|(round_labels, ligaments)| {
+                    labels = labels.replaced_by(round_labels, round, &files);
+                    ligaments
+                }))
+            },
+            &mut |_| {},
+        )?;
+        let (path, ligaments) = match chased {
+            Chase::Exceeded(reason) => return decline(&reason),
+            Chase::Settled {
+                rounds,
+                order,
+                ligaments,
+            } => {
+                session.auto.record(&changed, &base.ligaments, &ligaments);
+                (
+                    CheckPath::Narrowed {
+                        rounds,
+                        handles: order,
+                    },
+                    ligaments,
+                )
+            }
+            Chase::Aborted => (
+                CheckPath::Narrowed {
+                    rounds: 1,
+                    handles: changed.iter().cloned().collect(),
+                },
+                base.ligaments,
+            ),
+        };
+        let done = (
+            report.clone(),
+            if report.has_errors() {
+                LabelIndex::default()
+            } else {
+                labels.clone()
+            },
+        );
+        session.baseline = Some(Baseline {
+            buffers: buffers.clone(),
+            stamps,
+            handles,
+            ligaments,
+            labels,
+            report,
+        });
+        session.last = path;
+        Ok(Some(done))
+    }
+
+    /// One compile of only `subset`, for a check: its diagnostics, and when
+    /// it succeeded its labels and harvested ligaments.
+    fn check_round(
+        &self,
+        plugin: &dyn FormatPlugin,
+        spine: &VirtualSpine,
+        subset: &HashSet<Handle>,
+        cached: &Ligaments,
+        resolver: &Arc<crate::packages::PackageResolver>,
+        buffers: &Buffers,
+    ) -> Result<CheckRound> {
+        let (moulded, context) = self.subset_inputs(plugin, spine, subset);
+        let world = self.bundle_world(
+            plugin,
+            &moulded,
+            context,
+            resolver,
+            false,
+            buffers,
+            Some(cached.clone()),
+        )?;
+        let content_dir = resolve_effective_content_dir(&self.project);
+        let content_dir = content_dir
+            .strip_prefix(&self.project.root)
+            .unwrap_or(&content_dir);
+        let known: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
+        let compiled = world.compile_bundle().ok().map(|bundle| {
+            (
+                LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir),
+                Self::harvest(&bundle, &known).ligaments,
+            )
+        });
+        Ok(CheckRound {
+            report: world.take_diagnostics(),
+            compiled,
+        })
     }
 
     /// Packages and the prepared single-pass spine for `plugin`: everything
@@ -1397,6 +1617,7 @@ impl Build {
 
     /// The world `plugin` compiles `moulded` in, its context seeded onto
     /// `sys.inputs` or, with `inline_context`, written into the served text.
+    #[allow(clippy::too_many_arguments)]
     fn bundle_world(
         &self,
         plugin: &dyn FormatPlugin,
@@ -1405,6 +1626,7 @@ impl Build {
         resolver: &Arc<crate::packages::PackageResolver>,
         inline_context: bool,
         buffers: &Buffers,
+        ligaments: Option<Ligaments>,
     ) -> Result<RheoWorld> {
         RheoWorld::new_for_bundle(
             &self.project.root,
@@ -1418,7 +1640,7 @@ impl Build {
                 fonts: Some(self.fonts()),
                 user_inputs: self.inputs.clone(),
                 packages: Some(Arc::clone(resolver)),
-                ligaments: self.incoming_ligaments.lock().clone(),
+                ligaments,
                 image_assets: plugin.name() == "html"
                     && self
                         .project
@@ -1449,6 +1671,7 @@ impl Build {
             resolver,
             false,
             &Buffers::default(),
+            self.incoming_ligaments.lock().clone(),
         )?;
         self.enable_typst_instrumentation();
         // Drained whether or not the compile succeeded: a failed pass's
@@ -2474,13 +2697,11 @@ impl Build {
         RebuildDecision::Narrow(handles)
     }
 
-    /// Run one plugin's narrowed-compile fixpoint loop (decisions 4-6):
-    /// compile the changed handles, harvest, diff attaches against the
-    /// cached ligaments to find which bound keys moved, compile the
-    /// dependents, repeat until a round finds nothing new. Returns the
-    /// total round count and every handle recompiled across every round on
-    /// success, or a fallback reason (decision 6's threshold) that aborts
-    /// the WHOLE rebuild to a full one.
+    /// Run one plugin's narrowed-compile fixpoint loop (decisions 4-6): see
+    /// [`Build::chase`]. Each round compiles its handles and writes their
+    /// outputs. Returns the total round count and every handle recompiled
+    /// across every round on success, or a fallback reason (decision 6's
+    /// threshold) that aborts the WHOLE rebuild to a full one.
     #[allow(clippy::too_many_arguments)]
     fn narrow_one_plugin(
         &self,
@@ -2491,25 +2712,103 @@ impl Build {
         package_resolver: &Arc<crate::packages::PackageResolver>,
         on_round: &mut dyn FnMut(&[String]),
     ) -> Result<NarrowOutcome> {
-        let total_vertebrae = virtual_spine.vertebrae.len();
-        let threshold = (total_vertebrae as f64 * NARROWED_REBUILD_DEPENDENT_FRACTION)
-            .floor()
-            .max(1.0);
-
         let equation_style = Self::existing_equation_style(plugin, ctx, virtual_spine);
-        let mut cached = self.ligaments();
-        let mut round_handles = changed.clone();
-        let mut seen: HashSet<Handle> = HashSet::new();
-        let mut order: Vec<Handle> = Vec::new();
-        let mut rounds = 0usize;
         let mut written: Vec<String> = Vec::new();
         let mut emitted_pages: HashSet<String> = HashSet::new();
         let mut minted: MintOwners = MintOwners::new();
 
+        let chased = self.chase(
+            virtual_spine.vertebrae.len(),
+            changed,
+            self.ligaments(),
+            &mut |round_handles, cached| {
+                self.begin_rebuild_timings(false);
+                let (
+                    pass,
+                    Harvest {
+                        ligaments: harvested,
+                        mint_owners,
+                    },
+                ) = self.compile_bundle_subset(
+                    plugin,
+                    virtual_spine,
+                    round_handles,
+                    cached.clone(),
+                    package_resolver,
+                )?;
+                minted.extend(mint_owners);
+
+                let (this_round_written, this_round_pages) = self.write_subset_outputs(
+                    plugin,
+                    ctx,
+                    virtual_spine,
+                    pass,
+                    equation_style.as_deref(),
+                )?;
+                // Every round, not only at the fixpoint: a later round's
+                // `ThresholdExceeded` falls back to a full run, which must still
+                // prune what this round wrote.
+                self.written_pages
+                    .lock()
+                    .entry(plugin.name().to_string())
+                    .or_default()
+                    .extend(this_round_pages.iter().cloned());
+                emitted_pages.extend(this_round_pages);
+                for path in &this_round_written {
+                    if !written.contains(path) {
+                        written.push(path.clone());
+                    }
+                }
+                on_round(&this_round_written);
+                Ok(Some(harvested))
+            },
+            &mut |cached| *self.ligaments.lock() = cached.clone(),
+        )?;
+
+        Ok(match chased {
+            Chase::Settled { rounds, order, .. } => {
+                let seen: HashSet<Handle> = order.iter().cloned().collect();
+                let pruned = self.prune_narrowed(plugin, ctx, &seen, &emitted_pages, minted);
+                NarrowOutcome::Fixpoint {
+                    rounds,
+                    handles: order,
+                    written,
+                    pruned,
+                }
+            }
+            Chase::Exceeded(reason) => NarrowOutcome::ThresholdExceeded(reason),
+            Chase::Aborted => unreachable!("a writing round never aborts"),
+        })
+    }
+
+    /// The narrowed fixpoint: `round` compiles a set of handles against the
+    /// ligament cache and returns what they harvested, `None` when the
+    /// compile failed and the chase must stop. The attaches that moved
+    /// between the cache and the harvest name the keys whose binders are the
+    /// next round's handles, until a round finds nothing new. `store` sees
+    /// the cache after every round. `total_vertebrae` sets decision 6's
+    /// threshold.
+    fn chase(
+        &self,
+        total_vertebrae: usize,
+        changed: &HashSet<Handle>,
+        mut cached: Ligaments,
+        round: &mut ChaseRound<'_>,
+        store: &mut dyn FnMut(&Ligaments),
+    ) -> Result<Chase> {
+        let threshold = (total_vertebrae as f64 * NARROWED_REBUILD_DEPENDENT_FRACTION)
+            .floor()
+            .max(1.0);
+
+        let mut round_handles = changed.clone();
+        let mut seen: HashSet<Handle> = HashSet::new();
+        let mut order: Vec<Handle> = Vec::new();
+        let mut rounds = 0usize;
+
         loop {
             rounds += 1;
             if rounds > NARROWED_REBUILD_MAX_ROUNDS {
-                return Ok(NarrowOutcome::ThresholdExceeded(format!(
+                return Ok(Chase::Exceeded(format!(
                     "narrowed rebuild did not settle within {NARROWED_REBUILD_MAX_ROUNDS} rounds"
                 )));
             }
@@ -2519,44 +2818,9 @@ impl Build {
                 }
             }
 
-            self.begin_rebuild_timings(false);
-            let (
-                pass,
-                Harvest {
-                    ligaments: harvested,
-                    mint_owners,
-                },
-            ) = self.compile_bundle_subset(
-                plugin,
-                virtual_spine,
-                &round_handles,
-                cached.clone(),
-                package_resolver,
-            )?;
-            minted.extend(mint_owners);
-
-            let (this_round_written, this_round_pages) = self.write_subset_outputs(
-                plugin,
-                ctx,
-                virtual_spine,
-                pass,
-                equation_style.as_deref(),
-            )?;
-            // Every round, not only at the fixpoint: a later round's
-            // `ThresholdExceeded` falls back to a full run, which must still
-            // prune what this round wrote.
-            self.written_pages
-                .lock()
-                .entry(plugin.name().to_string())
-                .or_default()
-                .extend(this_round_pages.iter().cloned());
-            emitted_pages.extend(this_round_pages);
-            for path in &this_round_written {
-                if !written.contains(path) {
-                    written.push(path.clone());
-                }
-            }
-            on_round(&this_round_written);
+            let Some(harvested) = round(&round_handles, &cached)? else {
+                return Ok(Chase::Aborted);
+            };
 
             let mut changed_keys: HashSet<String> = HashSet::new();
             for handle in &round_handles {
@@ -2570,37 +2834,29 @@ impl Build {
                 }
             }
 
-            *self.ligaments.lock() = cached.clone();
+            store(&cached);
 
-            if changed_keys.is_empty() {
-                let pruned = self.prune_narrowed(plugin, ctx, &seen, &emitted_pages, minted);
-                return Ok(NarrowOutcome::Fixpoint {
-                    rounds,
-                    handles: order,
-                    written,
-                    pruned,
-                });
-            }
-
-            let dependents: HashSet<Handle> = cached
-                .per_page
-                .iter()
-                .filter(|(h, _)| !round_handles.contains(*h))
-                .filter(|(_, lig)| lig.binds.iter().any(|b| bind_matches(b, &changed_keys)))
-                .map(|(h, _)| h.clone())
-                .collect();
+            let dependents: HashSet<Handle> = if changed_keys.is_empty() {
+                HashSet::new()
+            } else {
+                cached
+                    .per_page
+                    .iter()
+                    .filter(|(h, _)| !round_handles.contains(*h))
+                    .filter(|(_, lig)| lig.binds.iter().any(|b| bind_matches(b, &changed_keys)))
+                    .map(|(h, _)| h.clone())
+                    .collect()
+            };
 
             if dependents.is_empty() {
-                let pruned = self.prune_narrowed(plugin, ctx, &seen, &emitted_pages, minted);
-                return Ok(NarrowOutcome::Fixpoint {
+                return Ok(Chase::Settled {
                     rounds,
-                    handles: order,
-                    written,
-                    pruned,
+                    order,
+                    ligaments: cached,
                 });
             }
             if dependents.len() as f64 > threshold {
-                return Ok(NarrowOutcome::ThresholdExceeded(format!(
+                return Ok(Chase::Exceeded(format!(
                     "dependent set ({} vertebra(e)) exceeded the {:.0}% narrowed-rebuild threshold",
                     dependents.len(),
                     NARROWED_REBUILD_DEPENDENT_FRACTION * 100.0
@@ -2695,6 +2951,39 @@ impl Build {
             .collect()
     }
 
+    /// What a compile of only `subset` of `virtual_spine` (marrow still
+    /// spliced in full) is handed: the moulded bundle and its global context.
+    fn subset_inputs(
+        &self,
+        plugin: &dyn FormatPlugin,
+        virtual_spine: &VirtualSpine,
+        subset: &HashSet<Handle>,
+    ) -> (MouldedBundle, crate::synth::typst_literal::TypstLiteral) {
+        let moulded = virtual_spine.mould_subset(subset);
+        let reset_footnotes = self
+            .project
+            .config
+            .plugin_section(plugin.name())
+            .reset_footnotes
+            .get();
+        let bundle = MouldedBundle {
+            main: moulded.main,
+            main_map: moulded.main_map,
+            sources: Arc::new(moulded.sources),
+            rheo_context: Arc::new(virtual_spine.vertebra_injections()),
+            bundle_source: None,
+            reset_footnotes,
+        };
+        let target = plugin.rheo_target();
+        let context = virtual_spine.global_context(FormatContext {
+            target,
+            ext: target.map(|_| plugin.extension()),
+            reset_footnotes,
+            title_overrides: &HashMap::new(),
+        });
+        (bundle, context)
+    }
+
     /// Compile only `subset` of `virtual_spine` (marrow still spliced in
     /// full), feeding `incoming` onto `sys.inputs.rheo-ligaments`, and
     /// harvest the result. The shared step behind every round of
@@ -2707,41 +2996,14 @@ impl Build {
         incoming: Ligaments,
         resolver: &Arc<crate::packages::PackageResolver>,
     ) -> Result<(CompiledBundlePass, Harvest)> {
-        let moulded = virtual_spine.mould_subset(subset);
-        let rheo_context = virtual_spine.vertebra_injections();
-        let reset_footnotes = self
-            .project
-            .config
-            .plugin_section(plugin.name())
-            .reset_footnotes
-            .get();
-        let moulded_bundle = MouldedBundle {
-            main: moulded.main,
-            main_map: moulded.main_map,
-            sources: Arc::new(moulded.sources),
-            rheo_context: Arc::new(rheo_context),
-            bundle_source: None,
-            reset_footnotes,
-        };
+        let (moulded_bundle, global_context) = self.subset_inputs(plugin, virtual_spine, subset);
 
         // The feed is the whole cache, whichever pages compile, so the library
         // hashes the same every round. A recompiled page's fed copy can be
         // stale; the reader (rookery's `_reg-final`) drops it.
         self.set_incoming_ligaments(incoming);
 
-        let target = plugin.rheo_target();
-        let ext = target.map(|_| plugin.extension());
-        let pass = self.compile_bundle_once(
-            plugin,
-            &moulded_bundle,
-            virtual_spine.global_context(FormatContext {
-                target,
-                ext,
-                reset_footnotes,
-                title_overrides: &HashMap::new(),
-            }),
-            resolver,
-        )?;
+        let pass = self.compile_bundle_once(plugin, &moulded_bundle, global_context, resolver)?;
 
         let known_handles: HashSet<Handle> = virtual_spine
             .vertebrae
@@ -5869,5 +6131,226 @@ mod tests {
         let checked = checked(root, &["a"], &[]);
         assert_eq!(errors_in(&checked), ["content/a.typ"]);
         assert_eq!(checked.1.iter().count(), 0);
+    }
+
+    const ATTACH: &str = "#import \"/typ/rheo.typ\": rheo-ligament-attach\n";
+    const BIND: &str = "#import \"/typ/rheo.typ\": rheo-ligament-bind\n";
+
+    /// `a` binds the key `b` attaches; six fillers neither.
+    fn linked_project(root: &Path, b_value: &str) -> Vec<&'static str> {
+        write_vertebra(
+            root,
+            "a",
+            &format!("{BIND}#rheo-ligament-bind(\"k\")\n= A <a-head>\n"),
+        );
+        write_vertebra(
+            root,
+            "b",
+            &format!("{ATTACH}#rheo-ligament-attach(\"k\", [{b_value}])\n= B <b-head>\n"),
+        );
+        let fillers = ["c", "d", "e", "f", "g", "h"];
+        for filler in fillers {
+            write_vertebra(root, filler, &format!("= {filler} <{filler}-head>\n"));
+        }
+        ["a", "b"].into_iter().chain(fillers).collect()
+    }
+
+    fn check_build(root: &Path, names: &[&str]) -> Build {
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        Build::prepare(
+            ligaments_project(root, names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build")
+    }
+
+    fn buffered(root: &Path, buffers: &[(&str, &str)]) -> Buffers {
+        buffers
+            .iter()
+            .map(|(rel, text)| (root.join(rel), text.to_string()))
+            .collect()
+    }
+
+    /// Diagnostics and labels as comparable text, order aside.
+    fn shape((report, labels): &(DiagnosticReport, LabelIndex)) -> (Vec<String>, Vec<String>) {
+        let mut diagnostics: Vec<String> = report
+            .diagnostics()
+            .iter()
+            .map(|d| {
+                let file = d.span.as_ref().map(|s| report.files()[s.file].name.clone());
+                format!("{:?} {} {file:?}", d.severity, d.message)
+            })
+            .collect();
+        let mut labels: Vec<String> = labels
+            .iter()
+            .map(|l| format!("{} {:?} {:?}", l.name, l.page, l.site))
+            .collect();
+        diagnostics.sort();
+        labels.sort();
+        (diagnostics, labels)
+    }
+
+    fn narrowed_handles(session: &CheckSession) -> Vec<String> {
+        match session.last() {
+            CheckPath::Narrowed { handles, .. } => {
+                let mut handles: Vec<String> =
+                    handles.iter().map(|h| h.as_str().to_string()).collect();
+                handles.sort();
+                handles
+            }
+            other => panic!("expected a narrowed check, got {other:?}"),
+        }
+    }
+
+    /// The narrowed check of an edit reports what a full check of the same
+    /// buffers does, diagnostics and labels both, while compiling only the
+    /// edited page and the page binding what it attaches.
+    #[test]
+    fn narrowed_check_agrees_with_a_full_check() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let build = check_build(root, &names);
+        let mut session = CheckSession::default();
+
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+        assert!(matches!(session.last(), CheckPath::Full(_)));
+
+        let edit =
+            format!("{ATTACH}#rheo-ligament-attach(\"k\", [Y])\n= B <b-head>\n= More <b-more>\n");
+        let buffers = buffered(root, &[("content/b.typ", &edit)]);
+        let narrowed = build.check_in(&mut session, &buffers).expect("narrowed");
+        assert_eq!(narrowed_handles(&session), ["a", "b"]);
+
+        let full = build.check(&buffers).expect("full");
+        assert!(full.1.get("b-more").is_some());
+        assert_eq!(shape(&narrowed), shape(&full));
+
+        let none = build
+            .check_in(&mut session, &buffers)
+            .expect("check without a change");
+        assert_eq!(session.last(), &CheckPath::Unchanged);
+        assert_eq!(shape(&none), shape(&full));
+    }
+
+    /// A page that breaks keeps its error, and the others' labels, until it
+    /// is fixed; every step matches a full check.
+    #[test]
+    fn narrowed_check_agrees_with_a_full_check_across_a_break_and_a_fix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let build = check_build(root, &names);
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        let broken = buffered(root, &[("content/c.typ", "= c <c-head>\n#nope()\n")]);
+        let narrowed = build.check_in(&mut session, &broken).expect("broken");
+        assert_eq!(narrowed_handles(&session), ["c"]);
+        assert_eq!(errors_in(&narrowed), ["content/c.typ"]);
+        assert_eq!(
+            shape(&narrowed),
+            shape(&build.check(&broken).expect("full"))
+        );
+
+        let other = buffered(
+            root,
+            &[
+                ("content/c.typ", "= c <c-head>\n#nope()\n"),
+                ("content/d.typ", "= d <d-head>\n= d2 <d-two>\n"),
+            ],
+        );
+        let narrowed = build.check_in(&mut session, &other).expect("other page");
+        assert_eq!(narrowed_handles(&session), ["d"]);
+        assert_eq!(shape(&narrowed), shape(&build.check(&other).expect("full")));
+
+        let fixed = buffered(root, &[("content/d.typ", "= d <d-head>\n= d2 <d-two>\n")]);
+        let narrowed = build.check_in(&mut session, &fixed).expect("fixed");
+        assert_eq!(narrowed_handles(&session), ["c"]);
+        assert!(errors_in(&narrowed).is_empty());
+        assert_eq!(shape(&narrowed), shape(&build.check(&fixed).expect("full")));
+        assert!(narrowed.1.get("d-two").is_some());
+    }
+
+    #[test]
+    fn check_in_compiles_in_full_when_narrowing_cannot_apply() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let build = check_build(root, &names);
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        // A file that is not a page.
+        std::fs::write(root.join("lib.typ"), "#let x = 1\n").expect("write lib");
+        let lib = buffered(root, &[("lib.typ", "#let x = 2\n")]);
+        build.check_in(&mut session, &lib).expect("lib check");
+        let CheckPath::Full(reason) = session.last() else {
+            panic!("expected a full check, got {:?}", session.last());
+        };
+        assert!(reason.contains("non-vertebra"), "{reason}");
+
+        // A page added.
+        write_vertebra(root, "i", "= i\n");
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("check after an added page");
+        assert!(matches!(session.last(), CheckPath::Full(_)));
+    }
+
+    #[test]
+    fn check_in_compiles_in_full_when_narrowing_is_off() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let mut project = ligaments_project(root, &names);
+        project.config.watch = None;
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(project, vec![plugin], BuildOptions::default()).expect("build");
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        let edit = buffered(root, &[("content/c.typ", "= c2\n")]);
+        build.check_in(&mut session, &edit).expect("second check");
+        let CheckPath::Full(reason) = session.last() else {
+            panic!("expected a full check, got {:?}", session.last());
+        };
+        assert!(reason.contains("not enabled"), "{reason}");
+    }
+
+    #[test]
+    fn check_in_compiles_in_full_when_the_prelude_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        std::fs::create_dir_all(root.join("content/_lib")).expect("lib dir");
+        std::fs::write(root.join("content/_lib/prelude.typ"), "#let p = 1\n").expect("prelude");
+        let mut project = ligaments_project(root, &names);
+        project.config.spine = Some(crate::config::Spine {
+            prelude: Some("_lib/prelude.typ".to_string()),
+            ..Default::default()
+        });
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(project, vec![plugin], BuildOptions::default()).expect("build");
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        let edit = buffered(root, &[("content/_lib/prelude.typ", "#let p = 2\n")]);
+        build.check_in(&mut session, &edit).expect("second check");
+        let CheckPath::Full(reason) = session.last() else {
+            panic!("expected a full check, got {:?}", session.last());
+        };
+        assert!(reason.contains("prelude"), "{reason}");
     }
 }

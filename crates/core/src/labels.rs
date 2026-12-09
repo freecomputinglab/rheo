@@ -9,7 +9,7 @@ use crate::reticulate::handle::Handle;
 use crate::reticulate::spine::Vertebra;
 use crate::util::constants::{RESERVED_LIGAMENT_LABEL_PREFIX, RESERVED_META_LABEL_PREFIX};
 use crate::world::RheoWorld;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use typst::introspection::Introspector as _;
@@ -86,6 +86,40 @@ impl LabelIndex {
             });
         }
         index
+    }
+
+    /// This index with `fresh`'s labels in place of those of the `recompiled`
+    /// pages, whose sources are `files` (project-relative), and of any name
+    /// `fresh` defines. A label tied to no page is the recompiled pages' own
+    /// when its site is in one of `files`.
+    pub(crate) fn replaced_by(
+        &self,
+        fresh: Self,
+        recompiled: &HashSet<Handle>,
+        files: &HashSet<String>,
+    ) -> Self {
+        let own = |label: &CompiledLabel| match &label.page {
+            Some(page) => recompiled.contains(page),
+            None => label
+                .site
+                .as_ref()
+                .is_some_and(|site| files.contains(site.file.to_string_lossy().as_ref())),
+        };
+        let mut merged = Self::default();
+        for label in self
+            .labels
+            .iter()
+            .filter(|l| !own(l) && fresh.get(&l.name).is_none())
+            .chain(&fresh.labels)
+        {
+            if !merged.by_name.contains_key(&label.name) {
+                merged
+                    .by_name
+                    .insert(label.name.clone(), merged.labels.len());
+                merged.labels.push(label.clone());
+            }
+        }
+        merged
     }
 
     /// Index each of `pages` (paths relative to `root`) with its canonical

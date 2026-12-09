@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod buffers;
 pub mod build;
+pub mod check_session;
 pub mod compile;
 pub mod config;
 pub mod diagnostics;
@@ -35,6 +36,7 @@ pub use util::constants::*;
 pub use assets::AssetResolver;
 pub use buffers::Buffers;
 pub use build::{Build, BuildOptions, LspSession, evict_compile_cache};
+pub use check_session::{CheckPath, CheckSession};
 
 // Configuration types
 pub use config::{AssetsField, PluginAssets, PluginSection, Spine};

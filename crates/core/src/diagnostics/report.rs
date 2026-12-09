@@ -9,6 +9,7 @@
 
 use crate::world::RheoWorld;
 use codespan_reporting::files::Files;
+use std::collections::HashSet;
 use std::ops::Range;
 use typst::diag::SourceDiagnostic;
 
@@ -101,8 +102,47 @@ impl DiagnosticReport {
         &self.diagnostics
     }
 
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.diagnostics.is_empty()
+    }
+
+    /// This report with what `fresh` found in place of what it held for
+    /// `files` (project-relative) and for every file `fresh` itself points
+    /// into. A diagnostic with no span cannot be attributed, so it is dropped
+    /// too: whatever still produces it is in `fresh`.
+    pub fn replaced_by(&self, fresh: Self, files: &HashSet<String>) -> Self {
+        let stale = |file: &SourceFile| {
+            let name = file.name.trim_end_matches(" (rheo-generated)");
+            files.contains(name) || fresh.files.iter().any(|f| f.name == file.name)
+        };
+        let mut merged = Self::default();
+        for diagnostic in &self.diagnostics {
+            let Some(span) = &diagnostic.span else {
+                continue;
+            };
+            if stale(&self.files[span.file]) {
+                continue;
+            }
+            let mut diagnostic = diagnostic.clone();
+            let mut adopt = |span: &mut Option<Span>| {
+                if let Some(span) = span {
+                    span.file = merged.intern(self.files[span.file].clone());
+                }
+            };
+            adopt(&mut diagnostic.span);
+            for point in &mut diagnostic.trace {
+                adopt(&mut point.span);
+            }
+            merged.diagnostics.push(diagnostic);
+        }
+        merged.extend(fresh);
+        merged
     }
 
     /// Absorb `other`, remapping its spans onto this report's file list.

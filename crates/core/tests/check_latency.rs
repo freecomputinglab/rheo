@@ -3,12 +3,17 @@
 //!
 //! `RHEO_CHECK_BENCH=<project> cargo test --release -p rheo-core --test check_latency -- --ignored --nocapture`
 //!
+//! The narrowed path (`Build::check_in`, which needs `[watch] narrow` in the
+//! project) is timed on the same edit after a first check seeds its session.
+//!
 //! `RHEO_CHECK_PAGE` (a path relative to the project) picks the page edited in
 //! the third check; by default it is the first `.typ` file under the content
 //! directory with no path component that starts with `_` or `.`.
 
 use rheo_core::project::ProjectConfig;
-use rheo_core::{Buffers, Build, BuildOptions, CastVertebra, FormatPlugin, PluginContext, Result};
+use rheo_core::{
+    Buffers, Build, BuildOptions, CastVertebra, CheckSession, FormatPlugin, PluginContext, Result,
+};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -82,4 +87,18 @@ fn check_latency() {
         .into_iter()
         .collect();
     time("third check (one page edited)", &edited);
+
+    let mut session = CheckSession::default();
+    let narrowed = |label: &str, session: &mut CheckSession, buffers: &Buffers| {
+        let start = Instant::now();
+        let checked = build.check_in(session, buffers).unwrap();
+        eprintln!(
+            "check-latency: {label}: {} ms ({} labels, {:?})",
+            start.elapsed().as_millis(),
+            checked.1.iter().count(),
+            session.last()
+        );
+    };
+    narrowed("session first check", &mut session, &Buffers::default());
+    narrowed("session edited check", &mut session, &edited);
 }

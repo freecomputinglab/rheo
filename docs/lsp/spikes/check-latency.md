@@ -115,3 +115,30 @@ recompiling the bundle, and rheo already has that machinery for `watch`.
 Skip (ii): its ceiling is the 0.7 s the cache already leaves. Keep (i) as
 the fallback for any project where narrowing is off, which is what the
 fall-back path in (iii) gives for free. A follow-on bird is filed for (iii).
+
+## Result: the narrowed path (`Build::check_in`)
+
+Option (iii) is built. `Build::check_in(&mut CheckSession, &Buffers)` recompiles
+only the pages that changed since the session's last check plus their ligament
+dependents, through the same fixpoint `rheo watch` runs (`Build::chase`, now
+shared by `narrow_one_plugin`). It writes nothing and touches none of the
+`Build`'s narrowing state: the ligament cache, the previous diagnostics and
+labels, and the file stamps live in the `CheckSession` that `ProjectChecker`
+owns, so `rheo watch` is unchanged. Diagnostics and labels of the pages that
+did not recompile are the previous check's; the recompiled pages' replace
+theirs. It compiles in full (as `check` does) on the first check, with
+`[watch] narrow = false`, and when the change touches `rheo.toml`, the
+prelude, marrow, a file that is not a page, or the set of pages.
+
+Same machine, release build, the same scratch copy of waterline and the edited
+page `nest/blog/a-comparison-of-elm-and-react.typ` as run 4 above (the machine
+was less loaded, so the full figure is lower than run 4's 10982 ms):
+
+| Check | Time |
+| --- | --- |
+| `check`, third (one page edited) | 6850 ms |
+| `check_in`, first check of a session (full) | 722 ms (comemo already warm in-process) |
+| `check_in`, same edit, narrowed (1 round, 1 page) | 1359 ms |
+
+Both return the same 3395 labels. The 1.4 s is the floor of the 0.7 s spine
+scan, package resolution and world build, plus the one page.

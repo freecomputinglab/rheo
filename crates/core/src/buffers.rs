@@ -17,6 +17,31 @@ impl Buffers {
         }
     }
 
+    /// The files whose text differs from `previous`'s: buffered in only one
+    /// of them with a text that is not what is on disk, or in both with
+    /// different texts.
+    pub(crate) fn changed_since(&self, previous: &Self) -> Vec<PathBuf> {
+        let on_disk = |path: &PathBuf, text: &String| {
+            std::fs::read_to_string(path).is_ok_and(|disk| disk == *text)
+        };
+        let moved = self
+            .0
+            .iter()
+            .filter(|(path, text)| match previous.0.get(*path) {
+                Some(before) => before != *text,
+                None => !on_disk(path, text),
+            });
+        let dropped = previous
+            .0
+            .iter()
+            .filter(|(path, text)| !self.0.contains_key(*path) && !on_disk(path, text));
+        moved.chain(dropped).map(|(path, _)| path.clone()).collect()
+    }
+
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.get(path).is_some()
+    }
+
     pub(crate) fn get(&self, path: &Path) -> Option<&String> {
         if self.0.is_empty() {
             return None;
