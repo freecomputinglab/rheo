@@ -225,13 +225,35 @@ impl<'a> RheoDiagnostics<'a> {
     }
 }
 
+/// tinymist's error for a label its own compile cannot see.
+struct MissingLabel<'a>(&'a str);
+
+impl<'a> MissingLabel<'a> {
+    /// The label a diagnostic says does not exist, if it says exactly that.
+    fn of(diagnostic: &'a Value) -> Option<Self> {
+        let name = diagnostic["message"]
+            .as_str()?
+            .strip_prefix("label `<")?
+            .strip_suffix(">` does not exist in the document")?;
+        Some(Self(name))
+    }
+
+    /// Whether the error is false: the page child sees only its own page, so
+    /// before any check has indexed the project every such error is, and
+    /// after one only those naming a label the project defines.
+    fn is_false(&self, index: Option<&LabelIndex>) -> bool {
+        index.is_none_or(|index| index.get(self.0).is_some())
+    }
+}
+
 /// The latest diagnostics from tinymist and from rheo per URI, and the labels
-/// of rheo's latest successful compile.
+/// of rheo's latest successful compile, absent before the first.
 #[derive(Default)]
 pub struct ProjectView {
     page: HashMap<String, Vec<Value>>,
     rheo: ByUri,
     labels: Arc<LabelIndex>,
+    indexed: bool,
 }
 
 impl ProjectView {
@@ -253,15 +275,24 @@ impl ProjectView {
     }
 
     /// Records a check and gives a `publishDiagnostics` for every URI either
-    /// it or the previous check found problems in.
+    /// it or the previous check found problems in, and every file tinymist has
+    /// published for when a new index may change what its list filters.
     pub fn checked(&mut self, checked: Checked) -> Vec<Value> {
+        let reindexed = checked.labels.is_some();
         if let Some(labels) = checked.labels {
             self.labels = Arc::new(labels);
+            self.indexed = true;
         }
         let previous = std::mem::replace(&mut self.rheo, checked.diagnostics);
         let uris: BTreeSet<String> = previous
             .into_keys()
             .chain(self.rheo.keys().cloned())
+            .chain(
+                reindexed
+                    .then(|| self.page.keys().cloned())
+                    .into_iter()
+                    .flatten(),
+            )
             .collect();
         uris.into_iter()
             .map(|uri| {
@@ -277,10 +308,18 @@ impl ProjectView {
         self.labels.clone()
     }
 
-    /// tinymist's diagnostics for `uri`, then rheo's that do not repeat one
-    /// of them (same range and message).
+    /// tinymist's diagnostics for `uri` less its false missing-label errors,
+    /// then rheo's that do not repeat one of them (same range and message).
     fn union(&self, uri: &str) -> Vec<Value> {
-        let page = self.page.get(uri).map_or(&[][..], Vec::as_slice);
+        let index = self.indexed.then_some(&*self.labels);
+        let page: Vec<Value> = self
+            .page
+            .get(uri)
+            .into_iter()
+            .flatten()
+            .filter(|d| !MissingLabel::of(d).is_some_and(|m| m.is_false(index)))
+            .cloned()
+            .collect();
         let rheo = self.rheo.get(uri).map_or(&[][..], Vec::as_slice);
         let repeats = |d: &Value| {
             page.iter()
@@ -459,5 +498,60 @@ mod tests {
         assert!(!Arc::ptr_eq(&before, &replaced));
         view.checked(rheo(&[]));
         assert!(Arc::ptr_eq(&replaced, &view.labels()));
+    }
+
+    fn missing(name: &str) -> Value {
+        diagnostic(
+            0,
+            &format!("label `<{name}>` does not exist in the document"),
+        )
+    }
+
+    #[test]
+    fn only_the_exact_missing_label_message_is_a_candidate() {
+        let name = |d: Value| MissingLabel::of(&d).map(|m| m.0.to_string());
+        assert_eq!(
+            name(missing("chapters:intro")),
+            Some("chapters:intro".into())
+        );
+        assert_eq!(name(diagnostic(0, "label `<a>` does not exist")), None);
+        assert_eq!(
+            name(diagnostic(0, "element does not exist in the document")),
+            None
+        );
+        assert_eq!(
+            name(diagnostic(0, "label <a> does not exist in the document")),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_label_errors_drop_without_an_index_and_for_indexed_labels_only() {
+        let tmp = project(&[("a.typ", "= A <top>\n")]);
+        let indexed = check(tmp.path(), &[]).labels.unwrap();
+        let known = missing("top");
+        let typo = missing("tpo");
+        let other = diagnostic(0, "unknown variable: x");
+        let rule = |d: &Value, index| MissingLabel::of(d).is_some_and(|m| m.is_false(index));
+        assert!(rule(&known, None) && rule(&typo, None));
+        assert!(rule(&known, Some(&indexed)));
+        assert!(!rule(&typo, Some(&indexed)));
+        assert!(!rule(&other, None));
+    }
+
+    #[test]
+    fn the_view_filters_tinymist_only_and_reconsiders_when_the_index_arrives() {
+        let tmp = project(&[("a.typ", "= A <top>\n")]);
+        let (known, typo) = (missing("top"), missing("tpo"));
+        let ours = missing("top");
+        let mut view = ProjectView::default();
+        let out = view.page_published(publish("u", json!([known, typo])));
+        assert_eq!(out["params"]["diagnostics"], json!([]));
+
+        let mut indexed = rheo(&[("u", ours.clone())]);
+        indexed.labels = check(tmp.path(), &[]).labels;
+        let sent = view.checked(indexed);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["params"]["diagnostics"], json!([typo, ours]));
     }
 }

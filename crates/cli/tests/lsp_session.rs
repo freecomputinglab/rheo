@@ -117,14 +117,17 @@ impl Client {
         self.diagnostics.insert(uri.to_string(), items);
     }
 
-    /// Reads server messages until `uri` has a non-empty diagnostics list
-    /// (the fixture page always carries one), or the timeout passes.
-    fn await_diagnostics(&mut self, uri: &str) {
+    /// Reads server messages until `uri`'s diagnostics satisfy `ready`, or
+    /// the timeout passes.
+    fn await_diagnostics(&mut self, uri: &str, ready: impl Fn(&[Value]) -> bool) {
         let deadline = Instant::now() + TIMEOUT;
-        while self.diagnostics_for(uri).is_empty() {
+        while !ready(&self.diagnostics_for(uri)) {
             let left = deadline.saturating_duration_since(Instant::now());
             let Ok(message) = self.incoming.recv_timeout(left) else {
-                panic!("no diagnostics for {uri} within 10s");
+                panic!(
+                    "diagnostics for {uri} never settled: {:?}",
+                    self.diagnostics_for(uri)
+                );
             };
             if message.get("method").and_then(Value::as_str)
                 == Some("textDocument/publishDiagnostics")
@@ -271,23 +274,40 @@ fn session() {
         "{definition}"
     );
 
+    // A misspelled label fails rheo's own check too, so the index of the
+    // earlier good check is what keeps the false `<intro>` errors out. The
+    // typo goes after the page's last line.
+    let typo = format!("{text}\n#link(<intrrro>)[typo]\n");
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 3},
+            "contentChanges": [{"text": typo}],
+        }),
+    );
     client.notify(
         "textDocument/didSave",
         json!({"textDocument": {"uri": uri}}),
     );
 
-    // Expected to tighten: once the proxy synthesizes document context, `@intro`
-    // resolves and this stays empty (or carries only rheo-aware diagnostics).
-    client.await_diagnostics(&uri);
+    // The false `<intro>` errors are gone while the misspelled label is still
+    // reported on its author line.
+    let mentions = |d: &Value, label: &str| {
+        d["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&format!("`<{label}>`")))
+    };
+    client.await_diagnostics(&uri, |ds| ds.iter().any(|d| mentions(d, "intrrro")));
     let diagnostics = client.diagnostics_for(&uri);
-    // The page child reports these on synthesized lines; the editor must see
-    // them on the author's `#link(<intro>)` and `See @intro` lines.
-    let intro_lines: Vec<_> = diagnostics
-        .iter()
-        .filter(|d| d["message"].as_str().is_some_and(|m| m.contains("<intro>")))
-        .map(|d| d["range"]["start"]["line"].clone())
-        .collect();
-    assert_eq!(intro_lines, [json!(0), json!(2)], "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().any(|d| mentions(d, "intrrro")
+            && d["range"]["start"]["line"] == json!(text.lines().count() + 1)),
+        "{diagnostics:?}"
+    );
+    assert!(
+        !diagnostics.iter().any(|d| mentions(d, "intro")),
+        "false missing-label error survived: {diagnostics:?}"
+    );
     let version_errors: Vec<_> = diagnostics
         .iter()
         .filter(|d| {
