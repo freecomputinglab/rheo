@@ -34,7 +34,7 @@ pub use util::constants::*;
 // Asset resolution
 pub use assets::AssetResolver;
 pub use buffers::Buffers;
-pub use build::{Build, BuildOptions, evict_compile_cache};
+pub use build::{Build, BuildOptions, LspSession, evict_compile_cache};
 
 // Configuration types
 pub use config::{AssetsField, PluginAssets, PluginSection, Spine};

@@ -453,6 +453,32 @@ struct PreparedSpine {
     ext: Option<&'static str>,
 }
 
+/// A project prepared once for a format, serving language-server page
+/// syntheses; see [`Build::lsp_session`].
+pub struct LspSession<'a> {
+    build: &'a Build,
+    plugin: &'a dyn FormatPlugin,
+    prepared: PreparedSpine,
+    resolver: Arc<crate::packages::PackageResolver>,
+}
+
+impl LspSession<'_> {
+    /// `path` (project-relative) synthesized as [`Build::synthesize_for_lsp`]
+    /// does, with `buffers` read in place of the files they name.
+    pub fn page(&self, path: &str, buffers: &Buffers) -> Result<LspPage> {
+        self.build
+            .bundle_world(
+                self.plugin,
+                &self.prepared.moulded,
+                self.prepared.global_context(&HashMap::new()),
+                &self.resolver,
+                true,
+                buffers,
+            )?
+            .lsp_page(path)
+    }
+}
+
 impl PreparedSpine {
     /// The format-global context a compile of this spine is handed.
     fn global_context(
@@ -963,6 +989,15 @@ impl Build {
         path: &str,
         buffers: &Buffers,
     ) -> Result<LspPage> {
+        self.lsp_session(format, buffers)?.page(path, buffers)
+    }
+
+    /// The project prepared once for `format` — packages, spine, marrow,
+    /// mould, global context — so many pages can be synthesized cheaply. It
+    /// borrows the build for its plugin; `buffers` are read for the prelude
+    /// and marrow only, so a change to those, to `rheo.toml`, or to the set
+    /// of pages needs a new session.
+    pub fn lsp_session(&self, format: &str, buffers: &Buffers) -> Result<LspSession<'_>> {
         let plugin = self
             .plugins
             .iter()
@@ -970,9 +1005,13 @@ impl Build {
             .ok_or_else(|| {
                 RheoError::project_config(format!("format {format} is not selected for this build"))
             })?;
-        self.plugin_world(plugin.as_ref(), true, buffers)?
-            .0
-            .lsp_page(path)
+        let (prepared, resolver) = self.prepare_plugin(plugin.as_ref(), buffers)?;
+        Ok(LspSession {
+            build: self,
+            plugin: plugin.as_ref(),
+            prepared,
+            resolver,
+        })
     }
 
     /// Every diagnostic and label a compile of the project reports, with
@@ -1008,6 +1047,25 @@ impl Build {
         inline_context: bool,
         buffers: &Buffers,
     ) -> Result<(RheoWorld, VirtualSpine)> {
+        let (prepared, resolver) = self.prepare_plugin(plugin, buffers)?;
+        let world = self.bundle_world(
+            plugin,
+            &prepared.moulded,
+            prepared.global_context(&HashMap::new()),
+            &resolver,
+            inline_context,
+            buffers,
+        )?;
+        Ok((world, prepared.virtual_spine))
+    }
+
+    /// Packages and the prepared single-pass spine for `plugin`: everything
+    /// short of building a world.
+    fn prepare_plugin(
+        &self,
+        plugin: &dyn FormatPlugin,
+        buffers: &Buffers,
+    ) -> Result<(PreparedSpine, Arc<crate::packages::PackageResolver>)> {
         let default_section = PluginSection::default();
         let plugin_section = self
             .project
@@ -1021,15 +1079,7 @@ impl Build {
         let content_dir = resolve_effective_content_dir(&self.project);
         let prepared =
             self.prepare_spine(plugin, plugin_section, &content_dir, &packages, buffers)?;
-        let world = self.bundle_world(
-            plugin,
-            &prepared.moulded,
-            prepared.global_context(&HashMap::new()),
-            &resolver,
-            inline_context,
-            buffers,
-        )?;
-        Ok((world, prepared.virtual_spine))
+        Ok((prepared, resolver))
     }
 
     /// Scan, assemble and mould `plugin`'s spine: everything short of
@@ -5453,6 +5503,82 @@ mod tests {
 
         let text = lsp_text(root, &[("content/a.typ", "= typed\n")]);
         assert!(text.contains("= typed") && !text.contains("= a\n"));
+    }
+
+    #[test]
+    fn lsp_session_serves_many_pages_and_sees_edits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n");
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(
+            ligaments_project(root, &["a", "b"]),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        let session = build
+            .lsp_session("html", &Buffers::default())
+            .expect("session");
+
+        let none = Buffers::default();
+        assert!(
+            session
+                .page("content/a.typ", &none)
+                .expect("a")
+                .text
+                .contains("= a")
+        );
+        assert!(
+            session
+                .page("content/b.typ", &none)
+                .expect("b")
+                .text
+                .contains("= b")
+        );
+        let edited: Buffers = [(root.join("content/a.typ"), "= typed\n".to_string())]
+            .into_iter()
+            .collect();
+        let text = session.page("content/a.typ", &edited).expect("edited").text;
+        assert!(text.contains("= typed") && !text.contains("= a\n"));
+    }
+
+    #[test]
+    #[ignore = "timing"]
+    fn lsp_session_page_beats_one_shot_synthesis() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names: Vec<String> = (0..50).map(|i| format!("p{i}")).collect();
+        for n in &names {
+            write_vertebra(root, n, "= page\n");
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(
+            ligaments_project(root, &refs),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        let none = Buffers::default();
+        let session = build.lsp_session("html", &none).expect("session");
+        session.page("content/p0.typ", &none).expect("warm");
+        let n = 20;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            session.page("content/p0.typ", &none).expect("page");
+        }
+        let page = t.elapsed() / n;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            build
+                .synthesize_for_lsp("html", "content/p0.typ", &none)
+                .expect("one-shot");
+        }
+        let one_shot = t.elapsed() / n;
+        eprintln!("page {page:?} vs synthesize_for_lsp {one_shot:?}");
+        assert!(page < one_shot);
     }
 
     fn site_text(root: &Path, site: &crate::labels::LabelSite) -> String {
