@@ -92,6 +92,22 @@ impl Client {
         }
     }
 
+    /// How many `tinymist` processes are direct children of `rheo lsp`.
+    fn tinymist_children(&self) -> usize {
+        let pid = self.child.id().to_string();
+        let ppid = |dir: &Path| {
+            let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+            let rest = stat.rsplit_once(") ")?.1;
+            let mut fields = rest.split(' ');
+            Some((fields.nth(1)?.to_string(), stat.contains("(tinymist)")))
+        };
+        std::fs::read_dir("/proc")
+            .expect("read /proc")
+            .filter_map(|entry| ppid(&entry.ok()?.path()))
+            .filter(|(parent, is_tinymist)| *parent == pid && *is_tinymist)
+            .count()
+    }
+
     fn record_diagnostics(&mut self, message: &Value) {
         let uri = message["params"]["uri"].as_str().unwrap_or_default();
         let items = message["params"]["diagnostics"]
@@ -183,6 +199,7 @@ fn session() {
         "expected result.capabilities in {init}"
     );
     client.notify("initialized", json!({}));
+    assert_eq!(client.tinymist_children(), 1, "one tinymist child");
 
     client.notify(
         "textDocument/didOpen",

@@ -170,6 +170,8 @@ live with day to day, not on architectural elegance.
 
 ## What this means for the rewriting birds
 
+> **2026-12-09:** the bundle-compiling tinymist child is retired; `rheo lsp` runs the page child only. tinymist 0.15 reports every bundle-target compile as `compileError` and answers label queries only from its last good compile, so in bundle mode definition returns `null` and completion `[]` (reproduced with a hand-written bundle, no rheo involved), and it cost too much per compile (see `spikes/keystroke-latency.md`). Cross-page labels and project-wide diagnostics come from rheo's own `Build::check` and its `LabelIndex`. The analysis below is kept as written.
+
 1. **Run two tinymist children, not one.** Until the lock-route/dedicate path
    (Q2) gets its own spike, do not try to multiplex one tinymist process
    across two entrypoints. Spawn one `tinymist` subprocess pinned (via

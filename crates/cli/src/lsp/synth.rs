@@ -35,7 +35,6 @@ pub struct RheoProject {
     /// content sits at the root.
     content_dir: String,
     session: LspSession,
-    bundle_text: String,
     /// Every support file written under `root`, removed on drop.
     written: Vec<PathBuf>,
 }
@@ -64,10 +63,14 @@ impl RheoProject {
             root,
             content_dir,
             session,
-            bundle_text: String::new(),
             written: Vec::new(),
         };
-        for (rel_path, text) in project.session.support_files()? {
+        let modules = project
+            .session
+            .support_files()?
+            .into_iter()
+            .filter(|(rel_path, _)| rel_path != LSP_BUNDLE_MAIN_PATH);
+        for (rel_path, text) in modules {
             let path = project.root.join(&rel_path);
             let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
             if let Some(parent) = path.parent() {
@@ -76,9 +79,6 @@ impl RheoProject {
             std::fs::write(&path, &text).map_err(ctx)?;
             debug!(path = %path.display(), "wrote language-server support file");
             project.written.push(path);
-            if rel_path == LSP_BUNDLE_MAIN_PATH {
-                project.bundle_text = text;
-            }
         }
         Ok(project)
     }
@@ -86,33 +86,6 @@ impl RheoProject {
     /// The absolute content directory, against which page paths are relative.
     pub fn content_dir(&self) -> PathBuf {
         self.root.join(&self.content_dir)
-    }
-
-    /// The absolute path of the bundle main, written on disk while open.
-    pub fn bundle_main(&self) -> PathBuf {
-        self.root.join(LSP_BUNDLE_MAIN_PATH)
-    }
-
-    /// The synthesized bundle root: the text rheo compiles to resolve
-    /// cross-page labels, served at [`SynthesizedBundle::PATH`].
-    pub fn bundle(&self) -> SynthesizedBundle {
-        SynthesizedBundle {
-            text: self.bundle_text.clone(),
-            path: SynthesizedBundle::PATH,
-        }
-    }
-
-    /// Every page the bundle main includes, relative to the content
-    /// directory, in spine order.
-    pub fn pages(&self) -> Vec<String> {
-        let prefix = match self.content_dir.as_str() {
-            "" => String::new(),
-            dir => format!("{dir}/"),
-        };
-        self.session
-            .pages()
-            .filter_map(|path| path.strip_prefix(&prefix).map(str::to_owned))
-            .collect()
     }
 
     /// The absolute path of `rel_path`, a page relative to the content
@@ -233,19 +206,6 @@ impl SynthesizedPage {
     }
 }
 
-/// The synthesized bundle-root Typst text and the virtual path it is served
-/// at. It splices many files, so it has no line mapping back to any one.
-pub struct SynthesizedBundle {
-    pub text: String,
-    /// Virtual path at the project root, for pinning the file as an entrypoint.
-    pub path: &'static str,
-}
-
-impl SynthesizedBundle {
-    /// Where the language server's bundle main is written, project-relative.
-    pub const PATH: &'static str = LSP_BUNDLE_MAIN_PATH;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,22 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn bundle_text_differs_from_page_text() {
-        let tmp = project(&[("intro.typ", "= Intro\n")]);
-        let rheo = RheoProject::open(tmp.path()).unwrap();
-        let bundle = rheo.bundle();
-        assert!(!bundle.text.is_empty());
-        assert_ne!(bundle.text, rheo.synthesize("intro.typ").unwrap().text);
-    }
-
-    #[test]
-    fn bundle_path_is_at_project_root() {
-        let tmp = project(&[("intro.typ", "= Intro\n")]);
-        let rheo = RheoProject::open(tmp.path()).unwrap();
-        assert_eq!(rheo.bundle().path, ".rheo-lsp.typ");
-    }
-
-    #[test]
     fn honours_content_dir_and_exclude() {
         let tmp = project_with(
             "content_dir = \"src\"\n[spine]\nexclude = [\"drafts/**\"]\n",
@@ -343,24 +287,16 @@ mod tests {
         assert!(page.text.contains("= Intro"));
         assert!(!page.text.contains("sys.inputs.at(\"rheo-context\""));
         assert_eq!(page.text.lines().nth(page.line_delta), Some("= Intro"));
-        let bundle = rheo.bundle().text;
-        assert!(bundle.contains("src/intro.typ"), "{bundle}");
-        assert!(!bundle.contains("wip"), "{bundle}");
     }
 
     #[test]
     fn support_files_live_only_while_open() {
         let tmp = project(&[("intro.typ", "= Intro\n")]);
-        let files = [
-            ".rheo/lsp/typ/metadata.typ",
-            ".rheo/lsp/typ/rheo.typ",
-            ".rheo-lsp.typ",
-        ];
+        let files = [".rheo/lsp/typ/metadata.typ", ".rheo/lsp/typ/rheo.typ"];
         let rheo = RheoProject::open(tmp.path()).unwrap();
         for file in files {
             assert!(tmp.path().join(file).is_file(), "{file} missing while open");
         }
-        assert!(rheo.bundle_main().is_file());
         drop(rheo);
         for file in files {
             assert!(
@@ -369,25 +305,19 @@ mod tests {
             );
         }
         assert!(!tmp.path().join(".rheo").exists());
+        assert!(!tmp.path().join(".rheo-lsp.typ").exists());
         assert!(tmp.path().join("content/intro.typ").is_file());
     }
 
     #[test]
-    fn pages_lists_the_spine_relative_to_the_content_dir() {
+    fn synthesizes_each_spine_page_and_substitutes_a_buffer() {
         let tmp = project_with(
             "content_dir = \"src\"\n",
             "src",
             &[("a.typ", "= A\n"), ("ch/b.typ", "= B\n")],
         );
         let rheo = RheoProject::open(tmp.path()).unwrap();
-        let pages = rheo.pages();
-        assert!(pages.contains(&"a.typ".to_string()), "{pages:?}");
-        assert!(pages.contains(&"ch/b.typ".to_string()), "{pages:?}");
-        for page in &pages {
-            assert!(
-                rheo.bundle().text.contains(&format!("src/{page}")),
-                "{page}"
-            );
+        for page in ["a.typ", "ch/b.typ"] {
             let text = rheo.synthesize_text(page, None).unwrap();
             assert!(text.contains("rheo-context"), "{page}");
         }

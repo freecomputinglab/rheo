@@ -129,6 +129,8 @@ that has not.
 
 ## The design: a proxy that speaks LSP on both sides
 
+> **2026-12-09:** the bundle-compiling tinymist child is retired; `rheo lsp` runs the page child only. tinymist 0.15 reports every bundle-target compile as `compileError` and answers label queries only from its last good compile, so in bundle mode definition returns `null` and completion `[]` (reproduced with a hand-written bundle, no rheo involved), and it cost too much per compile (see `spikes/keystroke-latency.md`). Cross-page labels and project-wide diagnostics come from rheo's own `Build::check` and its `LabelIndex`. The analysis below is kept as written.
+
 `rheo lsp` is a language server to the editor and a language client to a
 `tinymist` subprocess it spawns. Editors point at `rheo lsp` instead of
 `tinymist`; in Neovim that is one line of `lspconfig`, in VS Code a setting or a
