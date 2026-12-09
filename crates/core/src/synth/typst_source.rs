@@ -20,6 +20,11 @@ use crate::util::constants::{
 };
 use std::fmt;
 
+/// How [`TypstStmt::ContextBinding`] reads the format-global context.
+pub(crate) const CONTEXT_READ: &str = "sys.inputs.rheo-context";
+/// How [`TypstStmt::ContextBinding`] reads one spine field, called with its key.
+pub(crate) const SPINE_READ: &str = "sys.inputs.rheo-spine.get";
+
 /// A synthesized top-level Typst statement, rendered via [`fmt::Display`].
 ///
 /// `Display` emits the bare statement — no surrounding indentation or trailing
@@ -208,8 +213,8 @@ impl fmt::Display for TypstStmt {
             }
             TypstStmt::ContextBinding { handle } => write!(
                 f,
-                "#let rheo-context() = (handle: {}, metadata-of: rheo-metadata, ..sys.inputs.rheo-context, \
-                 spine: sys.inputs.rheo-spine.get(\"spine\"), spine-flat: sys.inputs.rheo-spine.get(\"spine-flat\"))",
+                "#let rheo-context() = (handle: {}, metadata-of: rheo-metadata, ..{CONTEXT_READ}, \
+                 spine: {SPINE_READ}(\"spine\"), spine-flat: {SPINE_READ}(\"spine-flat\"))",
                 quote(handle)
             ),
             TypstStmt::MetadataHelper => write!(

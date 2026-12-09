@@ -8,6 +8,13 @@
   doc
 }
 
+// rheo's context and spine, each read off `sys.inputs` on exactly one line.
+// A compiler that cannot be handed rheo's `sys.inputs` (the language server's)
+// gets these two lines rewritten to literals by rheo (`InlineContext`), so
+// every other read here goes through them.
+#let _rheo-ctx = sys.inputs.at("rheo-context", default: (:))
+#let _rheo-spine(key) = { let s = sys.inputs.at("rheo-spine", default: none); if s == none { none } else { s.get(key) } }
+
 // Libertinus Serif is embedded in Typst, so we can rely on it always being available. Any subsequent font declarations will override this.
 #set text(font: "Libertinus Serif")
 
@@ -33,10 +40,9 @@
 // The vertebrae this bundle is building, by handle, for the link rule below.
 // Exactly the set the bundle source synthesizes a `rheo-handle` figure for, so
 // membership answers what a `query` for that figure used to — read off
-// `sys.inputs`, which needs no `#context`.
+// `_rheo-spine`, which needs no `#context`.
 #let _rheo-handles() = {
-  let s = sys.inputs.at("rheo-spine", default: none)
-  let flat = if s == none { none } else { s.get("spine-flat") }
+  let flat = _rheo-spine("spine-flat")
   if flat == none { return () }
   flat.map(v => v.at("handle", default: ""))
 }
@@ -60,7 +66,7 @@
 }
 
 #let rheo-link-rule(handle) = it => {
-  let ext = sys.inputs.at("rheo-context", default: (:)).at("ext", default: none)
+  let ext = _rheo-ctx.at("ext", default: none)
   if ext == none { return it }
   // No membership test here, deliberately: the set of minted handles is not
   // knowable statically, and querying for it would reinstate the #context this
@@ -94,8 +100,8 @@
 // `kind:` (string or function) are NOT reset: the kinds are not knowable here.
 #let rheo-page-init(handle) = {
   state("rheo-handle").update(handle)
-  let per-page = sys.inputs.rheo-context.at("ext", default: none) != none
-  let reset = sys.inputs.rheo-context.at("reset-footnotes", default: true)
+  let per-page = _rheo-ctx.at("ext", default: none) != none
+  let reset = _rheo-ctx.at("reset-footnotes", default: true)
   if per-page and reset {
     counter(footnote).update(0)
     counter(figure.where(kind: table)).update(0)
@@ -189,16 +195,15 @@
 // the call site — which also makes this work under a SingleCombined (PDF)
 // layout, where every vertebra shares one #document and state("rheo-handle")
 // is meaningless. Reads `spine` — the full tree, INCLUDING group nodes,
-// unlike spine-flat — off sys.inputs.rheo-spine since this function is imported from
+// unlike spine-flat — off `_rheo-spine` since this function is imported from
 // this module (see IndexHelper) rather than defined per vertebra, so it
 // cannot capture a vertebra-local rheo-context() binding. A project
 // overrides the default by binding its own #let rheo-index() in [spine]
 // prelude, spliced after the IndexBinding call site, so it shadows it for
 // every vertebra.
 #let rheo-index-at(handle) = {
-  let ctx = sys.inputs.rheo-context
-  let ext = ctx.at("ext", default: none)
-  let node = _rheo-index-find(sys.inputs.rheo-spine.get("spine"), handle)
+  let ext = _rheo-ctx.at("ext", default: none)
+  let node = _rheo-index-find(_rheo-spine("spine"), handle)
   let children = if node == none { () } else { node.children }
   list(..children.map(child => {
     if child.handle == none {

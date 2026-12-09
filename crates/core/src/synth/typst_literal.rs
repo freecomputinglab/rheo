@@ -60,6 +60,19 @@ impl TypstLiteral {
         }
     }
 
+    /// A dictionary split into its fields not named in `keys` and those that
+    /// are, each still a dictionary; `None` for any other value.
+    pub fn partition_fields(&self, keys: &[&str]) -> Option<(TypstLiteral, TypstLiteral)> {
+        let TypstLiteral::Dict(pairs) = self else {
+            return None;
+        };
+        let (taken, rest) = pairs
+            .iter()
+            .cloned()
+            .partition(|(k, _)| keys.contains(&k.as_str()));
+        Some((TypstLiteral::Dict(rest), TypstLiteral::Dict(taken)))
+    }
+
     /// Convert to a runtime typst [`Value`] for programmatic APIs (e.g. `sys.inputs`),
     /// mirroring the shape that [`serialize`](Self::serialize) renders as source text.
     pub fn to_value(&self) -> typst::foundations::Value {

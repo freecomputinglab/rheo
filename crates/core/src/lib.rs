@@ -49,7 +49,7 @@ pub use compile::{compile_document_to_string, document_to_pdf_bytes};
 pub use html_dom::HtmlDom;
 
 // World (Typst compilation context)
-pub use world::RheoWorld;
+pub use world::{LspPage, RheoWorld};
 
 // Document title utilities
 pub use reticulate::DocumentTitle;

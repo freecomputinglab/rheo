@@ -8,7 +8,7 @@ use crate::diagnostics::DiagnosticReport;
 use crate::keyed_store::KeyedStore;
 use crate::packages::PackageResolver;
 use crate::reticulate::VertebraInjection;
-use crate::synth::source_injector::SourceInjector;
+use crate::synth::source_injector::{InlineContext, SPINE_FIELDS, SourceInjector, Synthesized};
 use crate::synth::source_map::SourceMap;
 use crate::synth::typst_literal::TypstLiteral;
 use crate::util::constants::{METADATA_MODULE_PATH, RHEO_TEMPLATE_MODULE_PATH};
@@ -82,21 +82,14 @@ fn split_spine(ctx: Option<&TypstLiteral>) -> (Option<TypstLiteral>, KeyedStore)
     let Some(ctx) = ctx else {
         return (None, KeyedStore::spine(None));
     };
-    let TypstLiteral::Dict(pairs) = ctx else {
+    let Some((rest, TypstLiteral::Dict(spine))) = ctx.partition_fields(&SPINE_FIELDS) else {
         return (Some(ctx.clone()), KeyedStore::spine(Some(Vec::new())));
     };
-    let (spine, rest): (Vec<_>, Vec<_>) = pairs
-        .iter()
-        .cloned()
-        .partition(|(k, _)| k == "spine" || k == "spine-flat");
     let entries = spine
         .into_iter()
         .map(|(k, v)| (k.into(), v.to_value()))
         .collect();
-    (
-        Some(TypstLiteral::Dict(rest)),
-        KeyedStore::spine(Some(entries)),
-    )
+    (Some(rest), KeyedStore::spine(Some(entries)))
 }
 
 /// Scan the fonts a compile can use: Typst's embedded faces, the system's
@@ -168,6 +161,36 @@ pub struct WorldSpec {
     /// Swap Typst's HTML image rule for one that emits `rheo-asset:`
     /// placeholders; the HTML plugin only.
     pub image_assets: bool,
+    /// Write `global_context` into the served Typst as literals instead of
+    /// seeding it onto `sys.inputs`, for a compiler that cannot be handed it.
+    pub inline_context: bool,
+}
+
+/// A file as rheo hands it to Typst with its context inlined — what a language
+/// server gives its own Typst compiler in place of the file on disk.
+pub struct LspPage {
+    pub text: String,
+    map: SourceMap,
+}
+
+impl LspPage {
+    /// Translate a byte range in `text` to the authored file it came from and
+    /// the range within it; `None` for rheo's own text.
+    pub fn resolve(
+        &self,
+        range: &std::ops::Range<usize>,
+    ) -> Option<(&str, std::ops::Range<usize>)> {
+        self.map
+            .resolve(range)
+            .map(|(file, range)| (file.name.as_str(), range))
+    }
+
+    /// How many lines of rheo's own text precede the first line of the
+    /// authored file `name`; `None` when this page does not carry it.
+    pub fn line_delta(&self, name: &str) -> Option<usize> {
+        let start = self.map.authored_start(name)?;
+        Some(self.text[..start].matches('\n').count())
+    }
 }
 
 /// A simple World implementation for rheo compilation.
@@ -205,6 +228,8 @@ pub struct RheoWorld {
     /// `rheo-context` (its handle and the spine); the epilogue (a metadata
     /// beacon, when emitted for the layout) is appended after it.
     rheo_context: Arc<HashMap<String, VertebraInjection>>,
+    /// Set, the context is written into served Typst rather than `sys.inputs`.
+    inline_context: Option<InlineContext>,
     /// Everything this world's compiles have reported, resolved against it and
     /// waiting to be rendered. Errors also travel out through `RheoError`, but
     /// warnings have no other way out, and core renders neither.
@@ -225,14 +250,23 @@ impl RheoWorld {
     /// constructors below share.
     fn assemble(root: PathBuf, main: FileId, spec: WorldSpec) -> Self {
         let ligaments = KeyedStore::ligaments(spec.ligaments.as_ref());
-        let (context, spine) = split_spine(spec.global_context.as_ref());
+        let inline_context = spec
+            .inline_context
+            .then(|| spec.global_context.as_ref().map(InlineContext::new))
+            .flatten();
+        // Inlined, neither the context nor the spine store rides on
+        // `sys.inputs`: the served text must compile without them.
+        let (context, spine) = match inline_context {
+            Some(_) => (None, KeyedStore::spine(None)),
+            None => split_spine(spec.global_context.as_ref()),
+        };
+        let stores: &[&KeyedStore] = match inline_context {
+            Some(_) => &[&ligaments],
+            None => &[&ligaments, &spine],
+        };
         let mut library = Library::builder()
             .with_features([Feature::Html, Feature::Bundle].into_iter().collect())
-            .with_inputs(build_inputs(
-                context.as_ref(),
-                &spec.user_inputs,
-                &[&ligaments, &spine],
-            ))
+            .with_inputs(build_inputs(context.as_ref(), &spec.user_inputs, stores))
             .build();
 
         if spec.image_assets {
@@ -263,6 +297,7 @@ impl RheoWorld {
             virtual_main_map: spec.virtual_main_map,
             source_overlay: spec.source_overlay,
             rheo_context: spec.rheo_context,
+            inline_context,
             diagnostics: Mutex::new(DiagnosticReport::default()),
         }
     }
@@ -538,6 +573,70 @@ impl RheoWorld {
         tracing::info!(input = %input.display(), "compiling to PDF");
         world.compile_pdf()
     }
+
+    /// `id`'s text as Typst sees it — rheo's own modules, the bundle main, or
+    /// a file wrapped in whatever this world injects around it — and its map.
+    fn synthesize(&self, id: FileId) -> FileResult<Synthesized> {
+        let injector = SourceInjector::new(
+            self.format_name.as_deref(),
+            self.plugin_library.as_deref(),
+            &self.rheo_context,
+        )
+        .with_inline_context(self.inline_context.as_ref());
+
+        // The synthetic metadata-helper module the `MetadataHelper`/
+        // `MetadataAllHelper`/`HandleTitleHelper` `#import` statements target
+        // (see `typst_source.rs`) — served from memory, never from the
+        // project's own filesystem.
+        if id.vpath().get_with_slash().trim_start_matches('/') == METADATA_MODULE_PATH {
+            return Ok(injector.template(include_str!("typ/metadata.typ")));
+        }
+
+        // The same `typ/rheo.typ` `SourceInjector::main` splices wholesale
+        // into the bundle main, served here too as an independent module so
+        // the `IndexHelper` `#import` (see `typst_source.rs`) can reach
+        // `rheo-index-at` from a vertebra's own prelude — a separate Typst
+        // module from the bundle main, evaluated fresh on import, so its
+        // top-level `#show`/`#set` rules style only its own (empty) content,
+        // never the importer's.
+        if id.vpath().get_with_slash().trim_start_matches('/') == RHEO_TEMPLATE_MODULE_PATH {
+            return Ok(injector.template(include_str!("typ/rheo.typ")));
+        }
+
+        // Serve the synthesized virtual main, then any moulded vertebra overlay,
+        // from memory — falling back to disk for everything else.
+        let rel = id
+            .vpath()
+            .get_with_slash()
+            .trim_start_matches('/')
+            .to_string();
+        let text = if id == self.main
+            && let Some(ref vm) = self.virtual_main_source
+        {
+            vm.clone()
+        } else if let Some(body) = self.source_overlay.get(&rel) {
+            body.clone()
+        } else {
+            let path = self.path_for_id(id)?;
+            fs::read_to_string(&path).map_err(|e| FileError::from_io(e, &path))?
+        };
+
+        Ok(match id == self.main {
+            true => injector.main(&text, &self.virtual_main_map),
+            false => injector.vertebra(&rel, &text),
+        })
+    }
+
+    /// `path` (project-relative; the bundle main is `rheo_spine.typ`) as this
+    /// world hands it to Typst.
+    pub(crate) fn lsp_page(&self, path: &str) -> Result<LspPage> {
+        let vpath = VirtualPath::new(path).map_err(|e| RheoError::path(path, e.to_string()))?;
+        let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
+        let Synthesized { text, map } = self
+            .synthesize(id)
+            .map_err(|e| RheoError::path(path, e.to_string()))?;
+        Ok(LspPage { text, map })
+    }
 }
 
 impl World for RheoWorld {
@@ -560,59 +659,7 @@ impl World for RheoWorld {
             return Ok(source.clone());
         }
 
-        // The synthetic metadata-helper module the `MetadataHelper`/
-        // `MetadataAllHelper`/`HandleTitleHelper` `#import` statements target
-        // (see `typst_source.rs`) — served from memory, never from the
-        // project's own filesystem.
-        if id.vpath().get_with_slash().trim_start_matches('/') == METADATA_MODULE_PATH {
-            let text = include_str!("typ/metadata.typ").to_string();
-            let mut map = SourceMap::default();
-            map.push_injected(text.len());
-            return Ok(self.cache_source(id, text, map));
-        }
-
-        // The same `typ/rheo.typ` `SourceInjector::main` splices wholesale
-        // into the bundle main, served here too as an independent module so
-        // the `IndexHelper` `#import` (see `typst_source.rs`) can reach
-        // `rheo-index-at` from a vertebra's own prelude — a separate Typst
-        // module from the bundle main, evaluated fresh on import, so its
-        // top-level `#show`/`#set` rules style only its own (empty) content,
-        // never the importer's.
-        if id.vpath().get_with_slash().trim_start_matches('/') == RHEO_TEMPLATE_MODULE_PATH {
-            let text = include_str!("typ/rheo.typ").to_string();
-            let mut map = SourceMap::default();
-            map.push_injected(text.len());
-            return Ok(self.cache_source(id, text, map));
-        }
-
-        // Serve the synthesized virtual main, then any moulded vertebra overlay,
-        // from memory — falling back to disk for everything else.
-        let rel = id
-            .vpath()
-            .get_with_slash()
-            .trim_start_matches('/')
-            .to_string();
-        let text = if id == self.main
-            && let Some(ref vm) = self.virtual_main_source
-        {
-            vm.clone()
-        } else if let Some(body) = self.source_overlay.get(&rel) {
-            body.clone()
-        } else {
-            let path = self.path_for_id(id)?;
-            fs::read_to_string(&path).map_err(|e| FileError::from_io(e, &path))?
-        };
-
-        let injector = SourceInjector::new(
-            self.format_name.as_deref(),
-            self.plugin_library.as_deref(),
-            &self.rheo_context,
-        );
-        let synthesized = match id == self.main {
-            true => injector.main(&text, &self.virtual_main_map),
-            false => injector.vertebra(&rel, &text),
-        };
-
+        let synthesized = self.synthesize(id)?;
         Ok(self.cache_source(id, synthesized.text, synthesized.map))
     }
 
@@ -1019,6 +1066,102 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// A two-vertebra bundle whose first vertebra carries the real
+    /// `rheo-context()` prelude, context seeded onto `sys.inputs` or inlined.
+    fn context_world(root: &Path, inline_context: bool) -> RheoWorld {
+        let entries: Vec<TypstLiteral> = ["p0", "p1"]
+            .iter()
+            .map(|h| {
+                TypstLiteral::Dict(vec![
+                    ("handle".to_string(), TypstLiteral::str(*h)),
+                    (
+                        "path".to_string(),
+                        TypstLiteral::str(format!("content/{h}.typ")),
+                    ),
+                ])
+            })
+            .collect();
+        let global_context = TypstLiteral::Dict(vec![
+            ("target".to_string(), TypstLiteral::str("html")),
+            ("ext".to_string(), TypstLiteral::str("html")),
+            ("spine".to_string(), TypstLiteral::Array(entries.clone())),
+            ("spine-flat".to_string(), TypstLiteral::Array(entries)),
+        ]);
+        let vertebra = r#"#assert(rheo-context().handle == "p0")
+#assert(rheo-context().target == "html")
+#assert(rheo-context().spine-flat.map(e => e.handle) == ("p0", "p1"))
+#assert(rheo-context().spine.len() == 2)
+"#;
+        let injection = VertebraInjection {
+            generated: format!(
+                "{}\n{}",
+                TypstStmt::MetadataHelper,
+                TypstStmt::ContextBinding {
+                    handle: "p0".into()
+                }
+            ),
+            project_prelude: None,
+            epilogue: String::new(),
+        };
+        let main = format!(
+            r#"#assert(("rheo-context" in sys.inputs) == {seeded})
+#assert(("rheo-spine" in sys.inputs) == {seeded})
+#assert(_rheo-ctx.ext == "html")
+#assert(_rheo-handles() == ("p0", "p1"))
+#context assert(rheo-metadata-all().len() == 2)
+#document("p0.html", format: "html")[#include "content/p0.typ"]
+"#,
+            seeded = !inline_context
+        );
+        RheoWorld::new_for_bundle(
+            root,
+            main,
+            WorldSpec {
+                format_name: Some("html".to_string()),
+                global_context: Some(global_context),
+                source_overlay: Arc::new(HashMap::from([(
+                    "content/p0.typ".to_string(),
+                    vertebra.to_string(),
+                )])),
+                rheo_context: Arc::new(HashMap::from([("content/p0.typ".to_string(), injection)])),
+                inline_context,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    /// Inlined, the context reads the same as off `sys.inputs`, with neither
+    /// of rheo's context keys on `sys.inputs` at all.
+    #[test]
+    fn inlined_context_reads_the_same_without_sys_inputs() {
+        let tmp = TempDir::new().unwrap();
+        for inline_context in [false, true] {
+            context_world(tmp.path(), inline_context)
+                .compile_bundle()
+                .unwrap_or_else(|e| panic!("inline_context {inline_context}: {e}"));
+        }
+    }
+
+    /// An inlined page says where its authored text starts, in lines.
+    #[test]
+    fn lsp_page_reports_the_line_its_authored_text_starts_on() {
+        let tmp = TempDir::new().unwrap();
+        let page = context_world(tmp.path(), true)
+            .lsp_page("content/p0.typ")
+            .unwrap();
+        assert!(!page.text.contains("sys.inputs"));
+        let delta = page.line_delta("content/p0.typ").unwrap();
+        assert_eq!(
+            page.text.lines().nth(delta),
+            Some(r#"#assert(rheo-context().handle == "p0")"#)
+        );
+        let start = page.text.find("rheo-context().target").unwrap();
+        let (file, range) = page.resolve(&(start..start + 6)).unwrap();
+        assert_eq!(file, "content/p0.typ");
+        assert_eq!(range.len(), 6);
     }
 
     /// The spine leaves `rheo-context` for `rheo-spine`; everything else stays.

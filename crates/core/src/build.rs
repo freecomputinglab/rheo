@@ -20,7 +20,7 @@ use crate::reticulate::document_meta::DocumentMeta;
 use crate::reticulate::handle::Handle;
 use crate::reticulate::spine::{FormatContext, SpineLayout, SpinePrelude, SpineScan, VirtualSpine};
 use crate::transclude::{ContentTransclusion, ControlAssetKind, ControlAssets};
-use crate::world::RheoWorld;
+use crate::world::{LspPage, RheoWorld};
 use crate::{RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -439,6 +439,30 @@ struct MouldedBundle {
     reset_footnotes: bool,
 }
 
+/// [`Build::prepare_spine`]'s result: a plugin's spine, moulded and ready to
+/// compile, with the format values its context carries.
+struct PreparedSpine {
+    virtual_spine: VirtualSpine,
+    moulded: MouldedBundle,
+    target: Option<&'static str>,
+    ext: Option<&'static str>,
+}
+
+impl PreparedSpine {
+    /// The format-global context a compile of this spine is handed.
+    fn global_context(
+        &self,
+        title_overrides: &HashMap<String, String>,
+    ) -> crate::synth::typst_literal::TypstLiteral {
+        self.virtual_spine.global_context(FormatContext {
+            target: self.target,
+            ext: self.ext,
+            reset_footnotes: self.moulded.reset_footnotes,
+            title_overrides,
+        })
+    }
+}
+
 /// One plugin's resolved asset context — its output directory, its config
 /// section, the auto-detected package asset blocks, and its resolved assets.
 ///
@@ -767,6 +791,22 @@ impl Build {
         ))
     }
 
+    /// Every package `typ_files` import, transitively, resolved (and
+    /// pre-warmed when `auto_detect`), with the resolver that found them.
+    fn resolve_packages(
+        &self,
+        typ_files: &[PathBuf],
+        auto_detect: bool,
+    ) -> Result<(PackageIndex, Arc<crate::packages::PackageResolver>)> {
+        self.timed(phase::PACKAGES, None, || {
+            let resolver = self.package_resolver();
+            let package_imports =
+                crate::packages::scan_transitive_package_imports(typ_files, &resolver);
+            let packages = prewarm_and_resolve(&package_imports, auto_detect, &resolver)?;
+            Ok((packages, resolver))
+        })
+    }
+
     fn auto_detects_packages(&self) -> bool {
         let default_section = PluginSection::default();
         self.plugins.iter().any(|plugin| {
@@ -838,6 +878,113 @@ impl Build {
         packages: &PackageIndex,
         resolver: &Arc<crate::packages::PackageResolver>,
     ) -> Result<CompiledSpine> {
+        let prepared = self.prepare_spine(plugin, plugin_section, content_dir, packages)?;
+        let mut pass = self.compile_bundle_once(
+            plugin,
+            &prepared.moulded,
+            prepared.global_context(&HashMap::new()),
+            resolver,
+        )?;
+
+        // Gated second pass (`--metadata-two-pass`): only when opted in, and
+        // only for a vertebra whose beacon actually got it wrong. A `#set
+        // document(title:...)` inside a bounded code block leaves the
+        // beacon's own `#context` read seeing whatever title was ambient
+        // *before* the block (rheo's path-derived fallback, passed as the
+        // `#document(...)` wrapper's own `title:` argument — itself a kind of
+        // outer `set document(title:)` per Typst's docs on the matter) rather
+        // than none, so "beacon title missing" can't be the trigger; only a
+        // beacon-vs-`DocumentInfo` mismatch (both flattened to plain text,
+        // side-stepping the beacon's rich-content title type) reliably
+        // isolates the gap without also firing — and destructively flattening
+        // rich content — for every vertebra whose beacon already resolves
+        // correctly (see `docs/limitations.md`).
+        if self.metadata_two_pass {
+            let title_overrides =
+                Self::title_overrides_for_mismatch(&prepared.virtual_spine, &pass);
+            if !title_overrides.is_empty() {
+                pass = self.compile_bundle_once(
+                    plugin,
+                    &prepared.moulded,
+                    prepared.global_context(&title_overrides),
+                    resolver,
+                )?;
+            }
+        }
+
+        // Harvested from whichever pass is final (the gated second pass, when
+        // it ran). See `Ligaments`.
+        let PreparedSpine {
+            virtual_spine,
+            moulded,
+            ..
+        } = prepared;
+        let known_handles: HashSet<Handle> = virtual_spine
+            .vertebrae
+            .iter()
+            .map(|v| v.handle.clone())
+            .collect();
+        let Harvest {
+            ligaments,
+            mint_owners,
+        } = Self::harvest(&pass.bundle, &known_handles);
+
+        Ok(CompiledSpine {
+            spine: virtual_spine,
+            files: pass.files,
+            assets: pass.assets,
+            bundle_source: moulded.bundle_source,
+            meta: pass.meta,
+            ligaments,
+            mint_owners,
+        })
+    }
+
+    /// `path` as a language server hands it to its own Typst compiler under
+    /// `format`: synthesized as a build would, but with rheo's context written
+    /// into the text rather than read off `sys.inputs`. `path` is
+    /// project-relative; the bundle main is `rheo_spine.typ`. Single-pass, so
+    /// the context never carries title overrides.
+    pub fn synthesize_for_lsp(&self, format: &str, path: &str) -> Result<LspPage> {
+        let plugin = self
+            .plugins
+            .iter()
+            .find(|p| p.name() == format)
+            .ok_or_else(|| {
+                RheoError::project_config(format!("format {format} is not selected for this build"))
+            })?;
+        let default_section = PluginSection::default();
+        let plugin_section = self
+            .project
+            .config
+            .plugin_sections
+            .get(format)
+            .unwrap_or(&default_section);
+        let typ_files = self.project.current_typ_files()?;
+        let (packages, resolver) =
+            self.resolve_packages(&typ_files, plugin_section.auto_detect_packages.get())?;
+        let content_dir = resolve_effective_content_dir(&self.project);
+        let prepared =
+            self.prepare_spine(plugin.as_ref(), plugin_section, &content_dir, &packages)?;
+        self.bundle_world(
+            plugin.as_ref(),
+            &prepared.moulded,
+            prepared.global_context(&HashMap::new()),
+            &resolver,
+            true,
+        )?
+        .lsp_page(path)
+    }
+
+    /// Scan, assemble and mould `plugin`'s spine: everything short of
+    /// compiling it.
+    fn prepare_spine(
+        &self,
+        plugin: &dyn FormatPlugin,
+        plugin_section: &PluginSection,
+        content_dir: &Path,
+        packages: &PackageIndex,
+    ) -> Result<PreparedSpine> {
         let SpineScanResult {
             scan,
             layout,
@@ -862,69 +1009,11 @@ impl Build {
         let moulded = self.timed(phase::MOULD, Some(plugin.name()), || {
             self.mould_bundle(&virtual_spine, plugin)
         });
-
-        let mut pass = self.compile_bundle_once(
-            plugin,
-            &moulded,
-            virtual_spine.global_context(FormatContext {
-                target: marrow_ctx.target,
-                ext: marrow_ctx.ext,
-                reset_footnotes: moulded.reset_footnotes,
-                title_overrides: &HashMap::new(),
-            }),
-            resolver,
-        )?;
-
-        // Gated second pass (`--metadata-two-pass`): only when opted in, and
-        // only for a vertebra whose beacon actually got it wrong. A `#set
-        // document(title:...)` inside a bounded code block leaves the
-        // beacon's own `#context` read seeing whatever title was ambient
-        // *before* the block (rheo's path-derived fallback, passed as the
-        // `#document(...)` wrapper's own `title:` argument — itself a kind of
-        // outer `set document(title:)` per Typst's docs on the matter) rather
-        // than none, so "beacon title missing" can't be the trigger; only a
-        // beacon-vs-`DocumentInfo` mismatch (both flattened to plain text,
-        // side-stepping the beacon's rich-content title type) reliably
-        // isolates the gap without also firing — and destructively flattening
-        // rich content — for every vertebra whose beacon already resolves
-        // correctly (see `docs/limitations.md`).
-        if self.metadata_two_pass {
-            let title_overrides = Self::title_overrides_for_mismatch(&virtual_spine, &pass);
-            if !title_overrides.is_empty() {
-                pass = self.compile_bundle_once(
-                    plugin,
-                    &moulded,
-                    virtual_spine.global_context(FormatContext {
-                        target: marrow_ctx.target,
-                        ext: marrow_ctx.ext,
-                        reset_footnotes: moulded.reset_footnotes,
-                        title_overrides: &title_overrides,
-                    }),
-                    resolver,
-                )?;
-            }
-        }
-
-        // Harvested from whichever pass is final (the gated second pass, when
-        // it ran). See `Ligaments`.
-        let known_handles: HashSet<Handle> = virtual_spine
-            .vertebrae
-            .iter()
-            .map(|v| v.handle.clone())
-            .collect();
-        let Harvest {
-            ligaments,
-            mint_owners,
-        } = Self::harvest(&pass.bundle, &known_handles);
-
-        Ok(CompiledSpine {
-            spine: virtual_spine,
-            files: pass.files,
-            assets: pass.assets,
-            bundle_source: moulded.bundle_source,
-            meta: pass.meta,
-            ligaments,
-            mint_owners,
+        Ok(PreparedSpine {
+            virtual_spine,
+            moulded,
+            target: marrow_ctx.target,
+            ext: marrow_ctx.ext,
         })
     }
 
@@ -1146,16 +1235,17 @@ impl Build {
             .collect()
     }
 
-    /// Compile the moulded bundle main once — the shared step behind both the
-    /// ordinary single pass and the gated second pass of `compile_spine`.
-    fn compile_bundle_once(
+    /// The world `plugin` compiles `moulded` in, its context seeded onto
+    /// `sys.inputs` or, with `inline_context`, written into the served text.
+    fn bundle_world(
         &self,
         plugin: &dyn FormatPlugin,
         moulded: &MouldedBundle,
         global_context: crate::synth::typst_literal::TypstLiteral,
         resolver: &Arc<crate::packages::PackageResolver>,
-    ) -> Result<CompiledBundlePass> {
-        let world = RheoWorld::new_for_bundle(
+        inline_context: bool,
+    ) -> Result<RheoWorld> {
+        RheoWorld::new_for_bundle(
             &self.project.root,
             moulded.main.clone(),
             crate::world::WorldSpec {
@@ -1175,9 +1265,22 @@ impl Build {
                         .plugin_section(plugin.name())
                         .image_assets
                         .get(),
+                inline_context,
                 ..Default::default()
             },
-        )?;
+        )
+    }
+
+    /// Compile the moulded bundle main once — the shared step behind both the
+    /// ordinary single pass and the gated second pass of `compile_spine`.
+    fn compile_bundle_once(
+        &self,
+        plugin: &dyn FormatPlugin,
+        moulded: &MouldedBundle,
+        global_context: crate::synth::typst_literal::TypstLiteral,
+        resolver: &Arc<crate::packages::PackageResolver>,
+    ) -> Result<CompiledBundlePass> {
+        let world = self.bundle_world(plugin, moulded, global_context, resolver, false)?;
         self.enable_typst_instrumentation();
         // Drained whether or not the compile succeeded: a failed pass's
         // diagnostics are exactly the ones worth rendering.
@@ -1532,17 +1635,8 @@ impl Build {
             .plugin_sections
             .get(serving_plugin.name())
             .unwrap_or(&default_section);
-        let (packages, package_resolver) = self.timed(phase::PACKAGES, None, || {
-            let resolver = self.package_resolver();
-            let package_imports =
-                crate::packages::scan_transitive_package_imports(&typ_files, &resolver);
-            let packages = prewarm_and_resolve(
-                &package_imports,
-                plugin_section.auto_detect_packages.get(),
-                &resolver,
-            )?;
-            Ok::<_, RheoError>((packages, resolver))
-        })?;
+        let (packages, package_resolver) =
+            self.resolve_packages(&typ_files, plugin_section.auto_detect_packages.get())?;
 
         // Resolving copies CSS/JS to disk too, so the dev server can serve them
         // as a fallback for requests the VirtualFs does not satisfy. A failure
@@ -1799,15 +1893,8 @@ impl Build {
         // Scan .typ files for package imports once, and resolve each imported
         // package (a directory probe plus a `typst.toml` parse) once — both
         // shared across every plugin in this build.
-        let packages = self.timed(phase::PACKAGES, None, || {
-            let resolver = self.package_resolver();
-            let package_imports =
-                crate::packages::scan_transitive_package_imports(&typ_files, &resolver);
-            let packages =
-                prewarm_and_resolve(&package_imports, self.auto_detects_packages(), &resolver)?;
-            Ok::<_, RheoError>((packages, resolver))
-        })?;
-        let (packages, package_resolver) = packages;
+        let (packages, package_resolver) =
+            self.resolve_packages(&typ_files, self.auto_detects_packages())?;
 
         let content_dir = resolve_effective_content_dir(&self.project);
 
@@ -1977,14 +2064,8 @@ impl Build {
 
         let content_dir = resolve_effective_content_dir(&self.project);
         let default_section = PluginSection::default();
-        let (packages, package_resolver) = self.timed(phase::PACKAGES, None, || {
-            let resolver = self.package_resolver();
-            let package_imports =
-                crate::packages::scan_transitive_package_imports(&typ_files, &resolver);
-            let packages =
-                prewarm_and_resolve(&package_imports, self.auto_detects_packages(), &resolver)?;
-            Ok::<_, RheoError>((packages, resolver))
-        })?;
+        let (packages, package_resolver) =
+            self.resolve_packages(&typ_files, self.auto_detects_packages())?;
 
         let warm = self.has_built.load(std::sync::atomic::Ordering::Relaxed);
 
