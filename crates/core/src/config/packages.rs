@@ -16,6 +16,9 @@ use tracing::warn;
 /// The GitHub download base a bare `<owner>/<repo>` shorthand expands to.
 const GITHUB_RELEASES: &str = "https://github.com";
 
+/// The releases.ohrg.org base a dotted (Tangled handle) `<owner>/<repo>` shorthand expands to.
+const TANGLED_RELEASES: &str = "https://releases.ohrg.org/tangled";
+
 /// Which ref a repository-backed namespace is checked out at.
 ///
 /// Ordered by the precedence a config states them in: an explicit commit beats a
@@ -75,7 +78,8 @@ pub struct RepoSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleasesSource {
     /// A host root, from the `<owner>/<repo>` shorthand or a scheme-carrying URL
-    /// with no placeholders. GitHub's asset path is appended to it.
+    /// with no placeholders. The `<name>-<version>/<name>-<version>.tar.gz` asset path
+    /// is appended to it.
     Base(String),
     /// A URL template carrying `{name}` and `{version}`, substituted verbatim —
     /// the form that keeps a non-GitHub forge usable.
@@ -85,9 +89,9 @@ pub enum ReleasesSource {
 impl ReleasesSource {
     /// The tarball URL for one package.
     ///
-    /// A `Base` gets GitHub's asset path appended: the tag and the asset share
-    /// the `<name>-<version>` name, which is what
-    /// `.github/workflows/publish-packages.yml` produces. A `Template` is
+    /// A `Base` gets the `<name>-<version>/<name>-<version>.tar.gz` path
+    /// appended: the folder (a GitHub tag, or a releases.ohrg.org directory) and
+    /// the asset share the `<name>-<version>` name. A `Template` is
     /// substituted verbatim, since another forge shapes its URLs differently.
     pub fn url_for(&self, name: &str, version: &str) -> String {
         match self {
@@ -352,8 +356,9 @@ impl NamespaceSource {
                 return reject(
                     namespace,
                     format!(
-                        "`releases = \"{value}\"` is neither an `<owner>/<repo>` shorthand nor a \
-                         URL. Write `owner/repo`, or a full URL template containing `{{name}}` \
+                        "`releases = \"{value}\"` is neither an `<owner>/<repo>` shorthand (the owner \
+                         may be a GitHub owner or a Tangled handle) nor a URL. Write \
+                         `owner/repo`, or a full URL template containing `{{name}}` \
                          and `{{version}}`"
                     ),
                 );
@@ -363,6 +368,12 @@ impl NamespaceSource {
                     namespace,
                     format!("`releases = \"{value}\"` is not an `<owner>/<repo>` shorthand"),
                 );
+            }
+            // GitHub owners cannot contain a dot; a Tangled handle always does.
+            if owner.contains('.') {
+                return Ok(ReleasesSource::Base(format!(
+                    "{TANGLED_RELEASES}/{owner}/{repo}"
+                )));
             }
             return Ok(ReleasesSource::Base(format!(
                 "{GITHUB_RELEASES}/{owner}/{repo}/releases/download"
@@ -479,6 +490,21 @@ mod tests {
         parse(rest)
             .expect_err("expected a config error")
             .to_string()
+    }
+
+    /// A dotted owner is a Tangled handle, served from releases.ohrg.org.
+    #[test]
+    fn tangled_handle_shorthand_expands_to_releases_ohrg() {
+        let toml = r#"
+        [packages.rookery]
+        releases = "freecl.tngl.sh/rookery"
+        "#;
+        assert_eq!(
+            source(toml, "rookery"),
+            NamespaceSource::Releases(ReleasesSource::Base(
+                "https://releases.ohrg.org/tangled/freecl.tngl.sh/rookery".to_string()
+            )),
+        );
     }
 
     /// The two-variant example from the docs, both namespaces at once.
