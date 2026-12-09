@@ -93,7 +93,12 @@ impl TinymistProxy {
                 if let Some(registration) = registration {
                     answers.send(&registration)?;
                 }
-                let resent = editor_session.lock().reload_on_watched_files(&message);
+                let resent = {
+                    let mut session = editor_session.lock();
+                    let mut resent = session.resend_after_prelude();
+                    resent.extend(session.reload_on_watched_files(&message));
+                    resent
+                };
                 for message in &resent {
                     page_input.send(message)?;
                 }
@@ -210,10 +215,10 @@ impl EditorSession {
     /// Checks the project with the open pages' author texts; `trigger` is the
     /// document whose event asked.
     fn check_open_pages(&self, trigger: &str) {
-        let (Some(checker), Some(project)) = (&self.checker, self.project.as_deref()) else {
+        let Some(checker) = &self.checker else {
             return;
         };
-        let texts: Vec<_> = self.documents.texts(project).collect();
+        let texts: Vec<_> = self.documents.texts().collect();
         checker.check(CheckRequest {
             buffers: texts
                 .iter()
@@ -274,10 +279,11 @@ impl EditorSession {
                 self.checker = Some(ProjectChecker::open(new.build().clone(), self.done.clone()));
                 let resent = self.documents.resend(&new);
                 self.project = Some(new);
-                let trigger = self.project.as_deref().and_then(|project| {
-                    let first = self.documents.texts(project).next();
-                    first.map(|(_, uri, _)| uri.to_string())
-                });
+                let trigger = self
+                    .documents
+                    .texts()
+                    .next()
+                    .map(|(_, uri, _)| uri.to_string());
                 if let Some(uri) = trigger {
                     self.check_open_pages(&uri);
                 }
@@ -287,6 +293,15 @@ impl EditorSession {
                 warn!(%err, "could not reload the rheo project; keeping the previous one");
                 Vec::new()
             }
+        }
+    }
+
+    /// The `didChange` messages that re-send every open page when the prelude
+    /// file was just opened, changed or closed, since pages carry its text.
+    fn resend_after_prelude(&mut self) -> Vec<Value> {
+        match self.project.as_deref() {
+            Some(project) => self.documents.resend_after_prelude(project),
+            None => Vec::new(),
         }
     }
 
@@ -330,7 +345,7 @@ impl EditorSession {
         let id = message.get("id")?;
         let query = LabelQuery::at(message, self.documents.text(Self::document_uri(message)?)?)?;
         let labels = self.view.lock().labels();
-        let open: Vec<_> = self.documents.texts(project).collect();
+        let open: Vec<_> = self.documents.texts().collect();
         let root = &project.build().project().root;
         let result = query.reply(|name| labels.get(name)?.site.clone(), root, &open)?;
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
@@ -383,9 +398,18 @@ impl EditorSession {
             return Some(message);
         }
         let uri = Self::document_uri(&message).map(str::to_owned);
+        let is_publish = message.get("method").and_then(Value::as_str)
+            == Some("textDocument/publishDiagnostics");
         let Some(params) = message.get_mut("params") else {
             return Some(message);
         };
+        if let Some((prelude, found)) = is_publish
+            .then(|| self.documents.take_prelude_diagnostics(params))
+            .flatten()
+            && let Some(page) = params.get("uri").and_then(Value::as_str)
+        {
+            self.view.lock().prelude_published(page, prelude, found);
+        }
         match self.documents.to_author(params, uri.as_deref()) {
             Translated::Kept => Some(message),
             Translated::Unmappable => {
@@ -481,6 +505,9 @@ impl TinymistChild {
                     // interleaves with this one.
                     let mut view = view.lock();
                     out.send(&view.page_published(message))?;
+                    for published in view.take_prelude_publishes() {
+                        out.send(&published)?;
+                    }
                 } else {
                     out.send(&message)?;
                 }
@@ -1020,6 +1047,111 @@ mod tests {
                 {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": capable}}}});
             session.initialize(Some(&init)).unwrap();
             assert_eq!(session.watch_registration(&initialized).is_some(), sent);
+        }
+    }
+
+    /// A session in a project whose prelude is `content/_lib/prelude.typ`,
+    /// with two pages and the prelude open; returns the URIs of `a`, `b`
+    /// and the prelude.
+    fn open_prelude() -> (tempfile::TempDir, EditorSession, [String; 3]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let toml = format!(
+            "version = \"{}\"\ncontent_dir = \"content\"\n[spine]\nprelude = \"_lib/prelude.typ\"\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        std::fs::write(root.join("rheo.toml"), toml).unwrap();
+        std::fs::create_dir_all(root.join("content/_lib")).unwrap();
+        std::fs::write(
+            root.join("content/_lib/prelude.typ"),
+            "#let x = 1\n#let y = 2\n",
+        )
+        .unwrap();
+        for page in ["a", "b"] {
+            std::fs::write(root.join(format!("content/{page}.typ")), "= P\n").unwrap();
+        }
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        let uri = |rel: &str| format!("file://{}", root.join(rel).display());
+        let uris = ["content/a.typ", "content/b.typ", "content/_lib/prelude.typ"].map(uri);
+        for uri in &uris {
+            let text = std::fs::read_to_string(uri.strip_prefix("file://").unwrap()).unwrap();
+            let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                "textDocument": {"uri": uri, "languageId": "typst", "version": 1, "text": text}}});
+            session.page_message(&open).unwrap();
+        }
+        (tmp, session, uris)
+    }
+
+    fn publish(uri: &str, diagnostics: Vec<Value>) -> Value {
+        json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+            "params": {"uri": uri, "diagnostics": diagnostics}})
+    }
+
+    #[test]
+    fn the_prelude_is_served_with_rheo_context_and_requests_shift_into_it() {
+        let (_tmp, mut session, [_, _, prelude]) = open_prelude();
+        let page = session.documents.page(&prelude).unwrap();
+        assert!(page.text.contains("rheo-context"));
+        let start = page.text.find("#let x = 1").unwrap();
+        let delta = page.text[..start].matches('\n').count() as u64;
+        let hover = json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": prelude}, "position": {"line": 1, "character": 2}}});
+        let sent = session.page_message(&hover).unwrap();
+        assert_eq!(sent["params"]["position"]["line"], delta + 1);
+        let reply = json!({"jsonrpc": "2.0", "id": 3, "result": {"contents": "x",
+            "range": {"start": {"line": delta + 1, "character": 0},
+                      "end": {"line": delta + 1, "character": 3}}}});
+        let out = session.editor_message(reply).unwrap();
+        assert_eq!(out["result"]["range"]["start"]["line"], 1);
+    }
+
+    #[test]
+    fn page_diagnostics_in_the_prelude_publish_once_on_its_uri() {
+        let (_tmp, mut session, [a, b, prelude]) = open_prelude();
+        let at = session.documents.page(&a).unwrap().prelude().unwrap().start as u64;
+        let body = session.documents.page(&a).unwrap().author_line_to_synth(0) as u64;
+        let found = |line| {
+            let mut d = diagnostic(line);
+            d["message"] = json!("unknown variable");
+            d
+        };
+        for page in [&a, &b] {
+            let out = session
+                .editor_message(publish(page, vec![found(at + 1), diagnostic(body)]))
+                .unwrap();
+            assert_eq!(out["params"]["diagnostics"], json!([diagnostic(0)]));
+            session.view.lock().page_published(out);
+        }
+        let published = session.view.lock().take_prelude_publishes();
+        let last = published.last().unwrap();
+        assert_eq!(last["params"]["uri"], json!(prelude));
+        assert_eq!(last["params"]["diagnostics"], json!([found(1)]));
+    }
+
+    #[test]
+    fn a_prelude_change_resends_open_pages_with_the_buffer() {
+        let (_tmp, mut session, [_, _, prelude]) = open_prelude();
+        assert!(!session.resend_after_prelude().is_empty());
+        assert!(session.resend_after_prelude().is_empty());
+        let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": prelude, "version": 2},
+            "contentChanges": [{"text": "#let edited = 1\n"}]}});
+        let sent = session.page_message(&change).unwrap();
+        assert!(
+            sent["params"]["contentChanges"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("#let edited")
+        );
+        let resent = session.resend_after_prelude();
+        assert_eq!(resent.len(), 2, "both pages: {resent:?}");
+        for message in resent {
+            let text = message["params"]["contentChanges"][0]["text"]
+                .as_str()
+                .unwrap();
+            assert!(text.contains("#let edited") && !text.contains("#let x = 1"));
         }
     }
 }

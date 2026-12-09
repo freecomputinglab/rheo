@@ -251,6 +251,11 @@ impl<'a> MissingLabel<'a> {
 #[derive(Default)]
 pub struct ProjectView {
     page: HashMap<String, Vec<Value>>,
+    /// Diagnostics the page child placed in the prelude file, by the page
+    /// that carried them: the prelude's URI, and what it found there.
+    prelude: BTreeMap<String, (String, Vec<Value>)>,
+    /// Prelude URIs whose list changed since it was last published.
+    stale: BTreeSet<String>,
     rheo: ByUri,
     labels: Arc<LabelIndex>,
     indexed: bool,
@@ -274,6 +279,29 @@ impl ProjectView {
         message
     }
 
+    /// Records the diagnostics the page child found in the prelude file
+    /// `prelude` while compiling `page`, replacing what it last found there.
+    pub fn prelude_published(&mut self, page: &str, prelude: String, found: Vec<Value>) {
+        let previous = self
+            .prelude
+            .insert(page.to_string(), (prelude.clone(), found));
+        self.stale.extend(previous.map(|(uri, _)| uri));
+        self.stale.insert(prelude);
+    }
+
+    /// A `publishDiagnostics` for each prelude file whose list a page's
+    /// diagnostics changed.
+    pub fn take_prelude_publishes(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.stale)
+            .into_iter()
+            .map(|uri| {
+                let diagnostics = self.union(&uri);
+                json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                    "params": {"uri": uri, "diagnostics": diagnostics}})
+            })
+            .collect()
+    }
+
     /// Records a check and gives a `publishDiagnostics` for every URI either
     /// it or the previous check found problems in, and every file tinymist has
     /// published for when a new index may change what its list filters.
@@ -289,7 +317,12 @@ impl ProjectView {
             .chain(self.rheo.keys().cloned())
             .chain(
                 reindexed
-                    .then(|| self.page.keys().cloned())
+                    .then(|| {
+                        self.page
+                            .keys()
+                            .chain(self.prelude.values().map(|(uri, _)| uri))
+                            .cloned()
+                    })
                     .into_iter()
                     .flatten(),
             )
@@ -309,10 +342,15 @@ impl ProjectView {
     }
 
     /// tinymist's diagnostics for `uri` less its false missing-label errors,
+    /// plus those it found in `uri` while compiling other pages (each once),
     /// then rheo's that do not repeat one of them (same range and message).
     fn union(&self, uri: &str) -> Vec<Value> {
         let index = self.indexed.then_some(&*self.labels);
-        let page: Vec<Value> = self
+        let repeats = |list: &[Value], d: &Value| {
+            list.iter()
+                .any(|p| p["range"] == d["range"] && p["message"] == d["message"])
+        };
+        let mut page: Vec<Value> = self
             .page
             .get(uri)
             .into_iter()
@@ -320,13 +358,20 @@ impl ProjectView {
             .filter(|d| !MissingLabel::of(d).is_some_and(|m| m.is_false(index)))
             .cloned()
             .collect();
+        for d in self
+            .prelude
+            .values()
+            .filter(|(prelude, _)| prelude == uri)
+            .flat_map(|(_, found)| found)
+        {
+            let false_label = MissingLabel::of(d).is_some_and(|m| m.is_false(index));
+            if !false_label && !repeats(&page, d) {
+                page.push(d.clone());
+            }
+        }
         let rheo = self.rheo.get(uri).map_or(&[][..], Vec::as_slice);
-        let repeats = |d: &Value| {
-            page.iter()
-                .any(|p| p["range"] == d["range"] && p["message"] == d["message"])
-        };
         page.iter()
-            .chain(rheo.iter().filter(|d| !repeats(d)))
+            .chain(rheo.iter().filter(|d| !repeats(&page, d)))
             .cloned()
             .collect()
     }

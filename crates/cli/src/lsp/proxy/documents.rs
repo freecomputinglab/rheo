@@ -1,18 +1,22 @@
 //! Rewrites the pages an editor opens in a rheo project to the text rheo
 //! synthesizes for them, so the page child compiles what a build would.
 
-use super::positions::{LineMap, PositionTranslator, Translated};
+use super::positions::{LineMap, Mapped, PositionTranslator, Translated};
 use super::reload::file_uri_path;
 use crate::lsp::synth::{RheoProject, SynthesizedPage};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
-/// The editor's open pages by URI. Every other document passes through as is.
+/// The editor's open pages by URI, and the `[spine] prelude` file when it is
+/// open, which is served as a page with an empty body so rheo's context is in
+/// scope. Every other document passes through as is.
 #[derive(Default)]
 pub struct OpenDocuments {
     open: HashMap<String, OpenDocument>,
+    /// The prelude was opened, changed or closed since pages last took it.
+    prelude_moved: bool,
 }
 
 impl OpenDocuments {
@@ -24,22 +28,66 @@ impl OpenDocuments {
             "textDocument/didOpen" => self.did_open(project, uri, message),
             "textDocument/didChange" => self.did_change(project, uri, message),
             "textDocument/didClose" => {
-                self.open.remove(uri);
+                self.prelude_moved |= self.open.remove(uri).is_some_and(|doc| doc.prelude);
                 None
             }
             _ => None,
         }
     }
 
-    /// Maps `value`'s synthesized lines to its open pages' author lines;
+    /// Maps `value`'s synthesized lines to its open documents' author lines;
     /// `uri` is the document of positions that name none of their own.
     pub fn to_author(&self, value: &mut Value, uri: Option<&str>) -> Translated {
-        PositionTranslator::new(&self.open).to_author(value, uri)
+        self.translator(|t| t.to_author(value, uri))
     }
 
-    /// Maps `value`'s author lines to its open pages' synthesized lines.
+    /// Maps `value`'s author lines to its open documents' synthesized lines.
     pub fn to_synth(&self, value: &mut Value, uri: Option<&str>) {
-        PositionTranslator::new(&self.open).to_synth(value, uri)
+        self.translator(|t| t.to_synth(value, uri))
+    }
+
+    fn translator<R>(&self, f: impl FnOnce(PositionTranslator<OpenDocument>) -> R) -> R {
+        f(PositionTranslator::new(&self.open, &|path| {
+            self.uri_of(path)
+        }))
+    }
+
+    /// The URI of `path`: the editor's own when it has the file open.
+    fn uri_of(&self, path: &Path) -> String {
+        self.open
+            .iter()
+            .find_map(|(uri, doc)| (doc.path == path).then(|| uri.clone()))
+            .unwrap_or_else(|| format!("file://{}", path.display()))
+    }
+
+    /// Takes the diagnostics of the page `params` publishes for that fall in
+    /// the prelude file out of it, giving the prelude's URI and them on its
+    /// own lines; the page's remaining diagnostics are left for
+    /// [`Self::to_author`]. `None` when the document has no prelude in it.
+    pub fn take_prelude_diagnostics(&self, params: &mut Value) -> Option<(String, Vec<Value>)> {
+        let uri = params.get("uri")?.as_str()?.to_string();
+        let span = self.open.get(&uri)?.page.prelude()?;
+        let starts_in_span = |d: &Value| {
+            let line = d.pointer("/range/start/line").and_then(Value::as_u64);
+            line.is_some_and(|l| span.line_of(l as usize).is_some())
+        };
+        let all = std::mem::take(params.get_mut("diagnostics")?.as_array_mut()?);
+        let (inside, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(starts_in_span);
+        params["diagnostics"] = Value::Array(rest);
+        let moved = inside
+            .into_iter()
+            .filter_map(|mut d| {
+                let end = d.pointer("/range/end/line")?.as_u64()? as usize;
+                d["range"]["end"]["line"] = json!(span.line_of(end)?);
+                let start = d.pointer("/range/start/line")?.as_u64()? as usize;
+                d["range"]["start"]["line"] = json!(span.line_of(start)?);
+                if let Some(related) = d.get_mut("relatedInformation") {
+                    self.to_author(related, Some(&uri));
+                }
+                Some(d)
+            })
+            .collect();
+        Some((self.uri_of(&span.path), moved))
     }
 
     /// The author's text of the open page `uri`.
@@ -47,29 +95,55 @@ impl OpenDocuments {
         self.open.get(uri).map(|doc| doc.text.as_str())
     }
 
-    /// Each open page's absolute path, URI and author text.
-    pub fn texts<'a>(
-        &'a self,
-        project: &'a RheoProject,
-    ) -> impl Iterator<Item = (PathBuf, &'a str, &'a str)> {
-        self.open.iter().map(|(uri, doc)| {
-            (
-                project.page_path(&doc.rel_path),
-                uri.as_str(),
-                doc.text.as_str(),
-            )
-        })
+    /// Each open document's absolute path, URI and author text.
+    pub fn texts(&self) -> impl Iterator<Item = (PathBuf, &str, &str)> {
+        self.open
+            .iter()
+            .map(|(uri, doc)| (doc.path.clone(), uri.as_str(), doc.text.as_str()))
     }
 
-    /// A full-text `didChange` per open page, re-synthesized against
-    /// `project`. A page it no longer synthesizes stops being tracked and the
-    /// author's own text goes instead, as for any page outside a project.
+    /// The synthesized page last sent for `uri`.
+    #[cfg(test)]
+    pub fn page(&self, uri: &str) -> Option<&SynthesizedPage> {
+        self.open.get(uri).map(|doc| &doc.page)
+    }
+
+    /// The editor's text of the open prelude file.
+    fn prelude_text(&self) -> Option<String> {
+        let doc = self.open.values().find(|doc| doc.prelude)?;
+        Some(doc.text.clone())
+    }
+
+    /// A full-text `didChange` per open document, re-synthesized against
+    /// `project`. A document it no longer synthesizes stops being tracked and
+    /// the author's own text goes instead, as for any page outside a project.
     pub fn resend(&mut self, project: &RheoProject) -> Vec<Value> {
+        self.resend_where(project, false)
+    }
+
+    /// A full-text `didChange` per open page when the prelude changed since
+    /// they last took it; the prelude's own was sent as it changed.
+    pub fn resend_after_prelude(&mut self, project: &RheoProject) -> Vec<Value> {
+        match std::mem::take(&mut self.prelude_moved) {
+            true => self.resend_where(project, true),
+            false => Vec::new(),
+        }
+    }
+
+    fn resend_where(&mut self, project: &RheoProject, pages_only: bool) -> Vec<Value> {
+        let prelude = self.prelude_text();
         let mut messages = Vec::new();
         for (uri, doc) in std::mem::take(&mut self.open) {
+            if pages_only && doc.prelude {
+                self.open.insert(uri, doc);
+                continue;
+            }
             let synthesized = OpenDocument::rel_path(project, &uri).and_then(|rel_path| {
-                project.has_page(&rel_path).then_some(())?;
-                let page = project.synthesize_buffer(&rel_path, &doc.text).ok()?;
+                (project.has_page(&rel_path) || project.prelude_rel() == Some(&rel_path))
+                    .then_some(())?;
+                let page =
+                    OpenDocument::synthesize(project, &rel_path, &doc.text, prelude.as_deref())
+                        .ok()?;
                 Some((rel_path, page))
             });
             let text = match synthesized {
@@ -78,6 +152,8 @@ impl OpenDocuments {
                     self.open.insert(
                         uri.clone(),
                         OpenDocument {
+                            prelude: project.prelude_rel() == Some(&rel_path),
+                            path: project.page_path(&rel_path),
                             rel_path,
                             page,
                             ..doc
@@ -102,22 +178,26 @@ impl OpenDocuments {
             .pointer("/params/textDocument/text")?
             .as_str()?
             .to_string();
-        let page = project
-            .synthesize_buffer(&rel_path, &text)
-            .inspect_err(
-                |err| debug!(uri, %err, "not a page rheo synthesizes; forwarding it as is"),
-            )
-            .ok()?;
+        let page =
+            OpenDocument::synthesize(project, &rel_path, &text, self.prelude_text().as_deref())
+                .inspect_err(
+                    |err| debug!(uri, %err, "not a page rheo synthesizes; forwarding it as is"),
+                )
+                .ok()?;
         let mut out = message.clone();
         out["params"]["textDocument"]["text"] = json!(page.text);
         let version = message.pointer("/params/textDocument/version");
+        let prelude = project.prelude_rel() == Some(&rel_path);
+        self.prelude_moved |= prelude;
         self.open.insert(
             uri.to_string(),
             OpenDocument {
+                path: project.page_path(&rel_path),
                 rel_path,
                 text,
                 version: version.and_then(Value::as_i64).unwrap_or_default(),
                 page,
+                prelude,
             },
         );
         Some(out)
@@ -129,13 +209,20 @@ impl OpenDocuments {
     /// so later incremental changes still apply to what the child holds.
     fn did_change(&mut self, project: &RheoProject, uri: &str, message: &Value) -> Option<Value> {
         let changes = message.pointer("/params/contentChanges")?.as_array()?;
+        let prelude = self.prelude_text();
         let doc = self.open.get_mut(uri)?;
         changes.iter().for_each(|change| doc.apply(change));
         doc.version = message
             .pointer("/params/textDocument/version")
             .and_then(Value::as_i64)
             .unwrap_or(doc.version);
-        let text = match project.synthesize_buffer(&doc.rel_path, &doc.text) {
+        self.prelude_moved |= doc.prelude;
+        let text = match OpenDocument::synthesize(
+            project,
+            &doc.rel_path,
+            &doc.text,
+            prelude.as_deref(),
+        ) {
             Ok(page) => {
                 doc.page = page;
                 doc.page.text.clone()
@@ -156,6 +243,9 @@ impl OpenDocuments {
 struct OpenDocument {
     /// Path relative to the project's content directory.
     rel_path: String,
+    path: PathBuf,
+    /// Whether this is the `[spine] prelude` file, served as a page's text.
+    prelude: bool,
     text: String,
     /// The editor's last version of the page.
     version: i64,
@@ -163,7 +253,7 @@ struct OpenDocument {
 }
 
 impl LineMap for OpenDocument {
-    fn to_author(&self, synth_line: usize) -> Option<usize> {
+    fn to_author(&self, synth_line: usize) -> Option<Mapped> {
         self.page.to_author(synth_line)
     }
 
@@ -173,6 +263,20 @@ impl LineMap for OpenDocument {
 }
 
 impl OpenDocument {
+    /// `rel_path` as the page child should see it: the prelude file as a page
+    /// with an empty body, any other page with `prelude` in place of the file.
+    fn synthesize(
+        project: &RheoProject,
+        rel_path: &str,
+        text: &str,
+        prelude: Option<&str>,
+    ) -> rheo_core::Result<SynthesizedPage> {
+        if project.prelude_rel() == Some(rel_path) {
+            return project.synthesize_prelude(text);
+        }
+        project.synthesize_page(rel_path, text, prelude)
+    }
+
     /// `uri`'s path relative to `project`'s content directory, when it names
     /// a `.typ` file there.
     fn rel_path(project: &RheoProject, uri: &str) -> Option<String> {
@@ -340,6 +444,8 @@ mod tests {
         let (_tmp, rheo) = project();
         let mut doc = OpenDocument {
             rel_path: "intro.typ".into(),
+            path: PathBuf::new(),
+            prelude: false,
             text: "aé😀b\r\nz".into(),
             version: 0,
             page: rheo.synthesize("intro.typ").unwrap(),

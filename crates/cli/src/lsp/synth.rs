@@ -15,9 +15,11 @@
 //! disk in the project while it is open.
 
 use rheo_core::project::ProjectConfig;
-use rheo_core::{Buffers, Build, BuildOptions, FormatPlugin, LspSession, Result, RheoError};
+use rheo_core::{
+    Buffers, Build, BuildOptions, FormatPlugin, LspPage, LspSession, Result, RheoError,
+};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tracing::{debug, warn};
 
 /// The output format this module synthesizes pages for. An LSP always wants
@@ -32,7 +34,12 @@ pub struct RheoProject {
     /// The content directory relative to `root`, `/`-separated; empty when
     /// content sits at the root.
     content_dir: String,
+    /// The `[spine] prelude` path, relative to the content directory.
+    prelude: Option<String>,
     session: LspSession,
+    /// The session prepared with the prelude buffer last synthesized from, by
+    /// its text: a session reads the prelude once, when it is prepared.
+    buffered: Mutex<Option<(String, Arc<LspSession>)>>,
     /// Every support file written under `root`, removed on drop.
     written: Vec<PathBuf>,
 }
@@ -49,6 +56,11 @@ impl RheoProject {
             .and_then(|dir| dir.strip_prefix(&root).ok().map(Path::to_path_buf))
             .map(|dir| dir.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
+        let prelude = rheo_core::Spine::merged_over(
+            project.config.spine_for_plugin(FORMAT),
+            project.config.spine.as_ref(),
+        )
+        .prelude;
         let plugins: Vec<Box<dyn FormatPlugin>> = vec![Box::new(rheo_html::HtmlPlugin)];
         let opts = BuildOptions {
             formats: vec![FORMAT.to_string()],
@@ -60,7 +72,9 @@ impl RheoProject {
         let mut project = Self {
             root,
             content_dir,
+            prelude,
             session,
+            buffered: Mutex::new(None),
             written: Vec::new(),
         };
         project.write_support_files()?;
@@ -146,11 +160,38 @@ impl RheoProject {
             .text)
     }
 
+    /// `path` as `buffers` has it, through a session that read `prelude`, the
+    /// editor's text of the prelude file, when that is given.
+    fn page(&self, path: &str, buffers: &Buffers, prelude: Option<&str>) -> Result<LspPage> {
+        let Some(text) = prelude.filter(|_| self.prelude.is_some()) else {
+            return self.session.page(path, buffers);
+        };
+        let mut cached = self.buffered.lock().unwrap_or_else(|e| e.into_inner());
+        let session = match cached.as_ref().filter(|(have, _)| have == text) {
+            Some((_, session)) => session.clone(),
+            None => {
+                let session = Arc::new(self.build().lsp_session(FORMAT, buffers)?);
+                *cached = Some((text.to_string(), session.clone()));
+                session
+            }
+        };
+        session.page(path, buffers)
+    }
+
     /// `buffer`, when given, as the text of `rel_path`.
     fn buffers(&self, rel_path: &str, buffer: Option<&str>) -> Buffers {
+        self.buffers_with(rel_path, buffer, None)
+    }
+
+    /// `buffer` as the text of `rel_path` and `prelude` as the text of the
+    /// `[spine] prelude` file, each when given.
+    fn buffers_with(&self, rel_path: &str, buffer: Option<&str>, prelude: Option<&str>) -> Buffers {
+        let prelude = self.prelude.as_deref().zip(prelude);
         buffer
-            .map(|text| (self.page_path(rel_path), text.to_string()))
+            .map(|text| (rel_path, text))
             .into_iter()
+            .chain(prelude)
+            .map(|(rel, text)| (self.page_path(rel), text.to_string()))
             .collect()
     }
 
@@ -185,19 +226,82 @@ impl RheoProject {
     /// The injection stays the one derived from the spine at [`Self::open`];
     /// only the body spliced in changes.
     pub fn synthesize_buffer(&self, rel_path: &str, author_text: &str) -> Result<SynthesizedPage> {
+        self.synthesize_page(rel_path, author_text, None)
+    }
+
+    /// As [`Self::synthesize_buffer`], with `prelude` (the editor's buffer of
+    /// the `[spine] prelude` file, when open) spliced in place of the file.
+    pub fn synthesize_page(
+        &self,
+        rel_path: &str,
+        author_text: &str,
+        prelude: Option<&str>,
+    ) -> Result<SynthesizedPage> {
         let path = self.project_path(rel_path);
-        let page = self
-            .session
-            .page(&path, &self.buffers(rel_path, Some(author_text)))?;
+        let buffers = self.buffers_with(rel_path, Some(author_text), prelude);
+        let page = self.page(&path, &buffers, prelude)?;
         let line_delta = page
             .line_delta(&path)
             .ok_or_else(|| RheoError::InvalidData {
                 message: format!("the synthesized text of {path} does not carry its authored body"),
             })?;
+        let prelude = self.prelude.as_deref().and_then(|rel| {
+            let text = match prelude {
+                Some(text) => text.to_string(),
+                None => std::fs::read_to_string(self.page_path(rel)).ok()?,
+            };
+            Some(Span {
+                path: self.page_path(rel),
+                start: page.line_delta(&self.project_path(rel))?,
+                lines: text.split('\n').count(),
+            })
+        });
         Ok(SynthesizedPage {
             text: page.text,
             line_delta,
             body_line_count: author_text.split('\n').count(),
+            prelude,
+        })
+    }
+
+    /// The path of the `[spine] prelude` file relative to the content
+    /// directory, when one is set.
+    pub fn prelude_rel(&self) -> Option<&str> {
+        self.prelude.as_deref()
+    }
+
+    /// The prelude file's `text` as a language server sees it: the first
+    /// page's synthesis with an empty body, so the prelude is read with
+    /// rheo's context in scope. Its own lines are the page's "body".
+    pub fn synthesize_prelude(&self, text: &str) -> Result<SynthesizedPage> {
+        let rel = self
+            .prelude
+            .as_deref()
+            .ok_or_else(|| RheoError::InvalidData {
+                message: "the project sets no spine prelude".into(),
+            })?;
+        let host = self
+            .session
+            .pages()
+            .next()
+            .ok_or_else(|| RheoError::InvalidData {
+                message: "the project has no page to host its prelude".into(),
+            })?;
+        let host = host
+            .strip_prefix(&format!("{}/", self.content_dir))
+            .unwrap_or(host);
+        let buffers = self.buffers_with(host, Some(""), Some(text));
+        let page = self.page(&self.project_path(host), &buffers, Some(text))?;
+        let line_delta =
+            page.line_delta(&self.project_path(rel))
+                .ok_or_else(|| RheoError::InvalidData {
+                    message: format!("the synthesized text of {host} does not carry the prelude"),
+                })?;
+        Ok(SynthesizedPage {
+            text: page.text,
+            line_delta,
+            body_line_count: text.split('\n').count(),
+            prelude: None,
         })
     }
 }
@@ -229,6 +333,27 @@ pub struct SynthesizedPage {
     line_delta: usize,
     /// Number of lines the author's own body spans.
     body_line_count: usize,
+    /// Where the `[spine] prelude` file sits in `text`, when it is not the
+    /// document this page was synthesized for.
+    prelude: Option<Span>,
+}
+
+/// A run of lines of a synthesized page that one authored file supplied.
+#[derive(Clone, Debug)]
+pub struct Span {
+    /// The authored file's absolute path.
+    pub path: PathBuf,
+    /// First line of the file in the synthesized text.
+    pub start: usize,
+    pub lines: usize,
+}
+
+impl Span {
+    /// The file's own line for synthesized line `synth_line`, when inside it.
+    pub fn line_of(&self, synth_line: usize) -> Option<usize> {
+        let line = synth_line.checked_sub(self.start)?;
+        (line < self.lines).then_some(line)
+    }
 }
 
 impl SynthesizedPage {
@@ -244,6 +369,11 @@ impl SynthesizedPage {
     pub fn synth_line_to_author(&self, synth_line: usize) -> Option<usize> {
         let author_line = synth_line.checked_sub(self.line_delta)?;
         (author_line < self.body_line_count).then_some(author_line)
+    }
+
+    /// The prelude file's span in this page, when it is another document's.
+    pub fn prelude(&self) -> Option<&Span> {
+        self.prelude.as_ref()
     }
 }
 

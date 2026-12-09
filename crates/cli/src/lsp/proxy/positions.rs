@@ -4,6 +4,7 @@
 use crate::lsp::synth::SynthesizedPage;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// Keys whose object value is a range with `start` and `end` positions.
 const RANGE_KEYS: [&str; 5] = [
@@ -14,17 +15,32 @@ const RANGE_KEYS: [&str; 5] = [
     "originSelectionRange",
 ];
 
-/// A line mapping between a page's author text and the text a server sees.
+/// An author line, and the file it is in when that is not the document the
+/// position was asked about.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Mapped {
+    pub line: usize,
+    pub file: Option<PathBuf>,
+}
+
+/// A line mapping between a document's author text and the text a server sees.
 pub trait LineMap {
-    /// Author line for a synthesized line, or `None` when the line is not the author's text.
-    fn to_author(&self, synth_line: usize) -> Option<usize>;
+    /// Where a synthesized line came from, or `None` when it is not authored text.
+    fn to_author(&self, synth_line: usize) -> Option<Mapped>;
     /// Synthesized line for an author line; always succeeds.
     fn to_synth(&self, author_line: usize) -> usize;
 }
 
 impl LineMap for SynthesizedPage {
-    fn to_author(&self, synth_line: usize) -> Option<usize> {
-        self.synth_line_to_author(synth_line)
+    fn to_author(&self, synth_line: usize) -> Option<Mapped> {
+        if let Some(line) = self.synth_line_to_author(synth_line) {
+            return Some(Mapped { line, file: None });
+        }
+        let prelude = self.prelude()?;
+        Some(Mapped {
+            line: prelude.line_of(synth_line)?,
+            file: Some(prelude.path.clone()),
+        })
     }
 
     fn to_synth(&self, author_line: usize) -> usize {
@@ -47,14 +63,20 @@ pub enum Translated {
 /// Only `line` is rewritten (the injection is a whole-line prefix, so
 /// `character` is unchanged). A position's document is the nearest enclosing
 /// `uri`/`targetUri`, else the URI the caller supplies; positions of documents
-/// absent from the map are left alone.
+/// absent from the map are left alone. A position that lands in another
+/// authored file moves that enclosing `uri`/`targetUri` to the file's URI.
 pub struct PositionTranslator<'a, M> {
     maps: &'a HashMap<String, M>,
+    uri_of: &'a dyn Fn(&Path) -> String,
 }
 
+/// A mapped position's file when it is not the document asked about.
+type Retarget = Option<PathBuf>;
+
 impl<'a, M: LineMap> PositionTranslator<'a, M> {
-    pub fn new(maps: &'a HashMap<String, M>) -> Self {
-        Self { maps }
+    /// `uri_of` names the URI of a file a position may move to.
+    pub fn new(maps: &'a HashMap<String, M>, uri_of: &'a dyn Fn(&Path) -> String) -> Self {
+        Self { maps, uri_of }
     }
 
     /// Maps synthesized lines to author lines (tinymist to editor).
@@ -84,22 +106,38 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
                 true
             }
             Value::Object(map) => {
-                let own = ["uri", "targetUri"]
-                    .iter()
-                    .find_map(|k| map.get(*k).and_then(Value::as_str))
-                    .map(str::to_owned);
-                let uri = own.as_deref().or(uri);
+                let own_key = ["uri", "targetUri"]
+                    .into_iter()
+                    .find(|k| map.get(*k).is_some_and(Value::is_string));
+                let own = own_key.and_then(|k| map[k].as_str()).map(str::to_owned);
+                let mut moved: Retarget = None;
                 for (key, child) in map.iter_mut() {
+                    // A link's origin is in the document asked about.
+                    let uri = match key.as_str() {
+                        "originSelectionRange" => uri,
+                        _ => own.as_deref().or(uri),
+                    };
+                    let mut file: Retarget = None;
                     let ok = if RANGE_KEYS.contains(&key.as_str()) && child.is_object() {
-                        self.range(child, uri, to_author)
+                        self.range(child, uri, to_author, &mut file)
                     } else if key == "position" && child.is_object() {
-                        self.position(child, uri, to_author)
+                        self.position(child, uri, to_author, &mut file)
                     } else {
                         self.walk(child, uri, to_author)
                     };
                     if !ok {
                         return false;
                     }
+                    if let Some(file) = file {
+                        // Only an object's own `uri` can follow its position.
+                        if own_key.is_none() || moved.as_ref().is_some_and(|m| *m != file) {
+                            return false;
+                        }
+                        moved = Some(file);
+                    }
+                }
+                if let (Some(file), Some(key)) = (moved, own_key) {
+                    map.insert(key.to_string(), Value::from((self.uri_of)(&file)));
                 }
                 true
             }
@@ -107,14 +145,38 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
         }
     }
 
-    fn range(&self, range: &mut Value, uri: Option<&str>, to_author: bool) -> bool {
-        ["start", "end"].iter().all(|k| match range.get_mut(*k) {
-            Some(p) => self.position(p, uri, to_author),
-            None => true,
-        })
+    fn range(
+        &self,
+        range: &mut Value,
+        uri: Option<&str>,
+        to_author: bool,
+        file: &mut Retarget,
+    ) -> bool {
+        let mut ends = Vec::new();
+        for k in ["start", "end"] {
+            let mut end: Retarget = None;
+            if let Some(p) = range.get_mut(k)
+                && !self.position(p, uri, to_author, &mut end)
+            {
+                return false;
+            }
+            ends.push(end);
+        }
+        // A range straddling two files has no one place to go.
+        if ends[0] != ends[1] {
+            return false;
+        }
+        *file = ends.swap_remove(0);
+        true
     }
 
-    fn position(&self, pos: &mut Value, uri: Option<&str>, to_author: bool) -> bool {
+    fn position(
+        &self,
+        pos: &mut Value,
+        uri: Option<&str>,
+        to_author: bool,
+        file: &mut Retarget,
+    ) -> bool {
         let Some(map) = uri.and_then(|u| self.maps.get(u)) else {
             return true;
         };
@@ -125,11 +187,15 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
         let mapped = if to_author {
             map.to_author(line)
         } else {
-            Some(map.to_synth(line))
+            Some(Mapped {
+                line: map.to_synth(line),
+                file: None,
+            })
         };
         match mapped {
-            Some(l) => {
-                pos["line"] = Value::from(l);
+            Some(mapped) => {
+                pos["line"] = Value::from(mapped.line);
+                *file = mapped.file;
                 true
             }
             None => false,
@@ -140,16 +206,29 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::synth::Span;
     use serde_json::json;
 
     struct Fake {
         delta: usize,
         body: usize,
+        prelude: Option<Span>,
+    }
+
+    fn translator(maps: &HashMap<String, Fake>) -> PositionTranslator<'_, Fake> {
+        PositionTranslator::new(maps, &|path| format!("file://{}", path.display()))
     }
 
     impl LineMap for Fake {
-        fn to_author(&self, l: usize) -> Option<usize> {
-            l.checked_sub(self.delta).filter(|a| *a < self.body)
+        fn to_author(&self, l: usize) -> Option<Mapped> {
+            if let Some(file) = self.prelude.as_ref().filter(|p| p.line_of(l).is_some()) {
+                return Some(Mapped {
+                    line: file.line_of(l)?,
+                    file: Some(file.path.clone()),
+                });
+            }
+            let line = l.checked_sub(self.delta).filter(|a| *a < self.body)?;
+            Some(Mapped { line, file: None })
         }
         fn to_synth(&self, l: usize) -> usize {
             l + self.delta
@@ -162,6 +241,7 @@ mod tests {
             Fake {
                 delta: 10,
                 body: 20,
+                prelude: None,
             },
         )])
     }
@@ -176,10 +256,7 @@ mod tests {
     fn diagnostic_in_body_is_translated() {
         let m = maps();
         let mut v = json!({"uri": "file:///a.typ", "diagnostics": [diag(15)]});
-        assert_eq!(
-            PositionTranslator::new(&m).to_author(&mut v, None),
-            Translated::Kept
-        );
+        assert_eq!(translator(&m).to_author(&mut v, None), Translated::Kept);
         let r = &v["diagnostics"][0]["range"];
         assert_eq!(r["start"], json!({"line": 5, "character": 3}));
         assert_eq!(r["end"], json!({"line": 5, "character": 7}));
@@ -189,7 +266,7 @@ mod tests {
     fn diagnostic_in_injected_prefix_is_dropped_not_moved() {
         let m = maps();
         let mut v = json!({"uri": "file:///a.typ", "diagnostics": [diag(2), diag(12)]});
-        PositionTranslator::new(&m).to_author(&mut v, None);
+        translator(&m).to_author(&mut v, None);
         let d = v["diagnostics"].as_array().unwrap();
         assert_eq!(d.len(), 1);
         assert_eq!(d[0]["range"]["start"]["line"], 2);
@@ -200,7 +277,7 @@ mod tests {
         let m = maps();
         let mut v = diag(2);
         assert_eq!(
-            PositionTranslator::new(&m).to_author(&mut v, Some("file:///a.typ")),
+            translator(&m).to_author(&mut v, Some("file:///a.typ")),
             Translated::Unmappable
         );
     }
@@ -213,7 +290,7 @@ mod tests {
             {"location": {"uri": "file:///a.typ", "range": diag(1)["range"]}, "message": "x"}
         ]);
         let mut v = json!({"uri": "file:///a.typ", "diagnostics": [d]});
-        PositionTranslator::new(&m).to_author(&mut v, None);
+        translator(&m).to_author(&mut v, None);
         assert_eq!(v["diagnostics"][0]["relatedInformation"], json!([]));
         assert_eq!(v["diagnostics"][0]["range"]["start"]["line"], 2);
     }
@@ -223,7 +300,7 @@ mod tests {
         let m = maps();
         let mut v = json!({"uri": "file:///other.typ", "diagnostics": [diag(2)]});
         let before = v.clone();
-        PositionTranslator::new(&m).to_author(&mut v, None);
+        translator(&m).to_author(&mut v, None);
         assert_eq!(v, before);
     }
 
@@ -234,7 +311,7 @@ mod tests {
             {"uri": "file:///a.typ", "range": diag(11)["range"]},
             {"uri": "file:///other.typ", "range": diag(11)["range"]}
         ]);
-        PositionTranslator::new(&m).to_author(&mut v, None);
+        translator(&m).to_author(&mut v, None);
         assert_eq!(v[0]["range"]["start"]["line"], 1);
         assert_eq!(v[1]["range"]["start"]["line"], 11);
     }
@@ -243,7 +320,7 @@ mod tests {
     fn inherited_uri_and_position_key() {
         let m = maps();
         let mut v = json!({"position": {"line": 4, "character": 2}});
-        PositionTranslator::new(&m).to_synth(&mut v, Some("file:///a.typ"));
+        translator(&m).to_synth(&mut v, Some("file:///a.typ"));
         assert_eq!(v["position"], json!({"line": 14, "character": 2}));
     }
 
@@ -251,8 +328,75 @@ mod tests {
     fn author_to_synth_adds_delta() {
         let m = maps();
         let mut v = json!({"textDocument": {"uri": "file:///a.typ"}, "range": diag(3)["range"]});
-        PositionTranslator::new(&m).to_synth(&mut v, Some("file:///a.typ"));
+        translator(&m).to_synth(&mut v, Some("file:///a.typ"));
         assert_eq!(v["range"]["start"]["line"], 13);
         assert_eq!(v["range"]["end"]["character"], 7);
+    }
+
+    /// Lines 4..9 of the page are the prelude's own lines 0..5; 10..30 the body.
+    fn with_prelude() -> HashMap<String, Fake> {
+        HashMap::from([(
+            "file:///a.typ".to_owned(),
+            Fake {
+                delta: 10,
+                body: 20,
+                prelude: Some(Span {
+                    path: "/p.typ".into(),
+                    start: 4,
+                    lines: 5,
+                }),
+            },
+        )])
+    }
+
+    #[test]
+    fn location_in_the_prelude_moves_to_its_file() {
+        let m = with_prelude();
+        let mut v = json!([
+            {"uri": "file:///a.typ", "range": diag(6)["range"]},
+            {"uri": "file:///a.typ", "range": diag(12)["range"]},
+            {"uri": "file:///a.typ", "range": diag(1)["range"]}
+        ]);
+        translator(&m).to_author(&mut v, None);
+        let v = v.as_array().unwrap();
+        assert_eq!(v.len(), 2, "injected text is dropped: {v:?}");
+        assert_eq!(v[0]["uri"], "file:///p.typ");
+        assert_eq!(v[0]["range"]["start"]["line"], 2);
+        assert_eq!(v[1]["uri"], "file:///a.typ");
+        assert_eq!(v[1]["range"]["start"]["line"], 2);
+    }
+
+    #[test]
+    fn location_link_target_in_the_prelude_keeps_its_origin() {
+        let m = with_prelude();
+        let mut v = json!([{
+            "originSelectionRange": diag(15)["range"],
+            "targetUri": "file:///a.typ",
+            "targetRange": diag(5)["range"],
+            "targetSelectionRange": diag(5)["range"]}]);
+        translator(&m).to_author(&mut v, Some("file:///a.typ"));
+        assert_eq!(v[0]["targetUri"], "file:///p.typ");
+        assert_eq!(v[0]["targetRange"]["start"]["line"], 1);
+        assert_eq!(v[0]["originSelectionRange"]["start"]["line"], 5);
+    }
+
+    #[test]
+    fn range_straddling_the_prelude_and_body_is_dropped() {
+        let m = with_prelude();
+        let mut range = diag(8)["range"].clone();
+        range["end"]["line"] = json!(11);
+        let mut v = json!([{"uri": "file:///a.typ", "range": range}]);
+        translator(&m).to_author(&mut v, None);
+        assert_eq!(v, json!([]));
+    }
+
+    #[test]
+    fn a_position_in_the_prelude_with_no_uri_to_move_is_unmappable() {
+        let m = with_prelude();
+        let mut v = json!({"range": diag(6)["range"]});
+        assert_eq!(
+            translator(&m).to_author(&mut v, Some("file:///a.typ")),
+            Translated::Unmappable
+        );
     }
 }
