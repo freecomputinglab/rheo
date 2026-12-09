@@ -6,6 +6,7 @@
 //! to [`BuildOptions`] and calls [`Build::prepare`] then [`Build::run`].
 
 use crate::assets::AssetResolver;
+use crate::buffers::Buffers;
 use crate::compile::export_bundle;
 use crate::config::{NarrowMode, PluginSection};
 use crate::diagnostics::DiagnosticReport;
@@ -878,7 +879,13 @@ impl Build {
         packages: &PackageIndex,
         resolver: &Arc<crate::packages::PackageResolver>,
     ) -> Result<CompiledSpine> {
-        let prepared = self.prepare_spine(plugin, plugin_section, content_dir, packages)?;
+        let prepared = self.prepare_spine(
+            plugin,
+            plugin_section,
+            content_dir,
+            packages,
+            &Buffers::default(),
+        )?;
         let mut pass = self.compile_bundle_once(
             plugin,
             &prepared.moulded,
@@ -953,27 +960,55 @@ impl Build {
             .ok_or_else(|| {
                 RheoError::project_config(format!("format {format} is not selected for this build"))
             })?;
+        self.plugin_world(plugin.as_ref(), true, &Buffers::default())?
+            .lsp_page(path)
+    }
+
+    /// Every diagnostic a compile of the project reports, with `buffers` read
+    /// in place of the files they name. Compiles one format (HTML when
+    /// selected, else the first) and writes nothing.
+    pub fn check(&self, buffers: &Buffers) -> Result<DiagnosticReport> {
+        let plugin = self
+            .plugins
+            .iter()
+            .find(|p| p.name() == "html")
+            .or_else(|| self.plugins.first())
+            .ok_or_else(|| RheoError::project_config("no format is selected for this build"))?;
+        let world = self.plugin_world(plugin.as_ref(), false, buffers)?;
+        // A failed compile's errors are already in the world's report.
+        let _ = world.compile_bundle();
+        Ok(world.take_diagnostics())
+    }
+
+    /// The world `plugin`'s whole spine compiles in, prepared from scratch
+    /// and single-pass, so its context never carries title overrides.
+    fn plugin_world(
+        &self,
+        plugin: &dyn FormatPlugin,
+        inline_context: bool,
+        buffers: &Buffers,
+    ) -> Result<RheoWorld> {
         let default_section = PluginSection::default();
         let plugin_section = self
             .project
             .config
             .plugin_sections
-            .get(format)
+            .get(plugin.name())
             .unwrap_or(&default_section);
         let typ_files = self.project.current_typ_files()?;
         let (packages, resolver) =
             self.resolve_packages(&typ_files, plugin_section.auto_detect_packages.get())?;
         let content_dir = resolve_effective_content_dir(&self.project);
         let prepared =
-            self.prepare_spine(plugin.as_ref(), plugin_section, &content_dir, &packages)?;
+            self.prepare_spine(plugin, plugin_section, &content_dir, &packages, buffers)?;
         self.bundle_world(
-            plugin.as_ref(),
+            plugin,
             &prepared.moulded,
             prepared.global_context(&HashMap::new()),
             &resolver,
-            true,
-        )?
-        .lsp_page(path)
+            inline_context,
+            buffers,
+        )
     }
 
     /// Scan, assemble and mould `plugin`'s spine: everything short of
@@ -984,27 +1019,17 @@ impl Build {
         plugin_section: &PluginSection,
         content_dir: &Path,
         packages: &PackageIndex,
+        buffers: &Buffers,
     ) -> Result<PreparedSpine> {
-        let SpineScanResult {
-            scan,
-            layout,
-            title,
-            prelude,
-        } = self.timed(phase::SPINE_SCAN, Some(plugin.name()), || {
-            self.resolve_spine_scan(plugin, plugin_section, content_dir)
+        let scan = self.timed(phase::SPINE_SCAN, Some(plugin.name()), || {
+            self.resolve_spine_scan(plugin, plugin_section, content_dir, buffers)
         })?;
         let marrow_ctx = self.timed(phase::MARROW, Some(plugin.name()), || {
-            self.resolve_marrow(plugin, plugin_section, content_dir, packages)
+            self.resolve_marrow(plugin, plugin_section, content_dir, packages, buffers)
         })?;
 
-        let virtual_spine = self.build_virtual_spine(
-            scan,
-            layout,
-            title,
-            prelude,
-            marrow_ctx.marrow,
-            marrow_ctx.marrow_prologue,
-        )?;
+        let virtual_spine =
+            self.build_virtual_spine(scan, marrow_ctx.marrow, marrow_ctx.marrow_prologue, buffers)?;
 
         let moulded = self.timed(phase::MOULD, Some(plugin.name()), || {
             self.mould_bundle(&virtual_spine, plugin)
@@ -1026,6 +1051,7 @@ impl Build {
         plugin: &dyn FormatPlugin,
         plugin_section: &PluginSection,
         content_dir: &Path,
+        buffers: &Buffers,
     ) -> Result<SpineScanResult> {
         let spine = crate::config::Spine::merged_over(
             plugin_section.spine.as_ref(),
@@ -1066,7 +1092,7 @@ impl Build {
             None => None,
             Some(rel) => {
                 let path = content_dir.join(rel);
-                let text = std::fs::read_to_string(&path).map_err(|e| {
+                let text = buffers.read_to_string(&path).map_err(|e| {
                     RheoError::io(e, format!("reading spine prelude '{}'", path.display()))
                 })?;
                 // The project-relative display path — what every other
@@ -1113,6 +1139,7 @@ impl Build {
         plugin_section: &PluginSection,
         content_dir: &Path,
         packages: &PackageIndex,
+        buffers: &Buffers,
     ) -> Result<MarrowContext> {
         let target = plugin.rheo_target();
         let ext = target.map(|_| plugin.extension());
@@ -1139,14 +1166,16 @@ impl Build {
                 (crate::MARROW_PROLOGUE_FILE, &mut marrow_prologue),
                 (crate::MARROW_EPILOGUE_FILE, &mut marrow),
             ] {
-                if let Some(source) = read_marrow_at(&self.project.root, &content_dir.join(name))? {
+                if let Some(source) =
+                    read_marrow_at(&self.project.root, &content_dir.join(name), buffers)?
+                {
                     into.push(source);
                     explicit = true;
                 }
             }
             if !explicit {
                 let bare = content_dir.join(self.project.config.marrow_file());
-                if let Some(source) = read_marrow_at(&self.project.root, &bare)? {
+                if let Some(source) = read_marrow_at(&self.project.root, &bare, buffers)? {
                     match self.project.config.marrow_is_epilogue() {
                         true => marrow.push(source),
                         false => marrow_prologue.push(source),
@@ -1163,18 +1192,21 @@ impl Build {
         })
     }
 
-    /// Build and collision-check the `VirtualSpine` from a resolved scan,
-    /// layout, title, and marrow.
+    /// Build and collision-check the `VirtualSpine` from a resolved scan
+    /// and marrow.
     fn build_virtual_spine(
         &self,
-        scan: SpineScan,
-        layout: SpineLayout,
-        title: Option<String>,
-        prelude: Option<SpinePrelude>,
+        SpineScanResult {
+            scan,
+            layout,
+            title,
+            prelude,
+        }: SpineScanResult,
         marrow: Vec<MarrowSource>,
         marrow_prologue: Vec<MarrowSource>,
+        buffers: &Buffers,
     ) -> Result<VirtualSpine> {
-        let virtual_spine = VirtualSpine::build(scan, &self.project.root, layout)?
+        let virtual_spine = VirtualSpine::build_with(scan, &self.project.root, layout, buffers)?
             .with_title(title)
             .with_vertebra_prelude(prelude)
             .with_marrow(marrow)
@@ -1244,6 +1276,7 @@ impl Build {
         global_context: crate::synth::typst_literal::TypstLiteral,
         resolver: &Arc<crate::packages::PackageResolver>,
         inline_context: bool,
+        buffers: &Buffers,
     ) -> Result<RheoWorld> {
         RheoWorld::new_for_bundle(
             &self.project.root,
@@ -1266,6 +1299,7 @@ impl Build {
                         .image_assets
                         .get(),
                 inline_context,
+                buffers: buffers.relative_to(&self.project.root),
                 ..Default::default()
             },
         )
@@ -1280,7 +1314,14 @@ impl Build {
         global_context: crate::synth::typst_literal::TypstLiteral,
         resolver: &Arc<crate::packages::PackageResolver>,
     ) -> Result<CompiledBundlePass> {
-        let world = self.bundle_world(plugin, moulded, global_context, resolver, false)?;
+        let world = self.bundle_world(
+            plugin,
+            moulded,
+            global_context,
+            resolver,
+            false,
+            &Buffers::default(),
+        )?;
         self.enable_typst_instrumentation();
         // Drained whether or not the compile succeeded: a failed pass's
         // diagnostics are exactly the ones worth rendering.
@@ -2084,19 +2125,24 @@ impl Build {
         let mut plans: Vec<Plan> = Vec::with_capacity(self.plugins.len());
         let mut fallback: Option<String> = None;
 
+        let buffers = Buffers::default();
         for plugin in &self.plugins {
             let ctx =
                 self.plugin_asset_context(plugin.as_ref(), &packages, &default_section, true)?;
-            let scan = self.resolve_spine_scan(plugin.as_ref(), ctx.section, &content_dir)?;
-            let marrow_ctx =
-                self.resolve_marrow(plugin.as_ref(), ctx.section, &content_dir, &packages)?;
+            let scan =
+                self.resolve_spine_scan(plugin.as_ref(), ctx.section, &content_dir, &buffers)?;
+            let marrow_ctx = self.resolve_marrow(
+                plugin.as_ref(),
+                ctx.section,
+                &content_dir,
+                &packages,
+                &buffers,
+            )?;
             let virtual_spine = self.build_virtual_spine(
-                scan.scan,
-                scan.layout,
-                scan.title,
-                scan.prelude,
+                scan,
                 marrow_ctx.marrow,
                 marrow_ctx.marrow_prologue,
+                &buffers,
             )?;
 
             if fallback.is_none() && plugin.assembles_whole_spine() {
@@ -2877,8 +2923,8 @@ fn rebuild_trace_filename(idx: usize, devserver: bool) -> String {
 /// was read from; `None` when it does not exist. Any other read error is
 /// fatal — a marrow present but unreadable would otherwise mint none of the
 /// pages it exists to mint, on a green build.
-fn read_marrow_at(root: &Path, path: &Path) -> Result<Option<MarrowSource>> {
-    match std::fs::read_to_string(path) {
+fn read_marrow_at(root: &Path, path: &Path, buffers: &Buffers) -> Result<Option<MarrowSource>> {
+    match buffers.read_to_string(path) {
         Ok(text) => {
             let origin = pathdiff::diff_paths(path, root)
                 .unwrap_or_else(|| path.to_path_buf())
@@ -5266,5 +5312,82 @@ mod tests {
             "the full run must prune the page the narrowed rebuild minted"
         );
         assert!(page("minted/index.html").exists());
+    }
+
+    fn checked(root: &Path, names: &[&str], buffers: &[(&str, &str)]) -> DiagnosticReport {
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        Build::prepare(
+            ligaments_project(root, names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build")
+        .check(
+            &buffers
+                .iter()
+                .map(|(rel, text)| (root.join(rel), text.to_string()))
+                .collect(),
+        )
+        .expect("check")
+    }
+
+    fn errors_in(report: &DiagnosticReport) -> Vec<String> {
+        report
+            .diagnostics()
+            .iter()
+            .filter(|d| d.severity == crate::diagnostics::Severity::Error)
+            .map(|d| {
+                d.span
+                    .as_ref()
+                    .map_or_else(String::new, |s| report.files()[s.file].name.clone())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn check_reports_an_error_in_a_buffered_vertebra() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n");
+
+        let report = checked(root, &["a", "b"], &[("content/a.typ", "#nope()\n")]);
+        assert_eq!(errors_in(&report), ["content/a.typ"]);
+        assert!(!root.join("build").exists(), "check must write nothing");
+    }
+
+    #[test]
+    fn check_without_buffers_reads_disk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n");
+
+        assert!(errors_in(&checked(root, &["a", "b"], &[])).is_empty());
+        assert!(!root.join("build").exists(), "check must write nothing");
+    }
+
+    #[test]
+    fn check_reads_a_buffered_import() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "#import \"/lib.typ\": x\n#x\n");
+        std::fs::write(root.join("lib.typ"), "#let x = 1\n").expect("write lib");
+
+        assert!(errors_in(&checked(root, &["a"], &[])).is_empty());
+        let report = checked(root, &["a"], &[("lib.typ", "#let x = nope\n")]);
+        assert_eq!(errors_in(&report), ["lib.typ"]);
+    }
+
+    /// Typst stops evaluating at its first error, so of two broken pages only
+    /// one is reported.
+    #[test]
+    fn check_of_two_broken_pages_reports_one_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "#nope-a()\n");
+        write_vertebra(root, "b", "#nope-b()\n");
+
+        assert_eq!(errors_in(&checked(root, &["a", "b"], &[])).len(), 1);
     }
 }

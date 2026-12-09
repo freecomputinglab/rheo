@@ -164,6 +164,9 @@ pub struct WorldSpec {
     /// Write `global_context` into the served Typst as literals instead of
     /// seeding it onto `sys.inputs`, for a compiler that cannot be handed it.
     pub inline_context: bool,
+    /// Unsaved texts served in place of files on disk, keyed like
+    /// `source_overlay`, which outranks them.
+    pub buffers: HashMap<String, String>,
 }
 
 /// A file as rheo hands it to Typst with its context inlined — what a language
@@ -230,6 +233,8 @@ pub struct RheoWorld {
     rheo_context: Arc<HashMap<String, VertebraInjection>>,
     /// Set, the context is written into served Typst rather than `sys.inputs`.
     inline_context: Option<InlineContext>,
+    /// See [`WorldSpec::buffers`].
+    buffers: HashMap<String, String>,
     /// Everything this world's compiles have reported, resolved against it and
     /// waiting to be rendered. Errors also travel out through `RheoError`, but
     /// warnings have no other way out, and core renders neither.
@@ -298,6 +303,7 @@ impl RheoWorld {
             source_overlay: spec.source_overlay,
             rheo_context: spec.rheo_context,
             inline_context,
+            buffers: spec.buffers,
             diagnostics: Mutex::new(DiagnosticReport::default()),
         }
     }
@@ -614,7 +620,11 @@ impl RheoWorld {
             && let Some(ref vm) = self.virtual_main_source
         {
             vm.clone()
-        } else if let Some(body) = self.source_overlay.get(&rel) {
+        } else if let Some(body) = self
+            .source_overlay
+            .get(&rel)
+            .or_else(|| self.buffers.get(&rel))
+        {
             body.clone()
         } else {
             let path = self.path_for_id(id)?;

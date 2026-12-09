@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod buffers;
 pub mod build;
 pub mod compile;
 pub mod config;
@@ -31,6 +32,7 @@ pub use util::constants::*;
 
 // Asset resolution
 pub use assets::AssetResolver;
+pub use buffers::Buffers;
 pub use build::{Build, BuildOptions, evict_compile_cache};
 
 // Configuration types
