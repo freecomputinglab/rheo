@@ -24,7 +24,9 @@ use crate::reticulate::spine::{FormatContext, SpineLayout, SpinePrelude, SpineSc
 use crate::synth::source_injector::{InlineContext, TEMPLATE_MODULES};
 use crate::transclude::{ContentTransclusion, ControlAssetKind, ControlAssets};
 use crate::world::{LspPage, RheoWorld};
-use crate::{BUNDLE_MAIN_PATH, LSP_SUPPORT_DIR, RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError};
+use crate::{
+    BUNDLE_MAIN_PATH, LSP_BUNDLE_MAIN_PATH, RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError,
+};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "timings")]
@@ -470,9 +472,10 @@ impl LspSession {
         self.world(buffers)?.lsp_page(path)
     }
 
-    /// Every file the language server writes under [`LSP_SUPPORT_DIR`] for
-    /// its own compiler: rheo's template modules and the bundle main, each as
-    /// a project-relative path and its inline-mode text.
+    /// Every file the language server writes for its own compiler: rheo's
+    /// template modules under [`LSP_SUPPORT_DIR`] and the bundle main at
+    /// [`LSP_BUNDLE_MAIN_PATH`], each as a project-relative path and its
+    /// inline-mode text.
     pub fn support_files(&self) -> Result<Vec<(String, String)>> {
         let world = self.world(&Buffers::default())?;
         let modules = TEMPLATE_MODULES
@@ -480,7 +483,7 @@ impl LspSession {
             .map(|(module, _)| InlineContext::module_path(module))
             .map(|path| (path.clone(), path));
         let main = (
-            format!("{LSP_SUPPORT_DIR}/{BUNDLE_MAIN_PATH}"),
+            LSP_BUNDLE_MAIN_PATH.to_string(),
             BUNDLE_MAIN_PATH.to_string(),
         );
         modules
@@ -5600,7 +5603,7 @@ mod tests {
             [
                 ".rheo/lsp/typ/metadata.typ",
                 ".rheo/lsp/typ/rheo.typ",
-                ".rheo/lsp/rheo_spine.typ"
+                ".rheo-lsp.typ"
             ]
         );
         for (path, text) in &files {
