@@ -78,12 +78,7 @@ impl Client {
             };
             if let Some(m) = message.get("method").and_then(Value::as_str) {
                 if m == "textDocument/publishDiagnostics" {
-                    let uri = message["params"]["uri"].as_str().unwrap_or_default();
-                    let items = message["params"]["diagnostics"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default();
-                    self.diagnostics.insert(uri.to_string(), items);
+                    self.record_diagnostics(&message);
                 }
                 if let Some(server_id) = message.get("id") {
                     let reply = json!({"jsonrpc": "2.0", "id": server_id, "result": null});
@@ -93,6 +88,32 @@ impl Client {
             }
             if message.get("id") == Some(&json!(id)) {
                 return message;
+            }
+        }
+    }
+
+    fn record_diagnostics(&mut self, message: &Value) {
+        let uri = message["params"]["uri"].as_str().unwrap_or_default();
+        let items = message["params"]["diagnostics"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.diagnostics.insert(uri.to_string(), items);
+    }
+
+    /// Reads server messages until `uri` has a non-empty diagnostics list
+    /// (the fixture page always carries one), or the timeout passes.
+    fn await_diagnostics(&mut self, uri: &str) {
+        let deadline = Instant::now() + TIMEOUT;
+        while self.diagnostics_for(uri).is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(message) = self.incoming.recv_timeout(left) else {
+                panic!("no diagnostics for {uri} within 10s");
+            };
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+            {
+                self.record_diagnostics(&message);
             }
         }
     }
@@ -207,7 +228,20 @@ fn session() {
 
     // Expected to tighten: once the proxy synthesizes document context, `@intro`
     // resolves and this stays empty (or carries only rheo-aware diagnostics).
-    let _diagnostics = client.diagnostics_for(&uri);
+    client.await_diagnostics(&uri);
+    let diagnostics = client.diagnostics_for(&uri);
+    let version_errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("rheo-version"))
+        })
+        .collect();
+    assert!(
+        version_errors.is_empty(),
+        "rheo-version input missing in tinymist: {version_errors:?}"
+    );
 
     let status = client.shutdown();
     assert!(status.success(), "rheo exited with {status}");

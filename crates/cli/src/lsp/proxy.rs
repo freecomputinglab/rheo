@@ -83,8 +83,8 @@ impl TinymistProxy {
         // a later change drives it on idle or save rather than per keystroke.
         let stdin_pump = thread::spawn(move || -> io::Result<()> {
             while let Some(message) = Framing::read_message(&mut editor_in)? {
-                page_input.send(&message)?;
-                bundle_input.send(&message)?;
+                page_input.send_editor(&message)?;
+                bundle_input.send_editor(&message)?;
                 // tinymist accepts commands only once initialized.
                 if message.get("method").and_then(Value::as_str) == Some("initialized") {
                     bundle_input.pin_main(&bundle_main)?;
@@ -122,6 +122,38 @@ enum Role {
 impl Role {
     fn speaks_to_editor(self) -> bool {
         self == Role::Page
+    }
+
+    /// The `initializationOptions` rheo adds for this child: `typstExtraArgs`
+    /// carries `--input rheo-version=...` so tinymist's world matches a build's.
+    fn initialize_options(self) -> Value {
+        json!({"typstExtraArgs": ["--input", concat!("rheo-version=", env!("CARGO_PKG_VERSION"))]})
+    }
+
+    /// Merges this role's options into an `initialize` request's
+    /// `initializationOptions`, keeping whatever the editor sent: arrays are
+    /// extended, any other value is replaced.
+    fn rewrite_initialize(self, request: &mut Value) {
+        let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let options = params.entry("initializationOptions").or_insert(Value::Null);
+        if !options.is_object() {
+            *options = json!({});
+        }
+        let (Some(options), Value::Object(ours)) =
+            (options.as_object_mut(), self.initialize_options())
+        else {
+            return;
+        };
+        for (key, value) in ours {
+            match (options.get_mut(&key), value) {
+                (Some(Value::Array(theirs)), Value::Array(extra)) => theirs.extend(extra),
+                (_, value) => {
+                    options.insert(key, value);
+                }
+            }
+        }
     }
 }
 
@@ -202,6 +234,7 @@ impl TinymistChild {
             threads: [stdout_pump, stderr_drain],
         };
         let input = ChildInput {
+            role,
             stdin: Arc::new(Mutex::new(stdin)),
             next_id: Arc::new(AtomicU64::new(0)),
         };
@@ -245,6 +278,7 @@ impl RunningChild {
 /// makes on its own behalf.
 #[derive(Clone)]
 struct ChildInput {
+    role: Role,
     stdin: Arc<Mutex<ChildStdin>>,
     next_id: Arc<AtomicU64>,
 }
@@ -253,6 +287,16 @@ impl ChildInput {
     /// Prefix of the string ids the proxy gives its own requests, so their
     /// replies are never forwarded to an editor that did not ask.
     const OWN_ID_PREFIX: &'static str = "rheo-lsp:";
+
+    /// Forwards an editor message, giving `initialize` this child's options.
+    fn send_editor(&self, message: &Value) -> io::Result<()> {
+        if message.get("method").and_then(Value::as_str) == Some("initialize") {
+            let mut message = message.clone();
+            self.role.rewrite_initialize(&mut message);
+            return self.send(&message);
+        }
+        self.send(message)
+    }
 
     fn send(&self, message: &Value) -> io::Result<()> {
         let mut stdin = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
@@ -429,6 +473,44 @@ mod tests {
             !replies.iter().any(ChildInput::is_own_reply),
             "a reply to the proxy's own pin reached the editor: {replies:?}"
         );
+    }
+
+    fn initialize(options: Value) -> Value {
+        json!({"method": "initialize", "params": {"rootUri": null, "initializationOptions": options}})
+    }
+
+    fn version_args() -> Vec<Value> {
+        vec![
+            json!("--input"),
+            json!(concat!("rheo-version=", env!("CARGO_PKG_VERSION"))),
+        ]
+    }
+
+    #[test]
+    fn initialize_adds_version_input_for_both_roles() {
+        for role in [Role::Page, Role::Bundle] {
+            let mut request = initialize(Value::Null);
+            role.rewrite_initialize(&mut request);
+            assert_eq!(
+                request["params"]["initializationOptions"]["typstExtraArgs"],
+                json!(version_args())
+            );
+            let mut bare = json!({"method": "initialize"});
+            role.rewrite_initialize(&mut bare);
+            assert_eq!(bare, json!({"method": "initialize"}));
+        }
+    }
+
+    #[test]
+    fn initialize_keeps_editor_options_and_extends_extra_args() {
+        let mut request = initialize(json!({"theme": "dark", "typstExtraArgs": ["--root", "/x"]}));
+        Role::Page.rewrite_initialize(&mut request);
+        let options = &request["params"]["initializationOptions"];
+        assert_eq!(options["theme"], "dark");
+        let mut expected = vec![json!("--root"), json!("/x")];
+        expected.extend(version_args());
+        assert_eq!(options["typstExtraArgs"], json!(expected));
+        assert_eq!(request["params"]["rootUri"], Value::Null);
     }
 
     #[test]
