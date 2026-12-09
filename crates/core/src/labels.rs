@@ -1,0 +1,207 @@
+//! Every label a compiled project carries, each tied to the place an author
+//! wrote it — however it was made: literally, by project code, inside a
+//! package from a string the author passed in, or as one of rheo's own
+//! per-page handle anchors.
+
+use crate::reticulate::handle::Handle;
+use crate::reticulate::spine::Vertebra;
+use crate::util::constants::{RESERVED_LIGAMENT_LABEL_PREFIX, RESERVED_META_LABEL_PREFIX};
+use crate::world::RheoWorld;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use typst::introspection::Introspector as _;
+use typst::syntax::{LinkedNode, SyntaxKind, VirtualRoot, ast};
+
+/// A byte range in an authored, project-relative file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelSite {
+    pub file: PathBuf,
+    pub range: Range<usize>,
+}
+
+/// One label in the compiled project.
+#[derive(Debug, Clone)]
+pub struct CompiledLabel {
+    pub name: String,
+    /// The page the labelled element lands on, when it lands on one.
+    pub page: Option<Handle>,
+    /// Where an author would want "go to definition" to land.
+    pub site: Option<LabelSite>,
+}
+
+/// Every non-internal label of one compile, by name; the first of duplicates wins.
+#[derive(Debug, Default, Clone)]
+pub struct LabelIndex {
+    labels: Vec<CompiledLabel>,
+    by_name: HashMap<String, usize>,
+}
+
+impl LabelIndex {
+    /// Index every labelled element of `bundle`, compiled in `world` from
+    /// `vertebrae`; `content_dir` is project-relative.
+    pub(crate) fn from_bundle(
+        bundle: &typst_bundle::Bundle,
+        world: &RheoWorld,
+        vertebrae: &[Vertebra],
+        content_dir: &Path,
+    ) -> Self {
+        let sites = Sites {
+            world,
+            content_dir,
+            by_output: vertebrae
+                .iter()
+                .map(|v| (v.output_path.as_str(), v))
+                .collect(),
+            by_handle: vertebrae
+                .iter()
+                .flat_map(|v| {
+                    std::iter::once(v.handle.as_str())
+                        .chain(v.extra_handles.iter().map(String::as_str))
+                        .map(move |h| (h, v))
+                })
+                .collect(),
+        };
+        let mut index = Self::default();
+        for content in bundle.introspector.query_labelled().iter() {
+            let Some(label) = content.label() else {
+                continue;
+            };
+            let name = label.resolve().as_str().to_string();
+            if Self::is_internal(&name) || index.by_name.contains_key(&name) {
+                continue;
+            }
+            let page = content
+                .location()
+                .and_then(|loc| bundle.introspector.path(loc))
+                .and_then(|path| sites.by_output.get(path.get_without_slash()).copied());
+            let site = sites.site(&name, content.span(), page);
+            index.by_name.insert(name.clone(), index.labels.len());
+            index.labels.push(CompiledLabel {
+                name,
+                page: page.map(|v| v.handle.clone()),
+                site,
+            });
+        }
+        index
+    }
+
+    pub fn get(&self, name: &str) -> Option<&CompiledLabel> {
+        self.by_name.get(name).map(|&i| &self.labels[i])
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &CompiledLabel> {
+        self.labels.iter()
+    }
+
+    fn is_internal(name: &str) -> bool {
+        [
+            RESERVED_META_LABEL_PREFIX,
+            RESERVED_LIGAMENT_LABEL_PREFIX,
+            crate::build::MINT_LABEL_PREFIX,
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    }
+}
+
+/// What resolving a label's site needs from the compile.
+struct Sites<'a> {
+    world: &'a RheoWorld,
+    content_dir: &'a Path,
+    by_output: HashMap<&'a str, &'a Vertebra>,
+    by_handle: HashMap<&'a str, &'a Vertebra>,
+}
+
+impl Sites<'_> {
+    /// The first of: the element's own span, when authored in a project file
+    /// under the content directory; the start of the page a handle anchor
+    /// names; on the element's page, the string literal the label's name ends
+    /// with, else that page's start.
+    fn site(
+        &self,
+        name: &str,
+        span: typst::syntax::Span,
+        page: Option<&Vertebra>,
+    ) -> Option<LabelSite> {
+        self.authored(span)
+            .or_else(|| self.by_handle.get(name).and_then(|v| Self::page_start(v)))
+            .or_else(|| {
+                let page = page?;
+                let range = AuthorString::find(name, &page.source)?;
+                Self::page_start(page).map(|site| LabelSite { range, ..site })
+            })
+            .or_else(|| page.and_then(Self::page_start))
+    }
+
+    fn authored(&self, span: typst::syntax::Span) -> Option<LabelSite> {
+        let located = self.world.locate(span.into())?;
+        if !matches!(located.id.root(), VirtualRoot::Project) {
+            return None;
+        }
+        let (file, range) = located.authored?;
+        let file = PathBuf::from(file.name);
+        file.starts_with(self.content_dir)
+            .then_some(LabelSite { file, range })
+    }
+
+    fn page_start(vertebra: &Vertebra) -> Option<LabelSite> {
+        (!vertebra.synthesized).then(|| LabelSite {
+            file: vertebra.rel_path.clone().into(),
+            range: 0..0,
+        })
+    }
+}
+
+/// A string literal whose value a label's name ends with, at a segment
+/// boundary — how a label minted from an author's string finds that string.
+struct AuthorString;
+
+impl AuthorString {
+    /// The range of the longest such literal in `source` (first on a tie).
+    fn find(name: &str, source: &str) -> Option<Range<usize>> {
+        let root = typst::syntax::parse(source);
+        let mut best: Option<(usize, Range<usize>)> = None;
+        let mut stack = vec![LinkedNode::new(&root)];
+        while let Some(node) = stack.pop() {
+            if node.kind() == SyntaxKind::Str
+                && let Some(value) = node.cast::<ast::Str>().map(|s| s.get())
+                && Self::is_suffix(name, &value)
+                && best.as_ref().is_none_or(|(len, range)| {
+                    value.len() > *len || (value.len() == *len && node.offset() < range.start)
+                })
+            {
+                best = Some((value.len(), node.range()));
+            }
+            stack.extend(node.children());
+        }
+        best.map(|(_, range)| range)
+    }
+
+    fn is_suffix(name: &str, value: &str) -> bool {
+        !value.is_empty()
+            && name
+                .strip_suffix(value)
+                .is_some_and(|head| head.is_empty() || head.ends_with([':', '.', '-', '/']))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn author_string_matches_a_segment_suffix() {
+        let src = "#mk(\"x\")\n#mk(\"outro\")\n#mk(\"b:x\")";
+        let range = AuthorString::find("ns:b:x", src).expect("matches");
+        assert_eq!(&src[range], "\"b:x\"");
+        assert!(AuthorString::find("ns:intro", "#mk(\"tro\")").is_none());
+        assert!(AuthorString::find("ns:x", "#mk(\"\")").is_none());
+    }
+
+    #[test]
+    fn author_string_tie_takes_the_first() {
+        let src = "#a(\"x\") #b(\"x\")";
+        assert_eq!(AuthorString::find("ns:x", src), Some(3..6));
+    }
+}

@@ -7,6 +7,7 @@ pub mod diagnostics;
 pub mod html_dom;
 pub mod image_assets;
 pub mod keyed_store;
+pub mod labels;
 pub mod output;
 pub mod packages;
 pub mod parser;

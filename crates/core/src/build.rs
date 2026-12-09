@@ -12,6 +12,7 @@ use crate::config::{NarrowMode, PluginSection};
 use crate::diagnostics::DiagnosticReport;
 use crate::diagnostics::results::CompilationResults;
 use crate::diagnostics::timing::{BuildTiming, phase};
+use crate::labels::LabelIndex;
 use crate::output::OutputConfig;
 use crate::packages::PackageIndex;
 use crate::plugins::{CastVertebra, FormatPlugin, PluginContext, TypstFormat, spine_layout_for};
@@ -358,6 +359,9 @@ type MintOwners = HashMap<String, Handle>;
 
 /// Label of the metadata `rheo-document(owner:)` emits inside a minted page.
 const MINT_OWNER_LABEL: &str = "rheo-mint:owner";
+
+/// The reserved prefix of every `rheo-mint:` label.
+pub(crate) const MINT_LABEL_PREFIX: &str = "rheo-mint:";
 
 /// Everything [`Build::harvest`] reads off one compiled bundle.
 struct Harvest {
@@ -961,33 +965,43 @@ impl Build {
                 RheoError::project_config(format!("format {format} is not selected for this build"))
             })?;
         self.plugin_world(plugin.as_ref(), true, &Buffers::default())?
+            .0
             .lsp_page(path)
     }
 
-    /// Every diagnostic a compile of the project reports, with `buffers` read
-    /// in place of the files they name. Compiles one format (HTML when
-    /// selected, else the first) and writes nothing.
-    pub fn check(&self, buffers: &Buffers) -> Result<DiagnosticReport> {
+    /// Every diagnostic and label a compile of the project reports, with
+    /// `buffers` read in place of the files they name; a compile that fails
+    /// has no labels. Compiles one format (HTML when selected, else the
+    /// first) and writes nothing.
+    pub fn check(&self, buffers: &Buffers) -> Result<(DiagnosticReport, LabelIndex)> {
         let plugin = self
             .plugins
             .iter()
             .find(|p| p.name() == "html")
             .or_else(|| self.plugins.first())
             .ok_or_else(|| RheoError::project_config("no format is selected for this build"))?;
-        let world = self.plugin_world(plugin.as_ref(), false, buffers)?;
+        let (world, spine) = self.plugin_world(plugin.as_ref(), false, buffers)?;
+        let content_dir = resolve_effective_content_dir(&self.project);
+        let content_dir = content_dir
+            .strip_prefix(&self.project.root)
+            .unwrap_or(&content_dir);
         // A failed compile's errors are already in the world's report.
-        let _ = world.compile_bundle();
-        Ok(world.take_diagnostics())
+        let labels = world
+            .compile_bundle()
+            .map(|bundle| LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir))
+            .unwrap_or_default();
+        Ok((world.take_diagnostics(), labels))
     }
 
-    /// The world `plugin`'s whole spine compiles in, prepared from scratch
-    /// and single-pass, so its context never carries title overrides.
+    /// The world `plugin`'s whole spine compiles in, and that spine, prepared
+    /// from scratch and single-pass, so its context never carries title
+    /// overrides.
     fn plugin_world(
         &self,
         plugin: &dyn FormatPlugin,
         inline_context: bool,
         buffers: &Buffers,
-    ) -> Result<RheoWorld> {
+    ) -> Result<(RheoWorld, VirtualSpine)> {
         let default_section = PluginSection::default();
         let plugin_section = self
             .project
@@ -1001,14 +1015,15 @@ impl Build {
         let content_dir = resolve_effective_content_dir(&self.project);
         let prepared =
             self.prepare_spine(plugin, plugin_section, &content_dir, &packages, buffers)?;
-        self.bundle_world(
+        let world = self.bundle_world(
             plugin,
             &prepared.moulded,
             prepared.global_context(&HashMap::new()),
             &resolver,
             inline_context,
             buffers,
-        )
+        )?;
+        Ok((world, prepared.virtual_spine))
     }
 
     /// Scan, assemble and mould `plugin`'s spine: everything short of
@@ -5314,7 +5329,11 @@ mod tests {
         assert!(page("minted/index.html").exists());
     }
 
-    fn checked(root: &Path, names: &[&str], buffers: &[(&str, &str)]) -> DiagnosticReport {
+    fn checked(
+        root: &Path,
+        names: &[&str],
+        buffers: &[(&str, &str)],
+    ) -> (DiagnosticReport, LabelIndex) {
         let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
         Build::prepare(
             ligaments_project(root, names),
@@ -5331,7 +5350,7 @@ mod tests {
         .expect("check")
     }
 
-    fn errors_in(report: &DiagnosticReport) -> Vec<String> {
+    fn errors_in((report, _): &(DiagnosticReport, LabelIndex)) -> Vec<String> {
         report
             .diagnostics()
             .iter()
@@ -5389,5 +5408,87 @@ mod tests {
         write_vertebra(root, "b", "#nope-b()\n");
 
         assert_eq!(errors_in(&checked(root, &["a", "b"], &[])).len(), 1);
+    }
+
+    fn site_text(root: &Path, site: &crate::labels::LabelSite) -> String {
+        std::fs::read_to_string(root.join(&site.file)).expect("read site")[site.range.clone()]
+            .to_string()
+    }
+
+    #[test]
+    fn check_indexes_a_literal_label_at_its_authored_span() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "Intro text.\n\n= Intro <intro>\n");
+
+        let checked = checked(root, &["a"], &[]);
+        let label = checked.1.get("intro").expect("indexed");
+        let site = label.site.as_ref().expect("site");
+        assert_eq!(site.file, Path::new("content/a.typ"));
+        assert!(site_text(root, site).starts_with("= Intro"));
+        assert_eq!(label.page.as_ref().map(Handle::as_str), Some("a"));
+    }
+
+    #[test]
+    fn check_indexes_a_code_minted_label_at_the_authors_string() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("lib.typ"),
+            "#let mk(id) = [#figure([], kind: \"x\", supplement: none)#label(\"ns:\" + id)]\n",
+        )
+        .expect("write lib");
+        write_vertebra(root, "a", "#import \"/lib.typ\": mk\n#mk(\"beads\")\n");
+
+        let checked = checked(root, &["a"], &[]);
+        let site = checked.1.get("ns:beads").and_then(|l| l.site.as_ref());
+        let site = site.expect("site");
+        assert_eq!(site.file, Path::new("content/a.typ"));
+        assert_eq!(site_text(root, site), "\"beads\"");
+    }
+
+    #[test]
+    fn check_indexes_a_page_handle_at_its_files_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n#link(<a>)[a]\n");
+
+        let checked = checked(root, &["a", "b"], &[]);
+        let site = checked.1.get("a").and_then(|l| l.site.clone());
+        assert_eq!(
+            site,
+            Some(crate::labels::LabelSite {
+                file: "content/a.typ".into(),
+                range: 0..0,
+            })
+        );
+    }
+
+    #[test]
+    fn check_leaves_reserved_labels_out_of_the_index() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+
+        let checked = checked(root, &["a"], &[]);
+        assert!(checked.1.iter().next().is_some());
+        assert!(
+            checked
+                .1
+                .iter()
+                .all(|l| !l.name.starts_with(crate::RESERVED_META_LABEL_PREFIX))
+        );
+    }
+
+    #[test]
+    fn check_of_a_broken_project_has_no_labels() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= A <a-head>\n#nope()\n");
+
+        let checked = checked(root, &["a"], &[]);
+        assert_eq!(errors_in(&checked), ["content/a.typ"]);
+        assert_eq!(checked.1.iter().count(), 0);
     }
 }

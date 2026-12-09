@@ -10,7 +10,6 @@
 use crate::world::RheoWorld;
 use codespan_reporting::files::Files;
 use std::ops::Range;
-use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
 
 /// How loud one diagnostic is.
@@ -139,27 +138,26 @@ impl DiagnosticReport {
     /// text and range, interned under a name distinct from the authored
     /// file's own so the two never share (and corrupt) one entry.
     fn resolve(&mut self, world: &RheoWorld, span: typst::syntax::DiagSpan) -> Option<Span> {
-        let id = span.id()?;
-        let range = world.range(span)?;
-        let name = world.name(id).ok()?;
-        match world.source_map(id).resolve(&range) {
+        let located = world.locate(span)?;
+        let name = world.name(located.id).ok()?;
+        match located.authored {
             Some((file, authored_range)) => Some(Span {
                 file: self.intern(SourceFile {
-                    name: file.name.clone(),
+                    name: file.name,
                     text: file.text.to_string(),
                     generated: false,
                 }),
                 range: authored_range,
             }),
             None => {
-                let text = world.source(id).ok()?.text().to_string();
+                let text = world.source(located.id).ok()?.text().to_string();
                 Some(Span {
                     file: self.intern(SourceFile {
                         name: format!("{name} (rheo-generated)"),
                         text,
                         generated: true,
                     }),
-                    range,
+                    range: located.range,
                 })
             }
         }

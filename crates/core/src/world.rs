@@ -9,7 +9,7 @@ use crate::keyed_store::KeyedStore;
 use crate::packages::PackageResolver;
 use crate::reticulate::VertebraInjection;
 use crate::synth::source_injector::{InlineContext, SPINE_FIELDS, SourceInjector, Synthesized};
-use crate::synth::source_map::SourceMap;
+use crate::synth::source_map::{AuthoredFile, SourceMap};
 use crate::synth::typst_literal::TypstLiteral;
 use crate::util::constants::{METADATA_MODULE_PATH, RHEO_TEMPLATE_MODULE_PATH};
 use crate::{Result, RheoError};
@@ -194,6 +194,13 @@ impl LspPage {
         let start = self.map.authored_start(name)?;
         Some(self.text[..start].matches('\n').count())
     }
+}
+
+/// A span resolved by [`RheoWorld::locate`].
+pub(crate) struct Located {
+    pub id: FileId,
+    pub range: std::ops::Range<usize>,
+    pub authored: Option<(AuthoredFile, std::ops::Range<usize>)>,
 }
 
 /// A simple World implementation for rheo compilation.
@@ -410,6 +417,23 @@ impl RheoWorld {
             .get(&id)
             .map(|slot| slot.map.clone())
             .unwrap_or_default()
+    }
+
+    /// Where `span` lands: its file and range in the text Typst saw, plus the
+    /// authored file and range those bytes came from, unless rheo generated
+    /// them. `None` for a detached span.
+    pub(crate) fn locate(&self, span: typst::syntax::DiagSpan) -> Option<Located> {
+        let id = span.id()?;
+        let range = typst::WorldExt::range(self, span)?;
+        let authored = self
+            .source_map(id)
+            .resolve(&range)
+            .map(|(file, range)| (file.clone(), range));
+        Some(Located {
+            id,
+            range,
+            authored,
+        })
     }
 
     fn path_for_id(&self, id: FileId) -> FileResult<PathBuf> {
