@@ -11,6 +11,7 @@ use crate::reticulate::VertebraInjection;
 use crate::synth::source_map::{AuthoredFile, SourceMap};
 use crate::synth::typst_literal::TypstLiteral;
 use crate::synth::typst_source::{CONTEXT_READ, SPINE_READ, TypstBlock, TypstStmt};
+use crate::util::constants::{LSP_SUPPORT_DIR, METADATA_MODULE_PATH, RHEO_TEMPLATE_MODULE_PATH};
 use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(test)]
@@ -70,6 +71,12 @@ const BINDING_DOCS: [(&str, &str); 4] = [
 /// under `rheo-spine`.
 pub const SPINE_FIELDS: [&str; 2] = ["spine", "spine-flat"];
 
+/// rheo's own template modules: the path a build serves each at, and its text.
+pub const TEMPLATE_MODULES: [(&str, &str); 2] = [
+    (METADATA_MODULE_PATH, include_str!("../typ/metadata.typ")),
+    (RHEO_TEMPLATE_MODULE_PATH, include_str!("../typ/rheo.typ")),
+];
+
 /// The one line in each of `typ/rheo.typ` and `typ/metadata.typ` reading the
 /// context, and the one reading the spine; every other read goes through them.
 const CONTEXT_FROM_INPUTS: &str = r#"#let _rheo-ctx = sys.inputs.at("rheo-context", default: (:))"#;
@@ -105,12 +112,33 @@ impl InlineContext {
     /// at the literals instead.
     fn inline(&self, text: &str) -> String {
         Self::document(
-            &text
+            &Self::relocate(text)
                 .replace(CONTEXT_FROM_INPUTS, &self.context)
                 .replace(SPINE_FROM_INPUTS, &self.spine)
                 .replace(CONTEXT_READ, "_rheo-ctx")
                 .replace(SPINE_READ, "_rheo-spine"),
         )
+    }
+
+    /// Where a language server's compiler finds the template module a build
+    /// serves at `path`.
+    pub fn module_path(path: &str) -> String {
+        format!("{LSP_SUPPORT_DIR}/{path}")
+    }
+
+    /// `text` with each root-absolute import of a template module pointed at
+    /// [`Self::module_path`]. Rewritten here rather than threaded through
+    /// [`TypstStmt`]: a vertebra's injection is rendered once, mode-agnostic,
+    /// at spine time, and the templates import each other in their own text.
+    fn relocate(text: &str) -> String {
+        TEMPLATE_MODULES
+            .iter()
+            .fold(text.to_string(), |text, (path, _)| {
+                text.replace(
+                    &format!("\"/{path}\""),
+                    &format!("\"/{}\"", Self::module_path(path)),
+                )
+            })
     }
 
     /// `text` with each line opening a known binding prefixed by its doc
@@ -176,8 +204,20 @@ impl<'a> SourceInjector<'a> {
         }
     }
 
+    /// The template module served at `path`, if any: at its build path, or
+    /// under [`LSP_SUPPORT_DIR`] when the context is inlined.
+    pub fn template_at(&self, path: &str) -> Option<Synthesized> {
+        TEMPLATE_MODULES
+            .iter()
+            .find(|(module, _)| match self.inline_context {
+                Some(_) => InlineContext::module_path(module) == path,
+                None => *module == path,
+            })
+            .map(|(_, text)| self.template(text))
+    }
+
     /// One of rheo's own template modules, served whole.
-    pub fn template(&self, text: &str) -> Synthesized {
+    fn template(&self, text: &str) -> Synthesized {
         let text = self.own(text);
         let mut map = SourceMap::default();
         map.push_injected(text.len());
@@ -198,12 +238,15 @@ impl<'a> SourceInjector<'a> {
     /// attributing marrow within it; it is shifted onto the tail of the
     /// scaffolding this method generates ahead of `body`.
     pub fn main(&self, body: &str, body_map: &SourceMap) -> Synthesized {
-        let stmts = vec![
-            self.polyfill(),
-            TypstStmt::Raw(self.own(include_str!("../typ/rheo.typ"))),
+        let template = TypstBlock(vec![
+            TypstStmt::Raw(include_str!("../typ/rheo.typ").to_string()),
             TypstStmt::MetadataHelper,
             TypstStmt::MetadataAllHelper,
             TypstStmt::HandleTitleHelper,
+        ]);
+        let stmts = vec![
+            self.polyfill(),
+            TypstStmt::Raw(self.own(&template.to_string())),
             TypstStmt::Raw(self.plugin_library.unwrap_or_default().to_string()),
             TypstStmt::Raw("#show: rheo_template".to_string()),
         ];

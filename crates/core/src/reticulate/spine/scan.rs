@@ -2,7 +2,7 @@ use super::SpineScan;
 use super::tree::SpineNode;
 use crate::reticulate::handle::Handle;
 use crate::util::path::to_forward_slash;
-use crate::{Result, RheoError, TYP_EXT};
+use crate::{RHEO_DIR, Result, RheoError, TYP_EXT};
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use std::collections::HashSet;
 use std::fs;
@@ -40,13 +40,16 @@ impl SpineScan {
         exclude.is_match(to_forward_slash(rel))
     }
 
-    /// Read a directory's entries sorted by filename, for deterministic scan order.
+    /// Read a directory's entries sorted by filename, for deterministic scan
+    /// order. Skips [`RHEO_DIR`], whose support files are rheo's, not the
+    /// project's; other dot-directories are deliberately still walked.
     fn read_sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
         let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)
             .map_err(|e| {
                 RheoError::project_config(format!("failed to read dir '{}': {}", dir.display(), e))
             })?
             .filter_map(|e| e.ok())
+            .filter(|e| e.file_name() != RHEO_DIR)
             .collect();
         entries.sort_by_key(|e| e.file_name());
         Ok(entries)
@@ -382,6 +385,28 @@ mod tests {
                 SpineScan::run(temp.path(), &["empty/**".to_string()], auto_index).unwrap();
             assert!(result.tree.iter().all(|n| n.segment != "empty"));
         }
+    }
+
+    /// A language server's support files under `.rheo/lsp/` must not become
+    /// vertebrae, nor count as the project's own Typst.
+    #[test]
+    fn scan_and_typ_files_ignore_rheo_dir() {
+        let temp = create_test_dir_with_files(&["index.typ", "guide/a.typ", ".other/b.typ"]);
+        let root = temp.path();
+        let before = SpineScan::run(root, &[], true).unwrap();
+        let typ_before = SpineScan::typ_files(root).unwrap();
+
+        for file in ["typ/rheo.typ", "typ/metadata.typ", "rheo_spine.typ"] {
+            let path = root.join(crate::LSP_SUPPORT_DIR).join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let after = SpineScan::run(root, &[], true).unwrap();
+
+        assert_eq!(after.files, before.files);
+        assert_eq!(format!("{:?}", after.tree), format!("{:?}", before.tree));
+        assert_eq!(SpineScan::typ_files(root).unwrap(), typ_before);
+        assert!(typ_before.iter().any(|p| p.ends_with(".other/b.typ")));
     }
 
     /// Marrow is emitted at the bundle root, outside every document, so the

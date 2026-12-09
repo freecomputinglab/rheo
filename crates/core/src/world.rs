@@ -11,7 +11,6 @@ use crate::reticulate::VertebraInjection;
 use crate::synth::source_injector::{InlineContext, SPINE_FIELDS, SourceInjector, Synthesized};
 use crate::synth::source_map::{AuthoredFile, SourceMap};
 use crate::synth::typst_literal::TypstLiteral;
-use crate::util::constants::{METADATA_MODULE_PATH, RHEO_TEMPLATE_MODULE_PATH};
 use crate::{Result, RheoError};
 use chrono::{Datelike, Local};
 use codespan_reporting::files::{Error as CodespanError, Files};
@@ -352,8 +351,8 @@ impl RheoWorld {
         let root = crate::util::path::canonicalize_path(root)?;
 
         // Synthetic path — does not exist on disk; world serves it from memory.
-        let main_vpath =
-            VirtualPath::new("rheo_spine.typ").expect("rheo_spine.typ is a valid virtual path");
+        let main_vpath = VirtualPath::new(crate::util::constants::BUNDLE_MAIN_PATH)
+            .expect("the bundle main path is a valid virtual path");
         let main = RootedPath::new(VirtualRoot::Project, main_vpath).intern();
 
         // The moulded main is this constructor's whole reason to exist, so it
@@ -621,32 +620,24 @@ impl RheoWorld {
         )
         .with_inline_context(self.inline_context.as_ref());
 
-        // The synthetic metadata-helper module the `MetadataHelper`/
-        // `MetadataAllHelper`/`HandleTitleHelper` `#import` statements target
-        // (see `typst_source.rs`) — served from memory, never from the
-        // project's own filesystem.
-        if id.vpath().get_with_slash().trim_start_matches('/') == METADATA_MODULE_PATH {
-            return Ok(injector.template(include_str!("typ/metadata.typ")));
-        }
-
-        // The same `typ/rheo.typ` `SourceInjector::main` splices wholesale
-        // into the bundle main, served here too as an independent module so
-        // the `IndexHelper` `#import` (see `typst_source.rs`) can reach
-        // `rheo-index-at` from a vertebra's own prelude — a separate Typst
-        // module from the bundle main, evaluated fresh on import, so its
-        // top-level `#show`/`#set` rules style only its own (empty) content,
-        // never the importer's.
-        if id.vpath().get_with_slash().trim_start_matches('/') == RHEO_TEMPLATE_MODULE_PATH {
-            return Ok(injector.template(include_str!("typ/rheo.typ")));
-        }
-
-        // Serve the synthesized virtual main, then any moulded vertebra overlay,
-        // from memory — falling back to disk for everything else.
+        // rheo's own template modules, served from memory, never from the
+        // project's filesystem: `metadata.typ` for the metadata-helper
+        // `#import`s, and `rheo.typ` (also spliced wholesale into the bundle
+        // main) as its own module so the `IndexHelper` `#import` reaches
+        // `rheo-index-at` — evaluated fresh on import, so its top-level
+        // `#show`/`#set` rules never style the importer.
         let rel = id
             .vpath()
             .get_with_slash()
             .trim_start_matches('/')
             .to_string();
+        if let Some(template) = injector.template_at(&rel) {
+            return Ok(template);
+        }
+
+        // Serve the synthesized virtual main, then any moulded vertebra overlay,
+        // Serve the synthesized virtual main, then any moulded vertebra overlay,
+        // from memory — falling back to disk for everything else.
         let text = if id == self.main
             && let Some(ref vm) = self.virtual_main_source
         {
@@ -803,6 +794,7 @@ mod tests {
     use crate::config::{RESERVED_LIGAMENTS_INPUT_KEY, RESERVED_SPINE_INPUT_KEY};
     use crate::reticulate::handle::Handle;
     use crate::synth::typst_source::TypstStmt;
+    use crate::util::constants::METADATA_MODULE_PATH;
     use tempfile::TempDir;
 
     /// A bundle world compiling `main` with `ligaments` fed back.

@@ -21,9 +21,10 @@ use crate::reticulate::bundle_source::MarrowSource;
 use crate::reticulate::document_meta::DocumentMeta;
 use crate::reticulate::handle::Handle;
 use crate::reticulate::spine::{FormatContext, SpineLayout, SpinePrelude, SpineScan, VirtualSpine};
+use crate::synth::source_injector::{InlineContext, TEMPLATE_MODULES};
 use crate::transclude::{ContentTransclusion, ControlAssetKind, ControlAssets};
 use crate::world::{LspPage, RheoWorld};
-use crate::{RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError};
+use crate::{BUNDLE_MAIN_PATH, LSP_SUPPORT_DIR, RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "timings")]
@@ -466,16 +467,37 @@ impl LspSession<'_> {
     /// `path` (project-relative) synthesized as [`Build::synthesize_for_lsp`]
     /// does, with `buffers` read in place of the files they name.
     pub fn page(&self, path: &str, buffers: &Buffers) -> Result<LspPage> {
-        self.build
-            .bundle_world(
-                self.plugin,
-                &self.prepared.moulded,
-                self.prepared.global_context(&HashMap::new()),
-                &self.resolver,
-                true,
-                buffers,
-            )?
-            .lsp_page(path)
+        self.world(buffers)?.lsp_page(path)
+    }
+
+    /// Every file the language server writes under [`LSP_SUPPORT_DIR`] for
+    /// its own compiler: rheo's template modules and the bundle main, each as
+    /// a project-relative path and its inline-mode text.
+    pub fn support_files(&self) -> Result<Vec<(String, String)>> {
+        let world = self.world(&Buffers::default())?;
+        let modules = TEMPLATE_MODULES
+            .iter()
+            .map(|(module, _)| InlineContext::module_path(module))
+            .map(|path| (path.clone(), path));
+        let main = (
+            format!("{LSP_SUPPORT_DIR}/{BUNDLE_MAIN_PATH}"),
+            BUNDLE_MAIN_PATH.to_string(),
+        );
+        modules
+            .chain([main])
+            .map(|(dest, served)| Ok((dest, world.lsp_page(&served)?.text)))
+            .collect()
+    }
+
+    fn world(&self, buffers: &Buffers) -> Result<RheoWorld> {
+        self.build.bundle_world(
+            self.plugin,
+            &self.prepared.moulded,
+            self.prepared.global_context(&HashMap::new()),
+            &self.resolver,
+            true,
+            buffers,
+        )
     }
 }
 
@@ -5542,6 +5564,45 @@ mod tests {
             .collect();
         let text = session.page("content/a.typ", &edited).expect("edited").text;
         assert!(text.contains("= typed") && !text.contains("= a\n"));
+    }
+
+    #[test]
+    fn lsp_session_imports_and_serves_support_files_under_rheo_lsp() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(
+            ligaments_project(root, &["a"]),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        let session = build
+            .lsp_session("html", &Buffers::default())
+            .expect("session");
+
+        for path in ["content/a.typ", BUNDLE_MAIN_PATH] {
+            let text = session.page(path, &Buffers::default()).expect(path).text;
+            assert!(text.contains("\"/.rheo/lsp/typ/"), "{path}");
+            assert!(!text.contains("\"/typ/"), "{path}");
+        }
+
+        let files = session.support_files().expect("support files");
+        let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                ".rheo/lsp/typ/metadata.typ",
+                ".rheo/lsp/typ/rheo.typ",
+                ".rheo/lsp/rheo_spine.typ"
+            ]
+        );
+        for (path, text) in &files {
+            assert!(!text.contains("sys.inputs.at(\"rheo-context\""), "{path}");
+            assert!(!text.contains("\"/typ/"), "{path}");
+        }
+        assert!(files[0].1.contains("#import \"/.rheo/lsp/typ/rheo.typ\""));
     }
 
     #[test]
