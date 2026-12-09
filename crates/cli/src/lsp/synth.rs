@@ -15,9 +15,7 @@
 //! disk in the project while it is open.
 
 use rheo_core::project::ProjectConfig;
-use rheo_core::{
-    Buffers, Build, BuildOptions, FormatPlugin, LSP_BUNDLE_MAIN_PATH, LspSession, Result, RheoError,
-};
+use rheo_core::{Buffers, Build, BuildOptions, FormatPlugin, LspSession, Result, RheoError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -65,12 +63,7 @@ impl RheoProject {
             session,
             written: Vec::new(),
         };
-        let modules = project
-            .session
-            .support_files()?
-            .into_iter()
-            .filter(|(rel_path, _)| rel_path != LSP_BUNDLE_MAIN_PATH);
-        for (rel_path, text) in modules {
+        for (rel_path, text) in project.session.support_files()? {
             let path = project.root.join(&rel_path);
             let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
             if let Some(parent) = path.parent() {
@@ -305,7 +298,6 @@ mod tests {
             );
         }
         assert!(!tmp.path().join(".rheo").exists());
-        assert!(!tmp.path().join(".rheo-lsp.typ").exists());
         assert!(tmp.path().join("content/intro.typ").is_file());
     }
 

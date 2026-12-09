@@ -2,7 +2,7 @@ use super::SpineScan;
 use super::tree::SpineNode;
 use crate::reticulate::handle::Handle;
 use crate::util::path::to_forward_slash;
-use crate::{LSP_BUNDLE_MAIN_PATH, RHEO_DIR, Result, RheoError, TYP_EXT};
+use crate::{RHEO_DIR, Result, RheoError, TYP_EXT};
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use std::collections::HashSet;
 use std::fs;
@@ -41,15 +41,15 @@ impl SpineScan {
     }
 
     /// Read a directory's entries sorted by filename, for deterministic scan
-    /// order. Skips [`RHEO_DIR`] and the language server's [`LSP_BUNDLE_MAIN_PATH`],
-    /// which are rheo's, not the project's; other dot-entries are deliberately still walked.
+    /// order. Skips [`RHEO_DIR`], which is rheo's, not the project's; other
+    /// dot-entries are deliberately still walked.
     fn read_sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
         let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)
             .map_err(|e| {
                 RheoError::project_config(format!("failed to read dir '{}': {}", dir.display(), e))
             })?
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name() != RHEO_DIR && e.file_name() != LSP_BUNDLE_MAIN_PATH)
+            .filter(|e| e.file_name() != RHEO_DIR)
             .collect();
         entries.sort_by_key(|e| e.file_name());
         Ok(entries)
@@ -401,7 +401,6 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "").unwrap();
         }
-        std::fs::write(root.join(crate::LSP_BUNDLE_MAIN_PATH), "").unwrap();
         let after = SpineScan::run(root, &[], true).unwrap();
 
         assert_eq!(after.files, before.files);

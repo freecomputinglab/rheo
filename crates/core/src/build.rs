@@ -24,9 +24,7 @@ use crate::reticulate::spine::{FormatContext, SpineLayout, SpinePrelude, SpineSc
 use crate::synth::source_injector::{InlineContext, TEMPLATE_MODULES};
 use crate::transclude::{ContentTransclusion, ControlAssetKind, ControlAssets};
 use crate::world::{LspPage, RheoWorld};
-use crate::{
-    BUNDLE_MAIN_PATH, LSP_BUNDLE_MAIN_PATH, RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError,
-};
+use crate::{RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "timings")]
@@ -483,22 +481,14 @@ impl LspSession {
     }
 
     /// Every file the language server writes for its own compiler: rheo's
-    /// template modules under [`LSP_SUPPORT_DIR`] and the bundle main at
-    /// [`LSP_BUNDLE_MAIN_PATH`], each as a project-relative path and its
-    /// inline-mode text.
+    /// template modules under [`LSP_SUPPORT_DIR`], each as a project-relative
+    /// path and its inline-mode text.
     pub fn support_files(&self) -> Result<Vec<(String, String)>> {
         let world = self.world(&Buffers::default())?;
-        let modules = TEMPLATE_MODULES
+        TEMPLATE_MODULES
             .iter()
             .map(|(module, _)| InlineContext::module_path(module))
-            .map(|path| (path.clone(), path));
-        let main = (
-            LSP_BUNDLE_MAIN_PATH.to_string(),
-            BUNDLE_MAIN_PATH.to_string(),
-        );
-        modules
-            .chain([main])
-            .map(|(dest, served)| Ok((dest, world.lsp_page(&served)?.text)))
+            .map(|path| Ok((path.clone(), world.lsp_page(&path)?.text)))
             .collect()
     }
 
@@ -3154,6 +3144,7 @@ fn resolve_font_dirs(project: &ProjectConfig, cli_font_dirs: &[PathBuf]) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BUNDLE_MAIN_PATH;
     use std::sync::Mutex;
     use typst::foundations::{Repr, Value};
 
@@ -5610,11 +5601,7 @@ mod tests {
         let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(
             paths,
-            [
-                ".rheo/lsp/typ/metadata.typ",
-                ".rheo/lsp/typ/rheo.typ",
-                ".rheo-lsp.typ"
-            ]
+            [".rheo/lsp/typ/metadata.typ", ".rheo/lsp/typ/rheo.typ"]
         );
         for (path, text) in &files {
             assert!(!text.contains("sys.inputs.at(\"rheo-context\""), "{path}");

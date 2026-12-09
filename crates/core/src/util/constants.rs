@@ -69,10 +69,6 @@ pub const RHEO_DIR: &str = ".rheo";
 /// Project-relative directory a language server writes rheo's support files
 /// to, so its own compiler finds the modules inline-mode text imports.
 pub const LSP_SUPPORT_DIR: &str = ".rheo/lsp";
-
-/// Project-root file a language server writes its bundle main to, so relative
-/// paths in it resolve against the project as they do in a real build.
-pub const LSP_BUNDLE_MAIN_PATH: &str = ".rheo-lsp.typ";
 pub const PDF_EXT: &str = ".pdf";
 pub const HTML_EXT: &str = ".html";
 pub const XHTML_EXT: &str = ".xhtml";
