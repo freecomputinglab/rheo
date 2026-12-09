@@ -18,6 +18,37 @@ This is the answer to `docs/spike.md`'s open question 5 and the follow-on that
 nine-site inlining generator lives in `rheo-core` or is duplicated by hand in
 `rheo-analyzer`.
 
+## As built
+
+Approach 2 landed. `Build::synthesize_for_lsp(format, path) -> LspPage` runs the
+same scan, marrow and mould a build does and serves one file from a world in
+inline mode (`WorldSpec.inline_context`), where `sys.inputs` carries neither
+`rheo-context` nor `rheo-spine`. `LspPage` exposes the text plus `line_delta`
+and `resolve` over the source map. Title overrides are always empty. The table
+of sites below is historical; the templates now read rheo's state through two
+bindings, `#let _rheo-ctx = ...` and `#let _rheo-spine(key) = ...`, and inline
+mode swaps exactly those lines for literals (a unit test asserts each template
+holds exactly one copy of each).
+
+**`rheo-spine` gets the same treatment as `rheo-context`; `rheo-ligaments`
+stays on `sys.inputs`.** Every vertebra's `rheo-context()` spreads
+`spine`/`spine-flat` off `rheo-spine`, as do `_rheo-handles()` (the link
+rule), `rheo-index-at()` and `rheo-metadata-all()`, so leaving it on
+`sys.inputs` would break every page under the language server. Because
+`rheo-spine` is an opaque store read with `.get(key)`, which a Typst dictionary
+cannot answer, the substitution point is a one-line function binding rather
+than a value. `rheo-ligaments` is left alone: `rheo-ligament-get` already
+reads it with `default: none`, and `none` means "no ligaments this compile,
+fall back to the live query" — exactly the language server's case, since a
+single full compile never carries a previous harvest. The store is also an
+opaque native value with no Typst literal form.
+
+Two gaps remain. Authored marrow or package code that reads
+`sys.inputs.rheo-context` directly is not rewritten, so under the language
+server it sees nothing — including the documented `"rheo-context" in
+sys.inputs` detection a package uses to refuse a native-Typst compile. And
+`synthesize_for_lsp` re-runs package resolution and the spine scan per call.
+
 ## The nine sites, verified against rheo 0.6.4 today
 
 `docs/lsp/spikes/inline-rheo-context.md` already enumerated these against a
