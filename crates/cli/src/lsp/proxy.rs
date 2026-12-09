@@ -75,13 +75,13 @@ impl TinymistProxy {
         let (page, page_input) = page.start(&editor_out, &editor_err, &session);
         let (bundle, bundle_input) = bundle.start(&editor_out, &editor_err, &session);
 
-        // Routing is a stub: every editor message reaches both children. The
-        // bundle child compiles the whole project (seconds on a large one), so
-        // a later change drives it on idle or save rather than per keystroke.
-        // The session outlives the pumps so its shadow root is dropped only
-        // once both children are waited on.
+        // Routing is a stub: every editor message reaches both children, except
+        // that the bundle child's copies of rheo pages are the proxy's own (see
+        // [`BundleFeed`]). The session outlives the pumps so its shadow root is
+        // dropped only once both children are waited on.
         let editor_session = session.clone();
-        let stdin_pump = thread::spawn(move || -> io::Result<()> {
+        let stdin_pump = thread::spawn(move || -> io::Result<Option<JoinHandle<()>>> {
+            let mut feeder = None;
             while let Some(message) = Framing::read_message(&mut editor_in)? {
                 let method = message.get("method").and_then(Value::as_str);
                 if method == Some("initialize") {
@@ -89,14 +89,19 @@ impl TinymistProxy {
                 }
                 let rewritten = editor_session.lock().page_message(&message);
                 page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
-                bundle_input.send_editor(&message)?;
+                let to_bundle = editor_session.lock().bundle_messages(&message);
+                match to_bundle {
+                    Some(messages) => messages.iter().try_for_each(|m| bundle_input.send(m))?,
+                    None => bundle_input.send_editor(&message)?,
+                }
                 // tinymist accepts commands only once initialized.
                 if method == Some("initialized") {
                     let main = editor_session.lock().shadow()?.bundle_main();
                     bundle_input.pin_main(&main)?;
+                    feeder = Some(BundleFeed::spawn(&editor_session, &bundle_input));
                 }
             }
-            Ok(())
+            Ok(feeder)
         });
 
         // Wait on both before surfacing either's failure, so neither outlives
@@ -104,6 +109,11 @@ impl TinymistProxy {
         let page_done = page.finish();
         let bundle_done = bundle.finish();
         let pumped = stdin_pump.join().expect("stdin pump thread panicked");
+        let pumped = pumped.map(|feeder| {
+            if let Some(feeder) = feeder {
+                feeder.join().expect("bundle feed thread panicked");
+            }
+        });
         drop(session);
         let pumped = pumped.map_err(|err| RheoError::io(err, "proxying LSP traffic"));
         page_done?;
@@ -120,6 +130,7 @@ struct EditorSession {
     /// Created on `initialize`; removes every file it holds when dropped.
     shadow: Option<ShadowRoot>,
     documents: OpenDocuments,
+    bundle: BundleFeed,
     /// `params.textDocument.uri` of each pending editor request, keyed by its
     /// serialized id: a response names no document of its own.
     requests: HashMap<String, String>,
@@ -131,6 +142,7 @@ impl EditorSession {
             fallback_root: fallback_root.map(Path::to_path_buf),
             shadow: None,
             documents: OpenDocuments::default(),
+            bundle: BundleFeed::default(),
             requests: HashMap::new(),
         }
     }
@@ -187,6 +199,56 @@ impl EditorSession {
         })
     }
 
+    /// What the bundle child gets in place of the editor's `message`, or
+    /// `None` to forward it as is. A rheo page's copy in the bundle child is
+    /// the proxy's own, so the editor's sync of one is dropped, except that a
+    /// save or close re-feeds the page. Re-feeding costs a whole bundle compile
+    /// (seconds on a large project), hence never per keystroke.
+    // TODO: also re-feed an edited page once the editor goes idle, debounced.
+    fn bundle_messages(&mut self, message: &Value) -> Option<Vec<Value>> {
+        let Some(ShadowRoot::Project(project)) = &self.shadow else {
+            return None;
+        };
+        let method = message.get("method")?.as_str()?;
+        let refresh = match method {
+            "textDocument/didSave" | "textDocument/didClose" => true,
+            "textDocument/didOpen" | "textDocument/didChange" => false,
+            _ => return None,
+        };
+        let page = OpenDocuments::page_of(project, Self::document_uri(message)?)?;
+        if !project.pages().contains(&page) {
+            return None;
+        }
+        Some(match refresh {
+            true => self.bundle.refresh(project, &self.documents, &page),
+            false => Vec::new(),
+        })
+    }
+
+    /// The pages the bundle child is fed; none outside a rheo project.
+    fn bundle_pages(&self) -> Vec<String> {
+        match &self.shadow {
+            Some(ShadowRoot::Project(project)) => project.pages(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// See [`BundleFeed::open`].
+    fn bundle_open(&mut self, page: &str) -> Option<Value> {
+        let Some(ShadowRoot::Project(project)) = &self.shadow else {
+            return None;
+        };
+        self.bundle.open(project, &self.documents, page)
+    }
+
+    /// See [`BundleFeed::nudge`].
+    fn bundle_nudge(&mut self) -> Vec<Value> {
+        let Some(ShadowRoot::Project(project)) = &self.shadow else {
+            return Vec::new();
+        };
+        self.bundle.nudge(project)
+    }
+
     /// The message the editor gets in place of the page child's `message`,
     /// its lines moved to the author's, or `None` to drop a notification or
     /// request whose position the author did not write. A response is always
@@ -238,6 +300,134 @@ impl EditorSession {
     }
 }
 
+/// The documents the bundle child compiles. Its pinned main `#include`s
+/// every spine page by path, and for a page it holds no overlay of tinymist
+/// reads the author's raw file, which lacks rheo's injection. So every page
+/// is fed as an overlay of its synthesized text under its real URI — from the
+/// editor's buffer when open, else from what a build reads — and never
+/// written to disk.
+#[derive(Default)]
+struct BundleFeed {
+    /// The version last sent for each fed page, by content-relative path.
+    versions: HashMap<String, i64>,
+    /// The version last sent for the bundle main, once opened.
+    main_version: Option<i64>,
+}
+
+impl BundleFeed {
+    /// Feeds every page, then nudges the main once, on a thread of its own
+    /// that takes `session`'s lock per page, so the editor is not held up.
+    fn spawn(session: &Shared<EditorSession>, input: &ChildInput) -> JoinHandle<()> {
+        let (session, input) = (session.clone(), input.clone());
+        thread::spawn(move || {
+            let pages = session.lock().bundle_pages();
+            let fed = pages
+                .iter()
+                .try_for_each(|page| {
+                    let open = session.lock().bundle_open(page);
+                    open.map_or(Ok(()), |message| input.send(&message))
+                })
+                .and_then(|()| {
+                    let nudge = session.lock().bundle_nudge();
+                    nudge.iter().try_for_each(|message| input.send(message))
+                });
+            match fed {
+                Ok(()) => debug!(pages = pages.len(), "fed the bundle child"),
+                Err(err) => debug!(%err, "stopped feeding the bundle child"),
+            }
+        })
+    }
+
+    /// A `didOpen` of `page`'s synthesized text, or `None` once it is fed.
+    ///
+    /// Also `None` for a page with no file on disk (one `auto_index`
+    /// synthesizes): an overlay-only dependency of a failing compile sends
+    /// tinymist into a continuous recompile loop, and tinymist reports every
+    /// bundle compile as failed. The bundle child then fails to find the page.
+    fn open(&mut self, project: &RheoProject, docs: &OpenDocuments, page: &str) -> Option<Value> {
+        if self.versions.contains_key(page) || !project.page_path(page).is_file() {
+            return None;
+        }
+        let text = Self::text(project, docs, page)?;
+        self.versions.insert(page.to_string(), 0);
+        Some(
+            json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": Self::uri(&project.page_path(page)), "languageId": "typst",
+                "version": 0, "text": text}}}),
+        )
+    }
+
+    /// `page`'s current synthesized text (opened, if not yet fed), then a
+    /// nudge of the main so tinymist compiles it.
+    fn refresh(&mut self, project: &RheoProject, docs: &OpenDocuments, page: &str) -> Vec<Value> {
+        let mut out: Vec<Value> = self.open(project, docs, page).into_iter().collect();
+        if out.is_empty()
+            && let Some(text) = Self::text(project, docs, page)
+        {
+            let version = self.versions.entry(page.to_string()).or_default();
+            *version += 1;
+            out.push(Self::change(&project.page_path(page), *version, text));
+        }
+        out.extend(self.nudge(project));
+        out
+    }
+
+    /// Changes the bundle main so tinymist recompiles with every overlay sent
+    /// since: it ignores an overlay update for a file outside its last
+    /// compile's dependencies, and pinning alone may not compile at all. The
+    /// first nudge opens the main.
+    fn nudge(&mut self, project: &RheoProject) -> Vec<Value> {
+        let main = project.bundle_main();
+        let text = project.bundle().text;
+        let mut out = Vec::new();
+        let version = match self.main_version {
+            Some(version) => version + 1,
+            None => {
+                out.push(
+                    json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                    "textDocument": {"uri": Self::uri(&main), "languageId": "typst",
+                        "version": 0, "text": text}}}),
+                );
+                1
+            }
+        };
+        self.main_version = Some(version);
+        out.push(Self::change(
+            &main,
+            version,
+            format!("{text}\n// rheo lsp: {version}\n"),
+        ));
+        out
+    }
+
+    fn change(path: &Path, version: i64, text: String) -> Value {
+        json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": Self::uri(path), "version": version},
+            "contentChanges": [{"text": text}]}})
+    }
+
+    fn text(project: &RheoProject, docs: &OpenDocuments, page: &str) -> Option<String> {
+        project
+            .synthesize_text(page, docs.author_text(page))
+            .inspect_err(|err| warn!(page, %err, "could not synthesize a page for the bundle"))
+            .ok()
+    }
+
+    /// `path` as a `file://` URI, percent-encoding all but unreserved bytes.
+    fn uri(path: &Path) -> String {
+        let mut uri = String::from("file://");
+        for byte in path.to_string_lossy().bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                    uri.push(byte as char)
+                }
+                _ => uri.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        uri
+    }
+}
+
 /// Which half of the two-child design a child serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
@@ -256,8 +446,21 @@ impl Role {
 
     /// The `initializationOptions` rheo adds for this child: `typstExtraArgs`
     /// carries `--input rheo-version=...` so tinymist's world matches a build's.
+    /// The bundle child compiles to Typst's bundle target, which needs both
+    /// features, each as its own flag.
     fn initialize_options(self) -> Value {
-        json!({"typstExtraArgs": ["--input", concat!("rheo-version=", env!("CARGO_PKG_VERSION"))]})
+        let version = [
+            "--input",
+            concat!("rheo-version=", env!("CARGO_PKG_VERSION")),
+        ];
+        match self {
+            Role::Page => json!({"typstExtraArgs": version}),
+            Role::Bundle => json!({
+                "exportTarget": "bundle",
+                "typstExtraArgs": [version[0], version[1],
+                    "--features", "bundle", "--features", "html"],
+            }),
+        }
     }
 
     /// Merges this role's options into an `initialize` request's
@@ -824,14 +1027,174 @@ mod tests {
         for role in [Role::Page, Role::Bundle] {
             let mut request = initialize(Value::Null);
             role.rewrite_initialize(&mut request);
-            assert_eq!(
-                request["params"]["initializationOptions"]["typstExtraArgs"],
-                json!(version_args())
-            );
+            let args = &request["params"]["initializationOptions"]["typstExtraArgs"];
+            assert_eq!(args.as_array().unwrap()[..2], version_args()[..]);
             let mut bare = json!({"method": "initialize"});
             role.rewrite_initialize(&mut bare);
             assert_eq!(bare, json!({"method": "initialize"}));
         }
+    }
+
+    #[test]
+    fn only_the_bundle_child_compiles_to_the_bundle_target() {
+        let mut page = initialize(Value::Null);
+        Role::Page.rewrite_initialize(&mut page);
+        let options = &page["params"]["initializationOptions"];
+        assert_eq!(options["typstExtraArgs"], json!(version_args()));
+        assert!(options.get("exportTarget").is_none());
+
+        let mut bundle = initialize(json!({"exportTarget": "html"}));
+        Role::Bundle.rewrite_initialize(&mut bundle);
+        let options = &bundle["params"]["initializationOptions"];
+        assert_eq!(options["exportTarget"], "bundle");
+        let mut expected = version_args();
+        expected.extend(["--features", "bundle", "--features", "html"].map(|a| json!(a)));
+        assert_eq!(options["typstExtraArgs"], json!(expected));
+    }
+
+    /// A session in a project of `content/a.typ` and `content/b.typ`, with
+    /// `a.typ` open in the editor holding unsaved text.
+    fn two_pages_one_edited() -> (tempfile::TempDir, PathBuf, EditorSession) {
+        let (tmp, root) = project_dir();
+        std::fs::write(root.join("content/b.typ"), "= B\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        let mut open = did_open(&format!("file://{}", root.join("content/a.typ").display()));
+        open["params"]["textDocument"]["text"] = json!("= Edited\n");
+        session.page_message(&open).unwrap();
+        (tmp, root, session)
+    }
+
+    /// Every message [`BundleFeed::spawn`] would send after the pin.
+    fn initial_feed(session: &mut EditorSession) -> Vec<Value> {
+        let mut out: Vec<Value> = session
+            .bundle_pages()
+            .iter()
+            .filter_map(|page| session.bundle_open(page))
+            .collect();
+        out.extend(session.bundle_nudge());
+        out
+    }
+
+    fn sent_to(messages: &[Value], method: &str, path: &Path) -> Vec<Value> {
+        let uri = format!("file://{}", path.display());
+        messages
+            .iter()
+            .filter(|m| m["method"] == method && m["params"]["textDocument"]["uri"] == uri)
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn bundle_child_is_fed_every_page_with_open_pages_from_the_editor() {
+        let (_tmp, root, mut session) = two_pages_one_edited();
+        let feed = initial_feed(&mut session);
+        let opens: Vec<_> = feed
+            .iter()
+            .filter(|m| m["method"] == "textDocument/didOpen")
+            .collect();
+        assert_eq!(opens.len(), 3, "two pages and the main: {feed:?}");
+
+        let text = |path: &str| {
+            let open = sent_to(&feed, "textDocument/didOpen", &root.join(path));
+            assert_eq!(open.len(), 1, "{path}");
+            open[0]["params"]["textDocument"]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let a = text("content/a.typ");
+        assert!(a.contains("= Edited") && !a.contains("= A\n"), "{a}");
+        assert!(a.contains("rheo-context"), "{a}");
+        let b = text("content/b.typ");
+        assert!(b.contains("= B") && b.contains("rheo-context"), "{b}");
+
+        let main = root.join(".rheo-lsp.typ");
+        assert_eq!(
+            text(".rheo-lsp.typ"),
+            std::fs::read_to_string(&main).unwrap()
+        );
+        let nudge = sent_to(&feed, "textDocument/didChange", &main);
+        assert_eq!(
+            nudge.len(),
+            1,
+            "the main is changed once to force a compile"
+        );
+        assert_eq!(feed.last(), nudge.last());
+        assert!(
+            initial_feed(&mut session)
+                .iter()
+                .all(|m| m["method"] != "textDocument/didOpen")
+        );
+    }
+
+    #[test]
+    fn bundle_child_gets_a_page_again_on_save_not_on_change() {
+        let (_tmp, root, mut session) = two_pages_one_edited();
+        initial_feed(&mut session);
+        let uri = format!("file://{}", root.join("content/a.typ").display());
+        let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": "= Saved\n"}]}});
+        session.page_message(&change).unwrap();
+        assert_eq!(session.bundle_messages(&change), Some(Vec::new()));
+
+        let save = json!({"jsonrpc": "2.0", "method": "textDocument/didSave",
+            "params": {"textDocument": {"uri": uri}}});
+        let sent = session.bundle_messages(&save).unwrap();
+        let page = sent_to(&sent, "textDocument/didChange", &root.join("content/a.typ"));
+        let text = page[0]["params"]["contentChanges"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains("= Saved") && text.contains("rheo-context"),
+            "{text}"
+        );
+        assert_eq!(page[0]["params"]["textDocument"]["version"], 1);
+        let main = sent_to(&sent, "textDocument/didChange", &root.join(".rheo-lsp.typ"));
+        assert_eq!(main[0]["params"]["textDocument"]["version"], 2);
+        assert_eq!(sent.len(), 2);
+
+        let elsewhere = json!({"method": "textDocument/didSave",
+            "params": {"textDocument": {"uri": format!("file://{}", root.join("rheo.toml").display())}}});
+        assert_eq!(session.bundle_messages(&elsewhere), None);
+    }
+
+    #[test]
+    fn pages_with_nothing_on_disk_are_not_fed() {
+        let (_tmp, root) = project_dir();
+        std::fs::create_dir_all(root.join("content/ch")).unwrap();
+        std::fs::write(root.join("content/ch/b.typ"), "= B\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        assert!(session.bundle_pages().contains(&"ch/index.typ".to_string()));
+        let feed = initial_feed(&mut session);
+        assert!(
+            sent_to(
+                &feed,
+                "textDocument/didOpen",
+                &root.join("content/ch/index.typ")
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            sent_to(
+                &feed,
+                "textDocument/didOpen",
+                &root.join("content/ch/b.typ")
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn bundle_uris_percent_encode_reserved_bytes() {
+        assert_eq!(
+            BundleFeed::uri(Path::new("/a b/c%é.typ")),
+            "file:///a%20b/c%25%C3%A9.typ"
+        );
     }
 
     #[test]

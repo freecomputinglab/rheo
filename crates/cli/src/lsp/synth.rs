@@ -102,6 +102,44 @@ impl RheoProject {
         }
     }
 
+    /// Every page the bundle main includes, relative to the content
+    /// directory, in spine order.
+    pub fn pages(&self) -> Vec<String> {
+        let prefix = match self.content_dir.as_str() {
+            "" => String::new(),
+            dir => format!("{dir}/"),
+        };
+        self.session
+            .pages()
+            .filter_map(|path| path.strip_prefix(&prefix).map(str::to_owned))
+            .collect()
+    }
+
+    /// The absolute path of `rel_path`, a page relative to the content
+    /// directory. Pages `auto_index` synthesizes have nothing on disk there.
+    pub fn page_path(&self, rel_path: &str) -> PathBuf {
+        self.root.join(self.project_path(rel_path))
+    }
+
+    /// `rel_path`'s synthesized text, with `buffer` as its body when given and
+    /// else whatever a build would read for it (the file, or the page
+    /// `auto_index` synthesizes).
+    pub fn synthesize_text(&self, rel_path: &str, buffer: Option<&str>) -> Result<String> {
+        let path = self.project_path(rel_path);
+        Ok(self
+            .session
+            .page(&path, &self.buffers(rel_path, buffer))?
+            .text)
+    }
+
+    /// `buffer`, when given, as the text of `rel_path`.
+    fn buffers(&self, rel_path: &str, buffer: Option<&str>) -> Buffers {
+        buffer
+            .map(|text| (self.page_path(rel_path), text.to_string()))
+            .into_iter()
+            .collect()
+    }
+
     /// `rel_path` (relative to the content directory) as a project-relative
     /// path, the way the session names its files.
     fn project_path(&self, rel_path: &str) -> String {
@@ -116,7 +154,7 @@ impl RheoProject {
     /// directory, e.g. `"intro.typ"`) from the file on disk. See
     /// [`Self::synthesize_buffer`].
     pub fn synthesize(&self, rel_path: &str) -> Result<SynthesizedPage> {
-        let author_path = self.root.join(self.project_path(rel_path));
+        let author_path = self.page_path(rel_path);
         let author_text = std::fs::read_to_string(&author_path).map_err(|e| {
             RheoError::io(
                 e,
@@ -134,10 +172,9 @@ impl RheoProject {
     /// only the body spliced in changes.
     pub fn synthesize_buffer(&self, rel_path: &str, author_text: &str) -> Result<SynthesizedPage> {
         let path = self.project_path(rel_path);
-        let buffers: Buffers = [(self.root.join(&path), author_text.to_string())]
-            .into_iter()
-            .collect();
-        let page = self.session.page(&path, &buffers)?;
+        let page = self
+            .session
+            .page(&path, &self.buffers(rel_path, Some(author_text)))?;
         let line_delta = page
             .line_delta(&path)
             .ok_or_else(|| RheoError::InvalidData {
@@ -333,6 +370,29 @@ mod tests {
         }
         assert!(!tmp.path().join(".rheo").exists());
         assert!(tmp.path().join("content/intro.typ").is_file());
+    }
+
+    #[test]
+    fn pages_lists_the_spine_relative_to_the_content_dir() {
+        let tmp = project_with(
+            "content_dir = \"src\"\n",
+            "src",
+            &[("a.typ", "= A\n"), ("ch/b.typ", "= B\n")],
+        );
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        let pages = rheo.pages();
+        assert!(pages.contains(&"a.typ".to_string()), "{pages:?}");
+        assert!(pages.contains(&"ch/b.typ".to_string()), "{pages:?}");
+        for page in &pages {
+            assert!(
+                rheo.bundle().text.contains(&format!("src/{page}")),
+                "{page}"
+            );
+            let text = rheo.synthesize_text(page, None).unwrap();
+            assert!(text.contains("rheo-context"), "{page}");
+        }
+        let edited = rheo.synthesize_text("a.typ", Some("= Edited\n")).unwrap();
+        assert!(edited.contains("= Edited") && !edited.contains("= A\n"));
     }
 
     #[test]

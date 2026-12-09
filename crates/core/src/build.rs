@@ -472,6 +472,16 @@ impl LspSession {
         self.world(buffers)?.lsp_page(path)
     }
 
+    /// The project-relative path of every vertebra the bundle main includes,
+    /// in spine order. A vertebra `auto_index` synthesized has no file on disk.
+    pub fn pages(&self) -> impl Iterator<Item = &str> {
+        self.prepared
+            .virtual_spine
+            .vertebrae
+            .iter()
+            .map(|v| v.rel_path.as_str())
+    }
+
     /// Every file the language server writes for its own compiler: rheo's
     /// template modules under [`LSP_SUPPORT_DIR`] and the bundle main at
     /// [`LSP_BUNDLE_MAIN_PATH`], each as a project-relative path and its

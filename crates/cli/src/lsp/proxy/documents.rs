@@ -41,6 +41,21 @@ impl OpenDocuments {
         PositionTranslator::new(&self.open).to_synth(value, uri)
     }
 
+    /// The page `uri` names, relative to `project`'s content directory, when
+    /// it is a `.typ` file there.
+    pub fn page_of(project: &RheoProject, uri: &str) -> Option<String> {
+        OpenDocument::rel_path(project, uri)
+    }
+
+    /// The editor's text of the open page at `rel_path`, relative to the
+    /// content directory.
+    pub fn author_text(&self, rel_path: &str) -> Option<&str> {
+        self.open
+            .values()
+            .find(|doc| doc.rel_path == rel_path)
+            .map(|doc| doc.text.as_str())
+    }
+
     fn did_open(&mut self, project: &RheoProject, uri: &str, message: &Value) -> Option<Value> {
         let rel_path = OpenDocument::rel_path(project, uri)?;
         let text = message
