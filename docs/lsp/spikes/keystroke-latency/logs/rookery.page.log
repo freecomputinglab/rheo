@@ -1,0 +1,28 @@
+=== rookery-page started 2026-12-09T13:25:42.132802 main=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/rk3/nest/blog/birdkeeping.typ edit=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/rk3/nest/blog/birdkeeping.typ overlays=3 ===
+first compile 552.7ms compileError; 2 errors
+  error birdkeeping.typ: label `<idea:taming-jagged-intelligence-with-beads-and-jj>` does not exist in the document
+  error template.typ: label `<nest:dissertation>` does not exist in the document
+idle compiles after first: 0
+key 00 status    116.0ms compileError diag 116.1ms errors=2
+  error birdkeeping.typ: label `<idea:taming-jagged-intelligence-with-beads-and-jj>` does not exist in the document
+  error template.typ: label `<nest:dissertation>` does not exist in the document
+key 01 status     80.0ms compileError diag 80.1ms errors=2
+key 02 status     81.1ms compileError diag 81.3ms errors=2
+key 03 status     80.3ms compileError diag 80.4ms errors=2
+key 04 status     79.9ms compileError diag 80.0ms errors=2
+key 05 status     79.9ms compileError diag 80.0ms errors=2
+key 06 status     79.5ms compileError diag 79.6ms errors=2
+key 07 status     80.4ms compileError diag 80.5ms errors=2
+key 08 status     80.4ms compileError diag 80.5ms errors=2
+key 09 status     80.7ms compileError diag 80.9ms errors=2
+key 10 status     79.9ms compileError diag 80.0ms errors=2
+key 11 status     80.1ms compileError diag 80.2ms errors=2
+key 12 status     79.2ms compileError diag 79.3ms errors=2
+key 13 status     81.1ms compileError diag 81.2ms errors=2
+key 14 status     79.6ms compileError diag 79.7ms errors=2
+key 15 status     81.2ms compileError diag 81.3ms errors=2
+key 16 status     82.5ms compileError diag 82.6ms errors=2
+key 17 status     80.9ms compileError diag 81.1ms errors=2
+key 18 status     80.7ms compileError diag 80.8ms errors=2
+key 19 status     79.4ms compileError diag 79.5ms errors=2
+{"label": "rookery-page", "overlays": 3, "open_ms": 6.9, "first_compile_ms": 552.7, "first_status": "compileError", "first_errors": 2, "n": 20, "median_ms": 80.4, "worst_ms": 116.0, "best_ms": 79.2, "diag_n": 20, "diag_median_ms": 80.5, "statuses": ["compileError"], "idle_compiles": 0}

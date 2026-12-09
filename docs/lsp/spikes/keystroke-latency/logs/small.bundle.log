@@ -1,0 +1,24 @@
+=== small-bundle started 2026-12-09T13:32:25.282980 main=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/small/rheo_spine.typ edit=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/small/content/sec-00/page-001.typ overlays=14 ===
+first compile 0.1ms compileError; 0 errors
+idle compiles after first: 0
+key 00 status      2.7ms compileError diag 2.7ms errors=0
+key 01 status      3.2ms compileError diag 3.3ms errors=0
+key 02 status      3.2ms compileError diag 3.3ms errors=0
+key 03 status      3.2ms compileError diag 3.3ms errors=0
+key 04 status      3.0ms compileError diag 3.1ms errors=0
+key 05 status      3.1ms compileError diag 3.2ms errors=0
+key 06 status      3.0ms compileError diag 3.1ms errors=0
+key 07 status      3.0ms compileError diag 3.1ms errors=0
+key 08 status      2.8ms compileError diag 2.9ms errors=0
+key 09 status      2.5ms compileError diag 2.6ms errors=0
+key 10 status      3.3ms compileError diag 3.3ms errors=0
+key 11 status      2.8ms compileError diag 2.9ms errors=0
+key 12 status      3.2ms compileError diag 3.3ms errors=0
+key 13 status      3.3ms compileError diag 3.5ms errors=0
+key 14 status      2.7ms compileError diag 2.7ms errors=0
+key 15 status      3.0ms compileError diag 3.1ms errors=0
+key 16 status      3.3ms compileError diag 3.4ms errors=0
+key 17 status      3.1ms compileError diag 3.2ms errors=0
+key 18 status      3.4ms compileError diag 3.4ms errors=0
+key 19 status      3.7ms compileError diag 3.8ms errors=0
+{"label": "small-bundle", "overlays": 14, "open_ms": 1.1, "first_compile_ms": 0.1, "first_status": "compileError", "first_errors": 0, "n": 20, "median_ms": 3.1, "worst_ms": 3.7, "best_ms": 2.5, "diag_n": 20, "diag_median_ms": 3.2, "statuses": ["compileError"], "idle_compiles": 0}

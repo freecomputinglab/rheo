@@ -1,0 +1,26 @@
+=== rookery-bundle started 2026-12-09T13:25:59.512717 main=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/rk3/rheo_spine.typ edit=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/rk3/nest/blog/birdkeeping.typ overlays=3 ===
+first compile 37180.2ms compileError; 1 errors
+  error rheo_spine.typ: label `<idea:gillian-rose-5v0>` occurs multiple times in the document
+idle compiles after first: 0
+key 00 status  10942.9ms compileError diag 10943.0ms errors=1
+  error rheo_spine.typ: label `<idea:gillian-rose-5v0>` occurs multiple times in the document
+key 01 status    599.1ms compileError diag 599.3ms errors=1
+key 02 status   8672.7ms compileError diag 8673.0ms errors=1
+key 03 status   9158.9ms compileError diag 9159.1ms errors=1
+key 04 status   9003.2ms compileError diag 9003.3ms errors=1
+key 05 status   8875.2ms compileError diag 8875.3ms errors=1
+key 06 status   8918.7ms compileError diag 8918.9ms errors=1
+key 07 status   8863.6ms compileError diag 8863.8ms errors=1
+key 08 status   8987.2ms compileError diag 8987.3ms errors=1
+key 09 status   9992.9ms compileError diag 9993.1ms errors=1
+key 10 status   9358.8ms compileError diag 9358.9ms errors=1
+key 11 status   9130.5ms compileError diag 9130.6ms errors=1
+key 12 status   9080.9ms compileError diag 9081.0ms errors=1
+key 13 status   9075.1ms compileError diag 9075.1ms errors=1
+key 14 status   9507.3ms compileError diag 9507.4ms errors=1
+key 15 status   9093.5ms compileError diag 9093.7ms errors=1
+key 16 status  22990.8ms compileError diag 22990.9ms errors=1
+key 17 status   9359.5ms compileError diag 9359.7ms errors=1
+key 18 status   9371.2ms compileError diag 9371.4ms errors=1
+key 19 status   9496.4ms compileError diag 9496.7ms errors=1
+{"label": "rookery-bundle", "overlays": 3, "open_ms": 9.9, "first_compile_ms": 37180.2, "first_status": "compileError", "first_errors": 1, "n": 20, "median_ms": 9112.0, "worst_ms": 22990.8, "best_ms": 599.1, "diag_n": 20, "diag_median_ms": 9112.1, "statuses": ["compileError"], "idle_compiles": 0}
