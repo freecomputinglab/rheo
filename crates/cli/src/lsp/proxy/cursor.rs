@@ -1,6 +1,19 @@
 //! Decides, from document text and an LSP position, whether the cursor sits on
 //! a label reference.
 
+/// A label reference under the cursor.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LabelReference {
+    /// The whole name.
+    pub name: String,
+    /// The part of the name before the cursor.
+    pub typed: String,
+    /// The UTF-16 column the name starts at.
+    pub start: u32,
+    /// Whether `<` opens it rather than `@`.
+    pub angle: bool,
+}
+
 /// A document's text, queried by LSP position.
 pub struct LabelCursor<'a> {
     text: &'a str,
@@ -15,7 +28,13 @@ impl<'a> LabelCursor<'a> {
     /// on a `<name>` or `@name` reference, from the opening marker through the
     /// position just after the last name character. A bare marker yields `""`.
     /// Lexical on purpose: it never parses Typst, so it may over-match.
+    #[allow(dead_code)] // Read by hover and definition.
     pub fn label_at(&self, line: u32, character: u32) -> Option<String> {
+        self.reference_at(line, character).map(|r| r.name)
+    }
+
+    /// The label reference at `line`/`character`, as [`Self::label_at`] finds it.
+    pub fn reference_at(&self, line: u32, character: u32) -> Option<LabelReference> {
         let row = self.text.split('\n').nth(line as usize)?;
         let row = row.strip_suffix('\r').unwrap_or(row);
         let chars: Vec<char> = row.chars().collect();
@@ -42,7 +61,12 @@ impl<'a> LabelCursor<'a> {
             .iter()
             .position(|c| !Self::is_name(*c))
             .map_or(chars.len(), |n| start + n);
-        Some(chars[start..end].iter().collect())
+        Some(LabelReference {
+            name: chars[start..end].iter().collect(),
+            typed: chars[start..cursor.max(start)].iter().collect(),
+            start: chars[..start].iter().map(|c| c.len_utf16() as u32).sum(),
+            angle: chars[marker] == '<',
+        })
     }
 
     /// Char index for a UTF-16 column, clamped to the line's end.
@@ -129,6 +153,18 @@ mod tests {
         let text = "é😀 <x:y>";
         assert_eq!(at(text, 0, 7).as_deref(), Some("x:y"));
         assert_eq!(at(text, 0, 2), None);
+    }
+
+    #[test]
+    fn typed_prefix_and_its_start() {
+        let at = |text, col| LabelCursor::new(text).reference_at(0, col).unwrap();
+        let r = at("é😀 <chapters:intro>", 7);
+        assert_eq!((r.typed.as_str(), r.start, r.angle), ("ch", 5, true));
+        assert_eq!(r.name, "chapters:intro");
+        let r = at("see @", 5);
+        assert_eq!((r.typed.as_str(), r.start, r.angle), ("", 5, false));
+        let r = at("#link(<", 6);
+        assert_eq!((r.typed.as_str(), r.start), ("", 7));
     }
 
     #[test]

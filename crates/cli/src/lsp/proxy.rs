@@ -1,9 +1,8 @@
 //! JSON-RPC transport between the editor and a `tinymist` subprocess.
 
-#[allow(dead_code)]
+mod completion;
 mod cursor;
 mod documents;
-#[allow(dead_code)]
 mod labels;
 mod positions;
 #[allow(dead_code)]
@@ -13,6 +12,7 @@ use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
 use super::framing::Framing;
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
+use completion::LabelCompletion;
 use documents::OpenDocuments;
 use positions::Translated;
 use reload::file_uri_path;
@@ -122,6 +122,8 @@ struct EditorSession {
     /// `params.textDocument.uri` of each pending editor request, keyed by its
     /// serialized id: a response names no document of its own.
     requests: HashMap<String, String>,
+    /// Pending completion requests on a label reference, by serialized id.
+    completions: HashMap<String, LabelCompletion>,
     /// Checks the project on open and save; opened with `project`.
     checker: Option<ProjectChecker>,
     done: Sender<Checked>,
@@ -139,6 +141,7 @@ impl EditorSession {
             project: None,
             documents: OpenDocuments::default(),
             requests: HashMap::new(),
+            completions: HashMap::new(),
             checker: None,
             done,
             checked: Some(checked),
@@ -210,6 +213,7 @@ impl EditorSession {
     /// The message the page child gets in place of `message`, or `None` to
     /// forward it unchanged — always `None` outside a rheo project.
     fn page_message(&mut self, message: &Value) -> Option<Value> {
+        self.remember_label_completion(message, Self::document_uri(message));
         let project = self.project.as_deref()?;
         if message.get("method").and_then(Value::as_str) == Some("initialize") {
             return Some(Self::utf16_initialize(message));
@@ -229,6 +233,24 @@ impl EditorSession {
         rewritten
     }
 
+    /// Remembers a completion request on a label reference in the open page
+    /// `uri`, read before its position moves to synthesized lines.
+    fn remember_label_completion(&mut self, message: &Value, uri: Option<&str>) {
+        if message.get("method").and_then(Value::as_str) != Some("textDocument/completion") {
+            return;
+        }
+        let (Some(id), Some(text), Some(position)) = (
+            message.get("id"),
+            uri.and_then(|uri| self.documents.text(uri)),
+            message.pointer("/params/position"),
+        ) else {
+            return;
+        };
+        if let Some(completion) = LabelCompletion::at(text, position) {
+            self.completions.insert(id.to_string(), completion);
+        }
+    }
+
     /// The message the editor gets in place of the page child's `message`,
     /// its lines moved to the author's, or `None` to drop a notification or
     /// request whose position the author did not write. A response is always
@@ -238,13 +260,22 @@ impl EditorSession {
             return Some(message);
         }
         if message.get("method").is_none() {
-            let uri = message
-                .get("id")
-                .and_then(|id| self.requests.remove(&id.to_string()));
-            if let Some(result) = message.get_mut("result")
-                && self.documents.to_author(result, uri.as_deref()) == Translated::Unmappable
-            {
-                *result = Value::Null;
+            let id = message.get("id").map(Value::to_string);
+            let uri = id.as_ref().and_then(|id| self.requests.remove(id));
+            let completion = id.and_then(|id| self.completions.remove(&id));
+            if let Some(result) = message.get_mut("result") {
+                if self.documents.to_author(result, uri.as_deref()) == Translated::Unmappable {
+                    *result = Value::Null;
+                }
+                if let Some(completion) = completion {
+                    let labels = self.view.lock().labels();
+                    *result = completion.reply(
+                        result,
+                        labels
+                            .iter()
+                            .map(|l| (l.name.as_str(), l.page.as_ref().map(|p| p.as_str()))),
+                    );
+                }
             }
             return Some(message);
         }
@@ -687,6 +718,31 @@ mod tests {
         let out = session.editor_message(reply).unwrap();
         assert_eq!(out["result"]["range"], diagnostic(0)["range"]);
         assert!(session.requests.is_empty());
+    }
+
+    #[test]
+    fn completion_on_a_label_answers_with_ranked_label_items() {
+        let (_tmp, mut session, uri, delta) = open_page();
+        let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "= A\nSee @in"}]}});
+        session.page_message(&change);
+        let request = json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 7}}});
+        session.page_message(&request);
+        let edit = |line| {
+            json!({"range": {"start": {"line": line, "character": 5},
+            "end": {"line": line, "character": 7}}, "newText": "intro"})
+        };
+        let reply = json!({"jsonrpc": "2.0", "id": 3, "result": {"isIncomplete": false,
+            "items": [{"label": "intro", "kind": 18, "textEdit": edit(delta + 1)},
+                {"label": "str", "kind": 15}]}});
+        let out = session.editor_message(reply).unwrap();
+        let items = out["result"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{out}");
+        assert_eq!(items[0]["textEdit"], edit(1));
+        assert_eq!(out["result"]["isIncomplete"], true);
+        assert!(session.completions.is_empty());
     }
 
     #[test]

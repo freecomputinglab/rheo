@@ -205,6 +205,11 @@ fn session() {
         "textDocument/didOpen",
         json!({"textDocument": {"uri": uri, "languageId": "typst", "version": 1, "text": text}}),
     );
+    // Saving the page as it compiles gives rheo's check a label index.
+    client.notify(
+        "textDocument/didSave",
+        json!({"textDocument": {"uri": uri}}),
+    );
 
     let line_count = text.lines().count() as u32;
     let changed = format!("{text}\nSee @");
@@ -224,19 +229,36 @@ fn session() {
     // Expected to tighten: hover on plain text stays free of errors.
     assert!(hover.get("error").is_none(), "hover errored: {hover}");
 
-    let completion = client.request(
-        "textDocument/completion",
-        json!({
-            "textDocument": {"uri": uri},
-            "position": {"line": line_count + 1, "character": 5},
-            "context": {"triggerKind": 2, "triggerCharacter": "@"},
-        }),
-    );
-    // Expected to tighten: once label routing lands, completion lists `intro`.
-    assert!(
-        completion.get("error").is_none(),
-        "completion errored: {completion}"
-    );
+    // `intro` lives on another page, so only rheo's index can offer it; the
+    // check runs on a worker, so ask until it has finished.
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let completion = client.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line_count + 1, "character": 5},
+                "context": {"triggerKind": 2, "triggerCharacter": "@"},
+            }),
+        );
+        assert!(
+            completion.get("error").is_none(),
+            "completion errored: {completion}"
+        );
+        let items = completion["result"]["items"].as_array().cloned();
+        if items
+            .unwrap_or_default()
+            .iter()
+            .any(|item| item["label"] == "intro")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "completion never listed `intro`: {completion}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     client.notify(
         "textDocument/didSave",

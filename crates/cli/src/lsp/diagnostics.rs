@@ -271,7 +271,6 @@ impl ProjectView {
     }
 
     /// The labels of the latest check that compiled.
-    #[allow(dead_code)] // Read by label completion, hover and definition.
     pub fn labels(&self) -> Arc<LabelIndex> {
         self.labels.clone()
     }

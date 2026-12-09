@@ -42,6 +42,11 @@ impl OpenDocuments {
         PositionTranslator::new(&self.open).to_synth(value, uri)
     }
 
+    /// The author's text of the open page `uri`.
+    pub fn text(&self, uri: &str) -> Option<&str> {
+        self.open.get(uri).map(|doc| doc.text.as_str())
+    }
+
     /// Each open page's absolute path, URI and author text.
     pub fn texts<'a>(
         &'a self,
