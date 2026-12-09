@@ -376,7 +376,19 @@ fn build_init_command() -> Command {
 }
 
 fn build_lsp_command() -> Command {
-    Command::new("lsp").about("Run the rheo language server (proxies tinymist) on stdio")
+    Command::new("lsp")
+        .about("Run the rheo language server (proxies tinymist) on stdio")
+        .subcommand_required(false)
+        .subcommand(
+            Command::new("root")
+                .about("Print the rheo project root containing a path")
+                .arg(
+                    Arg::new(arg::PATH)
+                        .index(1)
+                        .default_value(".")
+                        .help("File or directory to start from"),
+                ),
+        )
 }
 
 fn build_migrate_command() -> Command {
@@ -683,7 +695,18 @@ pub fn run() -> Result<()> {
         Some(("watch", sub)) => run_watch(sub, plugins),
         Some(("clean", sub)) => run_clean(sub),
         Some(("migrate", sub)) => run_migrate(sub),
-        Some(("lsp", _)) => lsp::run(),
+        Some(("lsp", sub)) => match sub.subcommand() {
+            Some(("root", root)) => {
+                let path = root
+                    .get_one::<String>(arg::PATH)
+                    .expect("clap defaults `path`");
+                if !lsp::print_root(Path::new(path)) {
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            _ => lsp::run(),
+        },
         Some(("init", sub)) => {
             let path = PathBuf::from(
                 sub.get_one::<String>(arg::PATH)
