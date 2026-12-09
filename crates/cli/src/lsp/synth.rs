@@ -83,6 +83,11 @@ impl RheoProject {
         Ok(project)
     }
 
+    /// The absolute content directory, against which page paths are relative.
+    pub fn content_dir(&self) -> PathBuf {
+        self.root.join(&self.content_dir)
+    }
+
     /// The absolute path of the bundle main, written on disk while open.
     pub fn bundle_main(&self) -> PathBuf {
         self.root.join(LSP_BUNDLE_MAIN_PATH)

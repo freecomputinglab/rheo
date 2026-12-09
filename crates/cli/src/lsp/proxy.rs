@@ -2,6 +2,7 @@
 
 #[allow(dead_code)]
 mod cursor;
+mod documents;
 #[allow(dead_code)]
 mod labels;
 #[allow(dead_code)]
@@ -10,7 +11,10 @@ mod positions;
 mod reload;
 
 use super::framing::Framing;
+use super::root::ProjectRoot;
 use super::synth::RheoProject;
+use documents::OpenDocuments;
+use reload::file_uri_path;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
@@ -29,22 +33,19 @@ use tracing::{debug, warn};
 pub struct TinymistProxy {
     page: TinymistChild,
     bundle: TinymistChild,
-    /// Dropped after both children are waited on, which removes every file
-    /// pinned or imported from it.
-    shadow: ShadowRoot,
+    session: EditorSession,
 }
 
 impl TinymistProxy {
-    /// Creates the shadow root for `project_root` (if any) and spawns both
-    /// children.
-    pub fn spawn(project_root: Option<&Path>) -> Result<Self> {
-        let shadow = ShadowRoot::create(project_root)?;
+    /// Spawns both children. The project is the one `initialize` names, or
+    /// `fallback_root` when it names none.
+    pub fn spawn(fallback_root: Option<&Path>) -> Result<Self> {
         let mut page = TinymistChild::spawn(Role::Page)?;
         let bundle = TinymistChild::spawn(Role::Bundle).inspect_err(|_| page.kill())?;
         Ok(Self {
             page,
             bundle,
-            shadow,
+            session: EditorSession::new(fallback_root),
         })
     }
 
@@ -65,9 +66,8 @@ impl TinymistProxy {
         let Self {
             page,
             bundle,
-            shadow,
+            mut session,
         } = self;
-        let bundle_main = shadow.bundle_main();
         let editor_out = Shared::new(editor_out);
         let editor_err = Shared::new(editor_err);
         let (page, page_input) = page.start(&editor_out, &editor_err);
@@ -76,30 +76,113 @@ impl TinymistProxy {
         // Routing is a stub: every editor message reaches both children. The
         // bundle child compiles the whole project (seconds on a large one), so
         // a later change drives it on idle or save rather than per keystroke.
-        let stdin_pump = thread::spawn(move || -> io::Result<()> {
-            while let Some(message) = Framing::read_message(&mut editor_in)? {
-                page_input.send_editor(&message)?;
-                bundle_input.send_editor(&message)?;
-                // tinymist accepts commands only once initialized.
-                if message.get("method").and_then(Value::as_str) == Some("initialized") {
-                    bundle_input.pin_main(&bundle_main)?;
+        // The session outlives the pump so its shadow root is dropped only
+        // once both children are waited on.
+        let stdin_pump = thread::spawn(move || {
+            let mut pump = || -> io::Result<()> {
+                while let Some(message) = Framing::read_message(&mut editor_in)? {
+                    let method = message.get("method").and_then(Value::as_str);
+                    if method == Some("initialize") {
+                        session.initialize(message.get("params"))?;
+                    }
+                    let rewritten = session.page_message(&message);
+                    page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
+                    bundle_input.send_editor(&message)?;
+                    // tinymist accepts commands only once initialized.
+                    if method == Some("initialized") {
+                        bundle_input.pin_main(&session.shadow()?.bundle_main())?;
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            };
+            let pumped = pump();
+            (session, pumped)
         });
 
         // Wait on both before surfacing either's failure, so neither outlives
         // the proxy.
         let page_done = page.finish();
         let bundle_done = bundle.finish();
-        let pumped = stdin_pump
-            .join()
-            .expect("stdin pump thread panicked")
-            .map_err(|err| RheoError::io(err, "proxying LSP traffic"));
-        drop(shadow);
+        let (session, pumped) = stdin_pump.join().expect("stdin pump thread panicked");
+        drop(session);
+        let pumped = pumped.map_err(|err| RheoError::io(err, "proxying LSP traffic"));
         page_done?;
         bundle_done?;
         pumped
+    }
+}
+
+/// What the proxy knows of the editor's session: the project its
+/// `initialize` named and the pages open in it.
+struct EditorSession {
+    fallback_root: Option<PathBuf>,
+    /// Created on `initialize`; removes every file it holds when dropped.
+    shadow: Option<ShadowRoot>,
+    documents: OpenDocuments,
+}
+
+impl EditorSession {
+    fn new(fallback_root: Option<&Path>) -> Self {
+        Self {
+            fallback_root: fallback_root.map(Path::to_path_buf),
+            shadow: None,
+            documents: OpenDocuments::default(),
+        }
+    }
+
+    /// Opens the rheo project at or above the workspace `params` names, or
+    /// the fallback root when it names no workspace.
+    fn initialize(&mut self, params: Option<&Value>) -> io::Result<()> {
+        let root = match params.and_then(Self::workspace) {
+            Some(workspace) => ProjectRoot::find(&workspace),
+            None => self.fallback_root.clone(),
+        };
+        self.shadow = Some(ShadowRoot::create(root.as_deref()).map_err(io::Error::other)?);
+        Ok(())
+    }
+
+    /// The workspace an `initialize` names: `rootUri`, else `rootPath`, else
+    /// the first workspace folder.
+    fn workspace(params: &Value) -> Option<PathBuf> {
+        let uri = |key| params.pointer(key).and_then(Value::as_str);
+        uri("/rootUri")
+            .and_then(file_uri_path)
+            .or_else(|| uri("/rootPath").map(PathBuf::from))
+            .or_else(|| uri("/workspaceFolders/0/uri").and_then(file_uri_path))
+    }
+
+    /// The shadow root, created from the fallback root if no `initialize`
+    /// has been seen.
+    fn shadow(&mut self) -> io::Result<&ShadowRoot> {
+        if self.shadow.is_none() {
+            self.initialize(None)?;
+        }
+        Ok(self.shadow.as_ref().expect("initialized above"))
+    }
+
+    /// The message the page child gets in place of `message`, or `None` to
+    /// forward it unchanged — always `None` outside a rheo project.
+    fn page_message(&mut self, message: &Value) -> Option<Value> {
+        let Some(ShadowRoot::Project(project)) = &self.shadow else {
+            return None;
+        };
+        if message.get("method").and_then(Value::as_str) == Some("initialize") {
+            return Some(Self::utf16_initialize(message));
+        }
+        self.documents.rewrite(project, message)
+    }
+
+    /// `initialize` without the editor's offered position encodings, so
+    /// tinymist settles on UTF-16, the encoding rheo applies edits in.
+    fn utf16_initialize(message: &Value) -> Value {
+        let mut message = message.clone();
+        if let Some(general) = message
+            .pointer_mut("/params/capabilities/general")
+            .and_then(Value::as_object_mut)
+        {
+            general.remove("positionEncodings");
+        }
+        message
     }
 }
 
@@ -415,18 +498,13 @@ mod tests {
         Command::new("tinymist").arg("--version").output().is_ok()
     }
 
-    #[test]
-    fn supervises_two_children_and_answers_each_request_once() {
-        if !tinymist_on_path() {
-            eprintln!("skipping: `tinymist` is not on PATH");
-            return;
-        }
+    /// Runs a whole session (`initialize` with `init`, `initialized`,
+    /// `shutdown`, `exit`) through a live proxy, calling `on_initialize` once
+    /// `initialize` is answered; returns every reply the editor saw.
+    fn drive_session(init: Value, on_initialize: impl FnOnce()) -> Vec<Value> {
         let proxy = TinymistProxy::spawn(None).expect("spawn proxy");
         let pids = [proxy.page.process.id(), proxy.bundle.process.id()];
         assert_ne!(pids[0], pids[1]);
-        let bundle_main = proxy.shadow.bundle_main();
-        assert!(bundle_main.is_file());
-        let shadow = bundle_main.parent().unwrap().to_path_buf();
 
         let (editor_in, mut to_proxy) = io::pipe().unwrap();
         let (mut from_proxy, editor_out) = io::pipe().unwrap();
@@ -455,8 +533,8 @@ mod tests {
                 }
             }
         };
-        let init = json!({"processId": null, "rootUri": null, "capabilities": {}});
         request(&mut to_proxy, 1, "initialize", init);
+        on_initialize();
         let initialized = json!({"jsonrpc": "2.0", "method": "initialized", "params": {}});
         Framing::write_message(&mut to_proxy, &initialized).unwrap();
         request(&mut to_proxy, 2, "shutdown", Value::Null);
@@ -471,10 +549,19 @@ mod tests {
                 "tinymist {pid} was not waited on"
             );
         }
-        assert!(!shadow.exists(), "shadow root outlived the proxy");
-
         // Anything left over arrived after the shutdown reply.
         replies.extend(incoming.iter().filter(|m| m.get("method").is_none()));
+        replies
+    }
+
+    #[test]
+    fn supervises_two_children_and_answers_each_request_once() {
+        if !tinymist_on_path() {
+            eprintln!("skipping: `tinymist` is not on PATH");
+            return;
+        }
+        let init = json!({"processId": null, "rootUri": null, "capabilities": {}});
+        let replies = drive_session(init, || {});
         for id in [1, 2] {
             let count = replies.iter().filter(|m| m["id"] == json!(id)).count();
             assert_eq!(count, 1, "expected one reply to request {id}: {replies:?}");
@@ -482,6 +569,90 @@ mod tests {
         assert!(
             !replies.iter().any(ChildInput::is_own_reply),
             "a reply to the proxy's own pin reached the editor: {replies:?}"
+        );
+    }
+
+    #[test]
+    fn initialize_opens_the_project_its_root_uri_names() {
+        if !tinymist_on_path() {
+            eprintln!("skipping: `tinymist` is not on PATH");
+            return;
+        }
+        let (_tmp, root) = project_dir();
+        let main = root.join(".rheo-lsp.typ");
+        let init = json!({"processId": null, "rootUri": format!("file://{}", root.display()),
+            "capabilities": {}});
+        drive_session(init, || assert!(main.is_file(), "project not opened"));
+        assert!(!main.exists(), "bundle main outlived the proxy");
+        assert!(
+            !root.join(".rheo").exists(),
+            "support files outlived the proxy"
+        );
+    }
+
+    fn project_dir() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let toml = format!(
+            "version = \"{}\"\ncontent_dir = \"content\"\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        std::fs::write(root.join("rheo.toml"), toml).unwrap();
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        std::fs::write(root.join("content/a.typ"), "= A\n").unwrap();
+        (tmp, root)
+    }
+
+    #[test]
+    fn workspace_prefers_root_uri_then_root_path_then_folders() {
+        let workspace = |params| EditorSession::workspace(&params);
+        let all = json!({"rootUri": "file:///a", "rootPath": "/b",
+            "workspaceFolders": [{"uri": "file:///c", "name": "c"}]});
+        assert_eq!(workspace(all), Some(PathBuf::from("/a")));
+        let path = json!({"rootUri": null, "rootPath": "/b",
+            "workspaceFolders": [{"uri": "file:///c", "name": "c"}]});
+        assert_eq!(workspace(path), Some(PathBuf::from("/b")));
+        let folders = json!({"workspaceFolders": [{"uri": "file:///c", "name": "c"}]});
+        assert_eq!(workspace(folders), Some(PathBuf::from("/c")));
+        assert_eq!(workspace(json!({"rootUri": null})), None);
+    }
+
+    fn did_open(uri: &str) -> Value {
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument":
+            {"uri": uri, "languageId": "typst", "version": 1, "text": "= A\n"}}})
+    }
+
+    #[test]
+    fn outside_a_project_page_messages_pass_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.typ"), "= A\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let init = json!({"method": "initialize", "params": {
+            "rootUri": format!("file://{}", tmp.path().display()),
+            "capabilities": {"general": {"positionEncodings": ["utf-8"]}}}});
+        session.initialize(init.get("params")).unwrap();
+        assert!(matches!(session.shadow, Some(ShadowRoot::Temp(_))));
+        assert_eq!(session.page_message(&init), None);
+        let open = did_open(&format!("file://{}", tmp.path().join("a.typ").display()));
+        assert_eq!(session.page_message(&open), None);
+    }
+
+    #[test]
+    fn inside_a_project_pages_are_synthesized_and_utf16_is_forced() {
+        let (_tmp, root) = project_dir();
+        let mut session = EditorSession::new(None);
+        let init = json!({"method": "initialize", "params": {
+            "rootUri": format!("file://{}", root.join("content").display()),
+            "capabilities": {"general": {"positionEncodings": ["utf-8", "utf-16"]}}}});
+        session.initialize(init.get("params")).unwrap();
+        let sent = session.page_message(&init).unwrap();
+        assert_eq!(sent["params"]["capabilities"]["general"], json!({}));
+        let open = did_open(&format!("file://{}", root.join("content/a.typ").display()));
+        let sent = session.page_message(&open).unwrap();
+        let text = sent["params"]["textDocument"]["text"].as_str().unwrap();
+        assert!(
+            text.contains("rheo-context") && !text.contains("sys.inputs"),
+            "{text}"
         );
     }
 

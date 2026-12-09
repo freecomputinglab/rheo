@@ -46,7 +46,7 @@ impl<'a> WatchedChanges<'a> {
 }
 
 /// The filesystem path of a `file://` URI, percent-decoded.
-fn file_uri_path(uri: &str) -> Option<PathBuf> {
+pub(super) fn file_uri_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let mut bytes = Vec::with_capacity(rest.len());
     let mut it = rest.bytes();
