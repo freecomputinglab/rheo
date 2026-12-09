@@ -864,6 +864,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     }
                 })
                 .map(|_| ());
+                if build.rebuild_skipped() {
+                    return Ok(None);
+                }
                 let narrowed = build.take_narrowed_outputs();
                 let pruned = build.take_narrowed_pruned();
                 let kind = if narrowed.is_some() {

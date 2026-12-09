@@ -153,6 +153,12 @@ pub struct Build {
     /// in-memory `VirtualFs` so it serves them from disk instead. `None`
     /// after a full build.
     narrowed_outputs: Mutex<Option<Vec<String>>>,
+    /// Content hash of each watched path's bytes as last seen in a change
+    /// set, so a save that rewrites identical bytes is not rebuilt.
+    seen_bytes: Mutex<HashMap<PathBuf, u64>>,
+    /// Whether the last [`Build::rebuild_observed`] did nothing because every
+    /// changed path was byte-identical to what it last saw.
+    rebuild_skipped: std::sync::atomic::AtomicBool,
     /// Per plugin name, the relative page paths written since the last
     /// successful full [`Build::run`] (which replaces the set with its own);
     /// the next full run prunes what drops out of it. Every narrowed round
@@ -684,6 +690,8 @@ impl Build {
             ligaments: Mutex::new(Ligaments::default()),
             incoming_ligaments: Mutex::new(None),
             narrowed_outputs: Mutex::new(None),
+            seen_bytes: Mutex::new(HashMap::new()),
+            rebuild_skipped: std::sync::atomic::AtomicBool::new(false),
             written_pages: Mutex::new(HashMap::new()),
             mint_owners: Mutex::new(HashMap::new()),
             narrowed_pruned: Mutex::new(Vec::new()),
@@ -860,6 +868,37 @@ impl Build {
     /// (including every fallback from a narrowed attempt).
     pub fn take_narrowed_outputs(&self) -> Option<Vec<String>> {
         self.narrowed_outputs.lock().take()
+    }
+
+    /// Whether the last [`Build::rebuild_observed`] skipped compiling because
+    /// no changed path's bytes differed from the last ones it saw; the caller
+    /// then has nothing to push or reload.
+    pub fn rebuild_skipped(&self) -> bool {
+        self.rebuild_skipped
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Drops the paths whose bytes match what was last seen for them, and
+    /// records the current hash of every path that still exists. A path seen
+    /// for the first time, unreadable, or deleted is kept.
+    fn changed_bytes(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut seen = self.seen_bytes.lock();
+        paths
+            .iter()
+            .filter(|path| match std::fs::read(path) {
+                Ok(bytes) => {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    bytes.hash(&mut hasher);
+                    seen.insert((*path).clone(), hasher.finish()) != Some(hasher.finish())
+                }
+                Err(_) => {
+                    seen.remove(*path);
+                    true
+                }
+            })
+            .cloned()
+            .collect()
     }
 
     /// Take the relative page paths the last narrowed [`Build::rebuild`]
@@ -2444,12 +2483,26 @@ impl Build {
         changed_paths: &[PathBuf],
         on_round: &mut dyn FnMut(&[String]),
     ) -> Result<CompilationResults> {
+        *self.narrowed_outputs.lock() = None;
+        self.narrowed_pruned.lock().clear();
+        self.rebuild_skipped
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let changed_owned;
+        let mut changed_paths = changed_paths;
+        if !changed_paths.is_empty() {
+            changed_owned = self.changed_bytes(changed_paths);
+            if changed_owned.is_empty() {
+                debug!("changed files are byte-identical to the last seen, skipping rebuild");
+                self.rebuild_skipped
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(CompilationResults::new());
+            }
+            changed_paths = &changed_owned;
+        }
         let typ_files = self.project.current_typ_files()?;
         if typ_files.is_empty() {
             return Err(RheoError::project_config("no .typ files found in project"));
         }
-        *self.narrowed_outputs.lock() = None;
-        self.narrowed_pruned.lock().clear();
         if changed_paths.is_empty() {
             return self.run();
         }
@@ -5037,6 +5090,47 @@ mod tests {
             })
             .expect("falls back to a full rebuild");
         assert_eq!(full_rounds, 0, "the full path never calls on_round");
+    }
+
+    /// A watch change set whose bytes are identical to the last seen skips
+    /// the rebuild; changed, deleted and first-seen paths rebuild.
+    #[test]
+    fn rebuild_skips_byte_identical_change_sets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = ["a", "b"];
+        for n in names {
+            write_vertebra(root, n, &format!("= {n}\n"));
+        }
+        let captured = Arc::new(Captured::default());
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(captured));
+        let build = Build::prepare(
+            ligaments_project(root, &names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        build.run().expect("initial full build");
+
+        let a = root.join("content/a.typ");
+        let rebuilds = |paths: &[PathBuf]| {
+            build.rebuild(paths).expect("rebuild");
+            !build.rebuild_skipped()
+        };
+        assert!(
+            rebuilds(std::slice::from_ref(&a)),
+            "first sighting rebuilds"
+        );
+        assert!(
+            !rebuilds(std::slice::from_ref(&a)),
+            "identical re-save is skipped"
+        );
+        write_vertebra(root, "a", "= a changed\n");
+        assert!(rebuilds(std::slice::from_ref(&a)), "changed bytes rebuild");
+        assert!(!rebuilds(std::slice::from_ref(&a)), "then identical skips");
+        std::fs::remove_file(&a).expect("delete");
+        assert!(rebuilds(std::slice::from_ref(&a)), "deleted path rebuilds");
+        assert!(rebuilds(&[]), "empty set still means a full run");
     }
 
     /// typst-html puts the equation CSS on every page of a compile with math
