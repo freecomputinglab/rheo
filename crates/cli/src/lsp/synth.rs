@@ -1,112 +1,91 @@
-//! Turning an author's buffer into the Typst text rheo would compile, plus
-//! the line delta to undo it.
+//! Turning an author's buffer into the Typst text rheo would compile for a
+//! language server, plus the line delta to undo it.
 //!
 //! rheo prepends a whole-line-terminated prefix (a `target()` polyfill, the
 //! `rheo-context()` binding, index helpers, and the project's `[spine]
 //! prelude`) to every vertebra's own source, and appends a metadata beacon
-//! after it — see `SourceInjector::vertebra` in rheo-core. Because every
-//! prepended segment ends at a line boundary, the author's own text keeps its
-//! columns exactly and is displaced by a whole number of lines: that number is
-//! the "line delta" [`SynthesizedPage`] carries.
+//! after it. Because every prepended segment ends at a line boundary, the
+//! author's own text keeps its columns exactly and is displaced by a whole
+//! number of lines: that number is the "line delta" [`SynthesizedPage`]
+//! carries.
 //!
-//! This module asks a real [`RheoWorld`] for the synthesized text rather than
-//! reassembling the injection itself, so the two can never drift apart. It
-//! can only attribute positions inside a page's own body: a position landing
-//! in the prelude or in marrow is not addressable here, because rheo-core's
-//! `SourceMap` (which could resolve it) is `pub(crate)` there.
+//! The text comes from rheo-core's [`LspSession`], which writes rheo's
+//! context into the source as literals (tinymist cannot supply `sys.inputs`)
+//! and imports rheo's templates from support files [`RheoProject`] keeps on
+//! disk in the project while it is open.
 
-use rheo_core::reticulate::spine::FormatContext;
-use rheo_core::reticulate::{SpineLayout, SpineScan, VirtualSpine};
-use rheo_core::world::{RheoWorld, WorldSpec, scan_fonts};
-use rheo_core::{Result, RheoError};
-use std::collections::HashMap;
+use rheo_core::project::ProjectConfig;
+use rheo_core::{
+    Buffers, Build, BuildOptions, FormatPlugin, LSP_BUNDLE_MAIN_PATH, LspSession, Result, RheoError,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use typst::World;
-use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
+use tracing::{debug, warn};
 
 /// The output format this module synthesizes pages for. An LSP always wants
 /// rheo's HTML view of a project, so this is the only target built today.
 const FORMAT: &str = "html";
 
-/// Builds a [`RheoWorld`] over the project's spine from a body overlay. The
-/// closure owns everything spine-derived (injections, global context, fonts),
-/// so a call re-does none of that scanning.
-type WorldBuilder = Box<dyn Fn(Arc<HashMap<String, String>>) -> Result<RheoWorld> + Send + Sync>;
-
-/// One loaded rheo project: its root and a recipe for the [`RheoWorld`] over
-/// its `content/` spine, ready to synthesize any vertebra's compiled Typst
-/// text from either the file on disk or an editor buffer.
+/// One loaded rheo project, ready to synthesize any vertebra's Typst text from
+/// either the file on disk or an editor buffer. rheo's support files are
+/// written into the project on [`Self::open`] and removed on drop.
 pub struct RheoProject {
     root: PathBuf,
-    build_world: WorldBuilder,
-    /// Moulded bodies from the spine; a buffer is layered over these per call.
-    sources: Arc<HashMap<String, String>>,
+    /// The content directory relative to `root`, `/`-separated; empty when
+    /// content sits at the root.
+    content_dir: String,
+    session: LspSession,
     bundle_text: String,
+    /// Every support file written under `root`, removed on drop.
+    written: Vec<PathBuf>,
 }
 
 impl RheoProject {
-    /// Load the project rooted at `root`: scan `root/content` for its spine
-    /// and build the `html`-target world every [`Self::synthesize`] call
-    /// reads from.
+    /// Load the project rooted at `root` as `rheo.toml` describes it, prepare
+    /// an HTML-only build that writes nothing, and write its support files.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        let root = root.as_ref().to_path_buf();
-        let content = root.join("content");
-
-        let scan = SpineScan::run(&content, &[], true)
-            .map_err(|e| Self::config_error("scanning content directory for spine", e))?;
-        let layout = SpineLayout::OnePerVertebra {
-            ext: FORMAT.to_string(),
-            format: FORMAT.to_string(),
+        let project = ProjectConfig::from_path(root.as_ref(), None)?;
+        let root = project.root.clone();
+        let content_dir = project
+            .config
+            .resolve_content_dir(&root)
+            .and_then(|dir| dir.strip_prefix(&root).ok().map(Path::to_path_buf))
+            .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let plugins: Vec<Box<dyn FormatPlugin>> = vec![Box::new(rheo_html::HtmlPlugin)];
+        let opts = BuildOptions {
+            formats: vec![FORMAT.to_string()],
+            ..Default::default()
         };
-        let spine = VirtualSpine::build(scan, &root, layout)
-            .map_err(|e| Self::config_error("building virtual spine", e))?;
+        let build = Arc::new(Build::prepare(project, plugins, opts)?);
+        let session = build.lsp_session(FORMAT, &Buffers::default())?;
 
-        let moulded = spine.mould();
-        let rheo_context = spine.vertebra_injections();
-        let global_context = spine.global_context(FormatContext {
-            target: Some(FORMAT),
-            ext: Some(FORMAT),
-            reset_footnotes: true,
-            title_overrides: &HashMap::new(),
-        });
-
-        let fonts = Arc::new(scan_fonts(&[]));
-        let main = moulded.main.clone();
-        let moulded_sources = moulded.sources;
-        let rheo_context = Arc::new(rheo_context);
-        let build_root = root.clone();
-        let build_world: WorldBuilder = Box::new(move |overlay| {
-            RheoWorld::new_for_bundle(
-                &build_root,
-                main.clone(),
-                WorldSpec {
-                    source_overlay: overlay,
-                    rheo_context: rheo_context.clone(),
-                    global_context: Some(global_context.clone()),
-                    format_name: Some(FORMAT.to_string()),
-                    fonts: Some(fonts.clone()),
-                    ..Default::default()
-                },
-            )
-            .map_err(|e| Self::config_error("building rheo world", e))
-        });
-        let sources = Arc::new(moulded_sources);
-        let project = Self {
+        let mut project = Self {
             root,
-            build_world,
-            bundle_text: moulded.main,
-            sources,
+            content_dir,
+            session,
+            bundle_text: String::new(),
+            written: Vec::new(),
         };
-        // Fail `open` on a bad root now rather than at the first keystroke.
-        (project.build_world)(project.sources.clone())?;
+        for (rel_path, text) in project.session.support_files()? {
+            let path = project.root.join(&rel_path);
+            let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(ctx)?;
+            }
+            std::fs::write(&path, &text).map_err(ctx)?;
+            debug!(path = %path.display(), "wrote language-server support file");
+            project.written.push(path);
+            if rel_path == LSP_BUNDLE_MAIN_PATH {
+                project.bundle_text = text;
+            }
+        }
         Ok(project)
     }
 
-    fn config_error(context: &str, err: impl std::fmt::Display) -> RheoError {
-        RheoError::ProjectConfig {
-            message: format!("{context}: {err}"),
-        }
+    /// The absolute path of the bundle main, written on disk while open.
+    pub fn bundle_main(&self) -> PathBuf {
+        self.root.join(LSP_BUNDLE_MAIN_PATH)
     }
 
     /// The synthesized bundle root: the text rheo compiles to resolve
@@ -118,10 +97,21 @@ impl RheoProject {
         }
     }
 
-    /// Synthesize `rel_path` (a page's path relative to `content/`, e.g.
-    /// `"intro.typ"`) from the file on disk. See [`Self::synthesize_buffer`].
+    /// `rel_path` (relative to the content directory) as a project-relative
+    /// path, the way the session names its files.
+    fn project_path(&self, rel_path: &str) -> String {
+        if self.content_dir.is_empty() {
+            rel_path.to_string()
+        } else {
+            format!("{}/{rel_path}", self.content_dir)
+        }
+    }
+
+    /// Synthesize `rel_path` (a page's path relative to the content
+    /// directory, e.g. `"intro.typ"`) from the file on disk. See
+    /// [`Self::synthesize_buffer`].
     pub fn synthesize(&self, rel_path: &str) -> Result<SynthesizedPage> {
-        let author_path = self.root.join("content").join(rel_path);
+        let author_path = self.root.join(self.project_path(rel_path));
         let author_text = std::fs::read_to_string(&author_path).map_err(|e| {
             RheoError::io(
                 e,
@@ -131,55 +121,47 @@ impl RheoProject {
         self.synthesize_buffer(rel_path, &author_text)
     }
 
-    /// Synthesize `rel_path` exactly as rheo would compile it, with
+    /// Synthesize `rel_path` as a language server hands it to tinymist, with
     /// `author_text` (the editor's live buffer) as the page's own body,
     /// together with the line delta into that body.
     ///
-    /// The injection stays the one derived from the on-disk scan at
-    /// [`Self::open`]; only the body spliced in changes. Each call builds a
-    /// fresh world over the patched overlay (fonts and spine data are
-    /// shared) and synthesizes one source, so the cost is one world
-    /// assembly plus one injection per call.
-    ///
-    /// Errors when the body cannot be found in the synthesized text exactly
-    /// once — the assumption the whole line-delta shortcut rests on.
+    /// The injection stays the one derived from the spine at [`Self::open`];
+    /// only the body spliced in changes.
     pub fn synthesize_buffer(&self, rel_path: &str, author_text: &str) -> Result<SynthesizedPage> {
-        let bundle_path = format!("content/{rel_path}");
-        let vpath = VirtualPath::new(&bundle_path).map_err(|e| {
-            Self::config_error(&format!("{bundle_path} is not a valid virtual path"), e)
-        })?;
-        let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
-
-        let mut overlay = (*self.sources).clone();
-        overlay.insert(bundle_path.clone(), author_text.to_string());
-        let world = (self.build_world)(Arc::new(overlay))?;
-
-        let source = World::source(&world, id).map_err(|e| {
-            Self::config_error(&format!("reading synthesized source for {bundle_path}"), e)
-        })?;
-        let text = source.text().to_string();
-
-        let occurrences = text.matches(author_text).count();
-        if occurrences != 1 {
-            return Err(RheoError::InvalidData {
-                message: format!(
-                    "expected the authored body of {rel_path} to appear exactly once in its \
-                     synthesized text, found {occurrences}"
-                ),
-            });
-        }
-        let offset = text
-            .find(author_text)
-            .expect("just verified the substring occurs exactly once");
-
-        let line_delta = text[..offset].matches('\n').count();
-        let body_line_count = author_text.split('\n').count();
-
+        let path = self.project_path(rel_path);
+        let buffers: Buffers = [(self.root.join(&path), author_text.to_string())]
+            .into_iter()
+            .collect();
+        let page = self.session.page(&path, &buffers)?;
+        let line_delta = page
+            .line_delta(&path)
+            .ok_or_else(|| RheoError::InvalidData {
+                message: format!("the synthesized text of {path} does not carry its authored body"),
+            })?;
         Ok(SynthesizedPage {
-            text,
+            text: page.text,
             line_delta,
-            body_line_count,
+            body_line_count: author_text.split('\n').count(),
         })
+    }
+}
+
+impl Drop for RheoProject {
+    fn drop(&mut self) {
+        for path in &self.written {
+            if let Err(err) = std::fs::remove_file(path) {
+                warn!(path = %path.display(), %err, "could not remove language-server support file");
+            }
+        }
+        // Each written file's now-empty ancestors below the root; a directory
+        // still holding anything (the author's own files) refuses removal.
+        for path in &self.written {
+            for dir in path.ancestors().skip(1) {
+                if dir == self.root || std::fs::remove_dir(dir).is_err() {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -218,8 +200,8 @@ pub struct SynthesizedBundle {
 }
 
 impl SynthesizedBundle {
-    /// The synthetic name `RheoWorld::new_for_bundle` gives the bundle main.
-    pub const PATH: &'static str = "rheo_spine.typ";
+    /// Where the language server's bundle main is written, project-relative.
+    pub const PATH: &'static str = LSP_BUNDLE_MAIN_PATH;
 }
 
 #[cfg(test)]
@@ -227,11 +209,14 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    /// Builds a minimal on-disk rheo project (just `content/`) and returns
-    /// its root, kept alive by the returned `TempDir`.
-    fn project(pages: &[(&str, &str)]) -> TempDir {
+    /// Builds a minimal on-disk rheo project with `rheo_toml` (after its
+    /// `version`) and `pages` under `content_dir`, kept alive by the returned
+    /// `TempDir`.
+    fn project_with(rheo_toml: &str, content_dir: &str, pages: &[(&str, &str)]) -> TempDir {
         let tmp = TempDir::new().unwrap();
-        let content = tmp.path().join("content");
+        let toml = format!("version = \"{}\"\n{rheo_toml}", env!("CARGO_PKG_VERSION"));
+        std::fs::write(tmp.path().join("rheo.toml"), toml).unwrap();
+        let content = tmp.path().join(content_dir);
         std::fs::create_dir_all(&content).unwrap();
         for (rel_path, body) in pages {
             let path = content.join(rel_path);
@@ -241,6 +226,10 @@ mod tests {
             std::fs::write(path, body).unwrap();
         }
         tmp
+    }
+
+    fn project(pages: &[(&str, &str)]) -> TempDir {
+        project_with("content_dir = \"content\"\n", "content", pages)
     }
 
     #[test]
@@ -294,10 +283,51 @@ mod tests {
     }
 
     #[test]
-    fn bundle_path_is_rheo_spine() {
+    fn bundle_path_is_at_project_root() {
         let tmp = project(&[("intro.typ", "= Intro\n")]);
         let rheo = RheoProject::open(tmp.path()).unwrap();
-        assert_eq!(rheo.bundle().path, "rheo_spine.typ");
+        assert_eq!(rheo.bundle().path, ".rheo-lsp.typ");
+    }
+
+    #[test]
+    fn honours_content_dir_and_exclude() {
+        let tmp = project_with(
+            "content_dir = \"src\"\n[spine]\nexclude = [\"drafts/**\"]\n",
+            "src",
+            &[("intro.typ", "= Intro\n"), ("drafts/wip.typ", "= Draft\n")],
+        );
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        let page = rheo.synthesize("intro.typ").unwrap();
+        assert!(page.text.contains("= Intro"));
+        assert!(!page.text.contains("sys.inputs.at(\"rheo-context\""));
+        assert_eq!(page.text.lines().nth(page.line_delta), Some("= Intro"));
+        let bundle = rheo.bundle().text;
+        assert!(bundle.contains("src/intro.typ"), "{bundle}");
+        assert!(!bundle.contains("wip"), "{bundle}");
+    }
+
+    #[test]
+    fn support_files_live_only_while_open() {
+        let tmp = project(&[("intro.typ", "= Intro\n")]);
+        let files = [
+            ".rheo/lsp/typ/metadata.typ",
+            ".rheo/lsp/typ/rheo.typ",
+            ".rheo-lsp.typ",
+        ];
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        for file in files {
+            assert!(tmp.path().join(file).is_file(), "{file} missing while open");
+        }
+        assert!(rheo.bundle_main().is_file());
+        drop(rheo);
+        for file in files {
+            assert!(
+                !tmp.path().join(file).exists(),
+                "{file} outlived the project"
+            );
+        }
+        assert!(!tmp.path().join(".rheo").exists());
+        assert!(tmp.path().join("content/intro.typ").is_file());
     }
 
     #[test]

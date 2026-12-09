@@ -14,10 +14,14 @@ use root::ProjectRoot;
 use std::path::Path;
 use tracing::info;
 
-/// Runs the language server on stdio until the tinymist child exits.
+/// Runs the language server on stdio until the tinymist children exit,
+/// serving the rheo project at or above the working directory, if any.
 pub fn run() -> Result<()> {
     info!("starting the rheo language server");
-    proxy::TinymistProxy::spawn()?.run()
+    let cwd = std::env::current_dir()
+        .map_err(|err| rheo_core::RheoError::io(err, "reading the working directory"))?;
+    let root = ProjectRoot::find(&cwd);
+    proxy::TinymistProxy::spawn(root.as_deref())?.run()
 }
 
 /// Prints the project root for `path`; returns whether one was found.

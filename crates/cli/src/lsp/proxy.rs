@@ -10,6 +10,7 @@ mod positions;
 mod reload;
 
 use super::framing::Framing;
+use super::synth::RheoProject;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use tempfile::TempDir;
-use tracing::debug;
+use tracing::{debug, warn};
 
 /// Supervises the two `tinymist` children of the hybrid design
 /// (`docs/lsp/diagnostics-source.md`): one compiling the page being edited,
@@ -28,27 +29,21 @@ use tracing::debug;
 pub struct TinymistProxy {
     page: TinymistChild,
     bundle: TinymistChild,
-    /// The bundle child's pinned main; always a real file under `shadow`.
-    bundle_main: PathBuf,
     /// Dropped after both children are waited on, which removes every file
     /// pinned or imported from it.
     shadow: ShadowRoot,
 }
 
 impl TinymistProxy {
-    /// Placeholder bundle root, pinned until a synthesized one replaces it.
-    const BUNDLE_MAIN: &'static str = "rheo_spine.typ";
-
-    /// Creates the shadow root and spawns both children.
-    pub fn spawn() -> Result<Self> {
-        let shadow = ShadowRoot::create()?;
-        let bundle_main = shadow.write(Self::BUNDLE_MAIN, "")?;
+    /// Creates the shadow root for `project_root` (if any) and spawns both
+    /// children.
+    pub fn spawn(project_root: Option<&Path>) -> Result<Self> {
+        let shadow = ShadowRoot::create(project_root)?;
         let mut page = TinymistChild::spawn(Role::Page)?;
         let bundle = TinymistChild::spawn(Role::Bundle).inspect_err(|_| page.kill())?;
         Ok(Self {
             page,
             bundle,
-            bundle_main,
             shadow,
         })
     }
@@ -70,9 +65,9 @@ impl TinymistProxy {
         let Self {
             page,
             bundle,
-            bundle_main,
             shadow,
         } = self;
+        let bundle_main = shadow.bundle_main();
         let editor_out = Shared::new(editor_out);
         let editor_err = Shared::new(editor_err);
         let (page, page_input) = page.start(&editor_out, &editor_err);
@@ -367,34 +362,48 @@ impl<W: Write> Write for Shared<W> {
     }
 }
 
-/// A private directory holding every file the children are pointed at but
-/// that has no place in the author's tree: pinned mains, and anything rheo
-/// synthesizes for them to import. tinymist must see these on disk, not as
+/// Where every file the children are pointed at but that has no place in the
+/// author's tree lives: the bundle child's pinned main, and anything rheo
+/// synthesizes for it to import. tinymist must see these on disk, not as
 /// overlays (see [`ChildInput::pin_main`]). Removed when dropped.
-struct ShadowRoot {
-    dir: TempDir,
+enum ShadowRoot {
+    /// A rheo project, holding rheo's support files while it is open.
+    Project(Box<RheoProject>),
+    /// No usable rheo project: a private directory with an empty placeholder
+    /// main, so the proxy behaves like bare tinymist.
+    Temp(TempDir),
 }
 
 impl ShadowRoot {
-    fn create() -> Result<Self> {
+    const PLACEHOLDER_MAIN: &'static str = "rheo_spine.typ";
+
+    /// Opens the project at `project_root`, falling back to a private
+    /// placeholder when there is none or it fails to load.
+    fn create(project_root: Option<&Path>) -> Result<Self> {
+        if let Some(root) = project_root {
+            match RheoProject::open(root) {
+                Ok(project) => return Ok(Self::Project(Box::new(project))),
+                Err(err) => {
+                    warn!(root = %root.display(), %err, "could not open the rheo project; proxying tinymist without it")
+                }
+            }
+        }
+        let ctx = |err| RheoError::io(err, "creating the language server's shadow root");
         let dir = tempfile::Builder::new()
             .prefix("rheo-lsp-")
             .tempdir()
-            .map_err(|err| RheoError::io(err, "creating the language server's shadow root"))?;
+            .map_err(ctx)?;
+        std::fs::write(dir.path().join(Self::PLACEHOLDER_MAIN), "").map_err(ctx)?;
         debug!(path = %dir.path().display(), "created shadow root");
-        Ok(Self { dir })
+        Ok(Self::Temp(dir))
     }
 
-    /// Writes `text` to `rel_path` under the root, creating parent
-    /// directories, and returns the absolute path.
-    fn write(&self, rel_path: &str, text: &str) -> Result<PathBuf> {
-        let path = self.dir.path().join(rel_path);
-        let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(ctx)?;
+    /// The bundle child's main; a real file on disk while `self` lives.
+    fn bundle_main(&self) -> PathBuf {
+        match self {
+            Self::Project(project) => project.bundle_main(),
+            Self::Temp(dir) => dir.path().join(Self::PLACEHOLDER_MAIN),
         }
-        std::fs::write(&path, text).map_err(ctx)?;
-        Ok(path)
     }
 }
 
@@ -412,11 +421,12 @@ mod tests {
             eprintln!("skipping: `tinymist` is not on PATH");
             return;
         }
-        let proxy = TinymistProxy::spawn().expect("spawn proxy");
+        let proxy = TinymistProxy::spawn(None).expect("spawn proxy");
         let pids = [proxy.page.process.id(), proxy.bundle.process.id()];
         assert_ne!(pids[0], pids[1]);
-        let shadow = proxy.shadow.dir.path().to_path_buf();
-        assert!(proxy.bundle_main.is_file());
+        let bundle_main = proxy.shadow.bundle_main();
+        assert!(bundle_main.is_file());
+        let shadow = bundle_main.parent().unwrap().to_path_buf();
 
         let (editor_in, mut to_proxy) = io::pipe().unwrap();
         let (mut from_proxy, editor_out) = io::pipe().unwrap();
@@ -473,6 +483,36 @@ mod tests {
             !replies.iter().any(ChildInput::is_own_reply),
             "a reply to the proxy's own pin reached the editor: {replies:?}"
         );
+    }
+
+    #[test]
+    fn project_shadow_root_pins_the_project_bundle_main() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let toml = format!(
+            "version = \"{}\"\ncontent_dir = \"content\"\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        std::fs::write(root.join("rheo.toml"), toml).unwrap();
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        std::fs::write(root.join("content/a.typ"), "= A\n").unwrap();
+
+        let shadow = ShadowRoot::create(Some(&root)).unwrap();
+        let main = shadow.bundle_main();
+        assert_eq!(main, root.join(".rheo-lsp.typ"));
+        assert!(main.is_file());
+        drop(shadow);
+        assert!(!main.exists());
+        assert!(!root.join(".rheo").exists());
+    }
+
+    #[test]
+    fn unloadable_project_falls_back_to_a_placeholder() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("rheo.toml"), "not = [valid").unwrap();
+        let shadow = ShadowRoot::create(Some(tmp.path())).unwrap();
+        assert!(matches!(shadow, ShadowRoot::Temp(_)));
+        assert!(shadow.bundle_main().is_file());
     }
 
     fn initialize(options: Value) -> Value {
