@@ -456,14 +456,14 @@ struct PreparedSpine {
 
 /// A project prepared once for a format, serving language-server page
 /// syntheses; see [`Build::lsp_session`].
-pub struct LspSession<'a> {
-    build: &'a Build,
-    plugin: &'a dyn FormatPlugin,
+pub struct LspSession {
+    build: Arc<Build>,
+    plugin: usize,
     prepared: PreparedSpine,
     resolver: Arc<crate::packages::PackageResolver>,
 }
 
-impl LspSession<'_> {
+impl LspSession {
     /// `path` (project-relative) synthesized as [`Build::synthesize_for_lsp`]
     /// does, with `buffers` read in place of the files they name.
     pub fn page(&self, path: &str, buffers: &Buffers) -> Result<LspPage> {
@@ -491,7 +491,7 @@ impl LspSession<'_> {
 
     fn world(&self, buffers: &Buffers) -> Result<RheoWorld> {
         self.build.bundle_world(
-            self.plugin,
+            self.build.plugins[self.plugin].as_ref(),
             &self.prepared.moulded,
             self.prepared.global_context(&HashMap::new()),
             &self.resolver,
@@ -1006,7 +1006,7 @@ impl Build {
     /// the context never carries title overrides. `buffers` are read in place
     /// of the files they name.
     pub fn synthesize_for_lsp(
-        &self,
+        self: &Arc<Self>,
         format: &str,
         path: &str,
         buffers: &Buffers,
@@ -1016,21 +1016,21 @@ impl Build {
 
     /// The project prepared once for `format` — packages, spine, marrow,
     /// mould, global context — so many pages can be synthesized cheaply. It
-    /// borrows the build for its plugin; `buffers` are read for the prelude
+    /// shares the build, so it outlives the caller's handle; `buffers` are read for the prelude
     /// and marrow only, so a change to those, to `rheo.toml`, or to the set
     /// of pages needs a new session.
-    pub fn lsp_session(&self, format: &str, buffers: &Buffers) -> Result<LspSession<'_>> {
+    pub fn lsp_session(self: &Arc<Self>, format: &str, buffers: &Buffers) -> Result<LspSession> {
         let plugin = self
             .plugins
             .iter()
-            .find(|p| p.name() == format)
+            .position(|p| p.name() == format)
             .ok_or_else(|| {
                 RheoError::project_config(format!("format {format} is not selected for this build"))
             })?;
-        let (prepared, resolver) = self.prepare_plugin(plugin.as_ref(), buffers)?;
+        let (prepared, resolver) = self.prepare_plugin(self.plugins[plugin].as_ref(), buffers)?;
         Ok(LspSession {
-            build: self,
-            plugin: plugin.as_ref(),
+            build: Arc::clone(self),
+            plugin,
             prepared,
             resolver,
         })
@@ -5495,18 +5495,19 @@ mod tests {
             prelude: Some("prelude.typ".to_string()),
             ..Default::default()
         });
-        Build::prepare(project, vec![plugin], BuildOptions::default())
-            .expect("prepare build")
-            .synthesize_for_lsp(
-                "html",
-                "content/a.typ",
-                &buffers
-                    .iter()
-                    .map(|(rel, text)| (root.join(rel), text.to_string()))
-                    .collect(),
-            )
-            .expect("synthesize")
-            .text
+        Arc::new(
+            Build::prepare(project, vec![plugin], BuildOptions::default()).expect("prepare build"),
+        )
+        .synthesize_for_lsp(
+            "html",
+            "content/a.typ",
+            &buffers
+                .iter()
+                .map(|(rel, text)| (root.join(rel), text.to_string()))
+                .collect(),
+        )
+        .expect("synthesize")
+        .text
     }
 
     #[test]
@@ -5534,12 +5535,14 @@ mod tests {
         write_vertebra(root, "a", "= a\n");
         write_vertebra(root, "b", "= b\n");
         let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
-        let build = Build::prepare(
-            ligaments_project(root, &["a", "b"]),
-            vec![plugin],
-            BuildOptions::default(),
-        )
-        .expect("prepare build");
+        let build = Arc::new(
+            Build::prepare(
+                ligaments_project(root, &["a", "b"]),
+                vec![plugin],
+                BuildOptions::default(),
+            )
+            .expect("prepare build"),
+        );
         let session = build
             .lsp_session("html", &Buffers::default())
             .expect("session");
@@ -5572,12 +5575,14 @@ mod tests {
         let root = dir.path();
         write_vertebra(root, "a", "= a\n");
         let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
-        let build = Build::prepare(
-            ligaments_project(root, &["a"]),
-            vec![plugin],
-            BuildOptions::default(),
-        )
-        .expect("prepare build");
+        let build = Arc::new(
+            Build::prepare(
+                ligaments_project(root, &["a"]),
+                vec![plugin],
+                BuildOptions::default(),
+            )
+            .expect("prepare build"),
+        );
         let session = build
             .lsp_session("html", &Buffers::default())
             .expect("session");
@@ -5606,6 +5611,38 @@ mod tests {
     }
 
     #[test]
+    fn lsp_session_outlives_the_scope_that_built_it() {
+        struct Server {
+            session: LspSession,
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        let server = {
+            let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+            let build = Arc::new(
+                Build::prepare(
+                    ligaments_project(root, &["a"]),
+                    vec![plugin],
+                    BuildOptions::default(),
+                )
+                .expect("prepare build"),
+            );
+            Server {
+                session: build
+                    .lsp_session("html", &Buffers::default())
+                    .expect("session"),
+            }
+        };
+        let text = server
+            .session
+            .page("content/a.typ", &Buffers::default())
+            .expect("page")
+            .text;
+        assert!(text.contains("= a"));
+    }
+
+    #[test]
     #[ignore = "timing"]
     fn lsp_session_page_beats_one_shot_synthesis() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -5616,12 +5653,14 @@ mod tests {
         }
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
-        let build = Build::prepare(
-            ligaments_project(root, &refs),
-            vec![plugin],
-            BuildOptions::default(),
-        )
-        .expect("prepare build");
+        let build = Arc::new(
+            Build::prepare(
+                ligaments_project(root, &refs),
+                vec![plugin],
+                BuildOptions::default(),
+            )
+            .expect("prepare build"),
+        );
         let none = Buffers::default();
         let session = build.lsp_session("html", &none).expect("session");
         session.page("content/p0.typ", &none).expect("warm");
