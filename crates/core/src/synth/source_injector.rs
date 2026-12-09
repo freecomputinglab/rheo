@@ -34,6 +34,38 @@ fn target_polyfill(format: &str) -> String {
     )
 }
 
+/// Doc comments a language server shows on hover, keyed by the head of the
+/// binding they precede. Only inline mode emits them: a real build's
+/// synthesized source must not grow per page.
+const BINDING_DOCS: [(&str, &str); 4] = [
+    (
+        "#let rheo-context() = ",
+        "/// rheo's view of the project for this page.\n\
+         ///\n\
+         /// Fields: `handle` (this page's handle), `spine` (the page tree), \
+         `spine-flat` (every page as `(handle, path, title)`), `metadata-of` \
+         (call as `(rheo-context().metadata-of)(handle)`; needs `#context`), \
+         `target` and `ext` (absent for PDF).\n\
+         ///\n\
+         /// -> dictionary\n",
+    ),
+    (
+        "#let rheo-metadata(handle) = ",
+        "/// Another page's `#set document(...)` values as a dictionary.\n\
+         /// Needs `#context`; `(:)` when that page sets none.\n",
+    ),
+    (
+        "#let rheo-index() = ",
+        "/// Renders this directory's index as a list of links. A \
+         `#let rheo-index() = ...` in `[spine] prelude` overrides it.\n",
+    ),
+    (
+        "#let target() = ",
+        "/// The output format rheo is compiling for, e.g. `\"html\"`. Under the \
+         language server always `\"html\"`.\n",
+    ),
+];
+
 /// The fields of rheo's format-global context that `sys.inputs` carries apart,
 /// under `rheo-spine`.
 pub const SPINE_FIELDS: [&str; 2] = ["spine", "spine-flat"];
@@ -72,10 +104,24 @@ impl InlineContext {
     /// `text` with each read of the context or spine off `sys.inputs` pointed
     /// at the literals instead.
     fn inline(&self, text: &str) -> String {
-        text.replace(CONTEXT_FROM_INPUTS, &self.context)
-            .replace(SPINE_FROM_INPUTS, &self.spine)
-            .replace(CONTEXT_READ, "_rheo-ctx")
-            .replace(SPINE_READ, "_rheo-spine")
+        Self::document(
+            &text
+                .replace(CONTEXT_FROM_INPUTS, &self.context)
+                .replace(SPINE_FROM_INPUTS, &self.spine)
+                .replace(CONTEXT_READ, "_rheo-ctx")
+                .replace(SPINE_READ, "_rheo-spine"),
+        )
+    }
+
+    /// `text` with each line opening a known binding prefixed by its doc
+    /// comment; a head mentioned mid-line or in a `//` comment is left alone.
+    fn document(text: &str) -> String {
+        text.split_inclusive('\n')
+            .map(|line| {
+                let doc = BINDING_DOCS.iter().find(|(head, _)| line.starts_with(head));
+                doc.map_or(line.to_string(), |(_, doc)| format!("{doc}{line}"))
+            })
+            .collect()
     }
 
     /// The bindings [`Self::inline`] leaves a vertebra's own
@@ -232,6 +278,10 @@ impl<'a> SourceInjector<'a> {
         TypstStmt::Raw(
             self.polyfill_target
                 .map(target_polyfill)
+                .map(|text| match self.inline_context {
+                    Some(_) => InlineContext::document(&text),
+                    None => text,
+                })
                 .unwrap_or_default(),
         )
     }
@@ -405,6 +455,29 @@ mod tests {
         assert!(
             vertebra.contains("#let _rheo-spine(key) = (spine-flat: ()).at(key, default: none)")
         );
+    }
+
+    #[test]
+    fn inline_mode_documents_bindings_and_a_real_build_does_not() {
+        let map = injections(&[(
+            "content/a.typ",
+            VertebraInjection {
+                generated: TypstStmt::ContextBinding { handle: "a".into() }.to_string(),
+                project_prelude: None,
+                epilogue: String::new(),
+            },
+        )]);
+        let inline = InlineContext::new(&TypstLiteral::Dict(vec![]));
+        let documented = SourceInjector::new(Some("html"), None, &map)
+            .with_inline_context(Some(&inline))
+            .vertebra("content/a.typ", "= A")
+            .text;
+        assert!(documented.contains("/// -> dictionary\n#let rheo-context() = "));
+        assert!(documented.contains("language server always `\"html\"`.\n#let target() = "));
+        let real = SourceInjector::new(Some("html"), None, &map)
+            .vertebra("content/a.typ", "= A")
+            .text;
+        assert!(!real.contains("///"));
     }
 
     /// A partial with no injection under a format that needs no polyfill is
