@@ -9,6 +9,7 @@ mod positions;
 #[allow(dead_code)]
 mod reload;
 
+use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
 use super::framing::Framing;
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
@@ -21,6 +22,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use tracing::{debug, warn};
@@ -56,11 +58,16 @@ impl TinymistProxy {
         O: Write + Send + 'static,
         E: Write + Send + 'static,
     {
-        let Self { page, session } = self;
+        let Self { page, mut session } = self;
         let editor_out = Shared::new(editor_out);
         let editor_err = Shared::new(editor_err);
+        let checked = session.checked.take();
+        let view = session.view.clone();
         let session = Shared::new(session);
         let (page, page_input) = page.start(&editor_out, &editor_err, &session);
+        if let Some(checked) = checked {
+            Self::publish_checks(checked, view, editor_out.clone());
+        }
 
         // The session outlives the pump so its project's support files are
         // removed only once the child is waited on.
@@ -83,11 +90,30 @@ impl TinymistProxy {
         page_done?;
         pumped
     }
+
+    /// Publishes each finished project check to the editor, merged with the
+    /// page child's diagnostics; ends once every checker is gone.
+    fn publish_checks<O: Write + Send + 'static>(
+        checked: Receiver<Checked>,
+        view: Shared<ProjectView>,
+        editor_out: Shared<O>,
+    ) {
+        thread::spawn(move || {
+            for checked in checked {
+                let mut view = view.lock();
+                for message in view.checked(checked) {
+                    if editor_out.send(&message).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// What the proxy knows of the editor's session: the project its
-/// `initialize` named, the pages open in it, and the document each pending
-/// request to the page child is about.
+/// `initialize` named, the pages open in it, the document each pending
+/// request to the page child is about, and rheo's own view of the project.
 struct EditorSession {
     fallback_root: Option<PathBuf>,
     /// Opened on `initialize`; removes the support files it wrote when dropped.
@@ -96,15 +122,27 @@ struct EditorSession {
     /// `params.textDocument.uri` of each pending editor request, keyed by its
     /// serialized id: a response names no document of its own.
     requests: HashMap<String, String>,
+    /// Checks the project on open and save; opened with `project`.
+    checker: Option<ProjectChecker>,
+    done: Sender<Checked>,
+    /// Taken by the proxy to publish finished checks.
+    checked: Option<Receiver<Checked>>,
+    /// Locked after the session, never before it.
+    view: Shared<ProjectView>,
 }
 
 impl EditorSession {
     fn new(fallback_root: Option<&Path>) -> Self {
+        let (done, checked) = mpsc::channel();
         Self {
             fallback_root: fallback_root.map(Path::to_path_buf),
             project: None,
             documents: OpenDocuments::default(),
             requests: HashMap::new(),
+            checker: None,
+            done,
+            checked: Some(checked),
+            view: Shared::new(ProjectView::default()),
         }
     }
 
@@ -122,7 +160,41 @@ impl EditorSession {
                 None
             }
         });
+        self.checker = self.project.as_ref().and(root).and_then(|root| {
+            ProjectChecker::open(&root, self.done.clone())
+                .inspect_err(|err| warn!(%err, "could not prepare rheo's project check"))
+                .ok()
+        });
         Ok(())
+    }
+
+    /// Checks the project with the open pages' author texts when `message`
+    /// opens or saves `uri`.
+    fn check_on_open_or_save(&self, message: &Value, uri: Option<&str>) {
+        let method = message.get("method").and_then(Value::as_str);
+        let (Some(checker), Some(project), Some(uri)) =
+            (&self.checker, self.project.as_deref(), uri)
+        else {
+            return;
+        };
+        if !matches!(
+            method,
+            Some("textDocument/didOpen" | "textDocument/didSave")
+        ) {
+            return;
+        }
+        let texts: Vec<_> = self.documents.texts(project).collect();
+        checker.check(CheckRequest {
+            buffers: texts
+                .iter()
+                .map(|(path, _, text)| (path.clone(), text.to_string()))
+                .collect(),
+            uris: texts
+                .iter()
+                .map(|(path, uri, _)| (path.clone(), uri.to_string()))
+                .collect(),
+            trigger: uri.to_string(),
+        });
     }
 
     /// The workspace an `initialize` names: `rootUri`, else `rootPath`, else
@@ -146,13 +218,15 @@ impl EditorSession {
         if let (Some(id), Some(_), Some(uri)) = (message.get("id"), message.get("method"), uri) {
             self.requests.insert(id.to_string(), uri.to_string());
         }
-        self.documents.rewrite(project, message).or_else(|| {
+        let rewritten = self.documents.rewrite(project, message).or_else(|| {
             let mut message = message.clone();
             if let Some(params) = message.get_mut("params") {
                 self.documents.to_synth(params, uri);
             }
             Some(message)
-        })
+        });
+        self.check_on_open_or_save(message, uri);
+        rewritten
     }
 
     /// The message the editor gets in place of the page child's `message`,
@@ -261,10 +335,19 @@ impl TinymistChild {
         } = self;
         let out = editor_out.clone();
         let session = session.clone();
+        let view = session.lock().view.clone();
         let stdout_pump = thread::spawn(move || -> io::Result<()> {
             while let Some(message) = Framing::read_message(&mut stdout)? {
                 let message = session.lock().editor_message(message);
-                if let Some(message) = message {
+                let Some(message) = message else { continue };
+                if message.get("method").and_then(Value::as_str)
+                    == Some("textDocument/publishDiagnostics")
+                {
+                    // Sent under the view's lock so a check's publish never
+                    // interleaves with this one.
+                    let mut view = view.lock();
+                    out.send(&view.page_published(message))?;
+                } else {
                     out.send(&message)?;
                 }
             }
@@ -485,7 +568,6 @@ mod tests {
             "capabilities": {}});
         drive_session(init, || assert!(support.is_file(), "project not opened"));
         assert!(!support.exists(), "support file outlived the proxy");
-        assert!(!root.join(".rheo-lsp.typ").exists());
         assert!(
             !root.join(".rheo").exists(),
             "support files outlived the proxy"

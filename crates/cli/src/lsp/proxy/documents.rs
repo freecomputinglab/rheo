@@ -6,6 +6,7 @@ use super::reload::file_uri_path;
 use crate::lsp::synth::{RheoProject, SynthesizedPage};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use tracing::{debug, warn};
 
 /// The editor's open pages by URI. Every other document passes through as is.
@@ -39,6 +40,20 @@ impl OpenDocuments {
     /// Maps `value`'s author lines to its open pages' synthesized lines.
     pub fn to_synth(&self, value: &mut Value, uri: Option<&str>) {
         PositionTranslator::new(&self.open).to_synth(value, uri)
+    }
+
+    /// Each open page's absolute path, URI and author text.
+    pub fn texts<'a>(
+        &'a self,
+        project: &'a RheoProject,
+    ) -> impl Iterator<Item = (PathBuf, &'a str, &'a str)> {
+        self.open.iter().map(|(uri, doc)| {
+            (
+                project.page_path(&doc.rel_path),
+                uri.as_str(),
+                doc.text.as_str(),
+            )
+        })
     }
 
     fn did_open(&mut self, project: &RheoProject, uri: &str, message: &Value) -> Option<Value> {
