@@ -464,6 +464,11 @@ pub struct LspSession {
 }
 
 impl LspSession {
+    /// The build this session synthesizes from.
+    pub fn build(&self) -> &Arc<Build> {
+        &self.build
+    }
+
     /// `path` (project-relative) synthesized as [`Build::synthesize_for_lsp`]
     /// does, with `buffers` read in place of the files they name.
     pub fn page(&self, path: &str, buffers: &Buffers) -> Result<LspPage> {

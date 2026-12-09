@@ -76,6 +76,11 @@ impl RheoProject {
         Ok(project)
     }
 
+    /// The build this project synthesizes from, for sharing with other checks.
+    pub fn build(&self) -> &Arc<Build> {
+        self.session.build()
+    }
+
     /// The absolute content directory, against which page paths are relative.
     pub fn content_dir(&self) -> PathBuf {
         self.root.join(&self.content_dir)

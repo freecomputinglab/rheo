@@ -6,8 +6,7 @@
 
 use rheo_core::diagnostics::report::{DiagnosticReport, Severity, SourceFile};
 use rheo_core::labels::LabelIndex;
-use rheo_core::project::ProjectConfig;
-use rheo_core::{Buffers, Build, BuildOptions, FormatPlugin, Result};
+use rheo_core::{Buffers, Build};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -54,21 +53,14 @@ struct Queue {
 }
 
 impl ProjectChecker {
-    /// Prepares an HTML-only build of the project at `root` that writes nothing.
-    pub fn open(root: &Path, done: Sender<Checked>) -> Result<Self> {
-        let project = ProjectConfig::from_path(root, None)?;
-        let root = project.root.clone();
-        let plugins: Vec<Box<dyn FormatPlugin>> = vec![Box::new(rheo_html::HtmlPlugin)];
-        let opts = BuildOptions {
-            formats: vec!["html".to_string()],
-            ..Default::default()
-        };
-        Ok(Self {
-            build: Arc::new(Build::prepare(project, plugins, opts)?),
-            root,
+    /// Checks the project `build` was prepared for.
+    pub fn open(build: Arc<Build>, done: Sender<Checked>) -> Self {
+        Self {
+            root: build.project().root.clone(),
+            build,
             queue: Arc::default(),
             done,
-        })
+        }
     }
 
     /// Checks the project with `request`, never blocking the caller.
@@ -294,6 +286,7 @@ impl ProjectView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::synth::RheoProject;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -328,7 +321,8 @@ mod tests {
 
     fn check(root: &Path, buffers: &[(&str, &str)]) -> Checked {
         let (done, results) = mpsc::channel();
-        let checker = ProjectChecker::open(root, done).unwrap();
+        let project = RheoProject::open(root).unwrap();
+        let checker = ProjectChecker::open(project.build().clone(), done);
         checker.check(request(&checker.root, buffers));
         results.recv_timeout(Duration::from_secs(60)).unwrap()
     }

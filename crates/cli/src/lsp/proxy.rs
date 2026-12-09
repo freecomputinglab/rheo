@@ -163,11 +163,10 @@ impl EditorSession {
                 None
             }
         });
-        self.checker = self.project.as_ref().and(root).and_then(|root| {
-            ProjectChecker::open(&root, self.done.clone())
-                .inspect_err(|err| warn!(%err, "could not prepare rheo's project check"))
-                .ok()
-        });
+        self.checker = self
+            .project
+            .as_ref()
+            .map(|project| ProjectChecker::open(project.build().clone(), self.done.clone()));
         Ok(())
     }
 
