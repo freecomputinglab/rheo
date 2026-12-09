@@ -17,7 +17,7 @@
 
 use rheo_core::reticulate::spine::FormatContext;
 use rheo_core::reticulate::{SpineLayout, SpineScan, VirtualSpine};
-use rheo_core::world::{RheoWorld, WorldSpec};
+use rheo_core::world::{RheoWorld, WorldSpec, scan_fonts};
 use rheo_core::{Result, RheoError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,11 +29,19 @@ use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
 /// rheo's HTML view of a project, so this is the only target built today.
 const FORMAT: &str = "html";
 
-/// One loaded rheo project: its root and the [`RheoWorld`] built over its
-/// `content/` spine, ready to synthesize any vertebra's compiled Typst text.
+/// Builds a [`RheoWorld`] over the project's spine from a body overlay. The
+/// closure owns everything spine-derived (injections, global context, fonts),
+/// so a call re-does none of that scanning.
+type WorldBuilder = Box<dyn Fn(Arc<HashMap<String, String>>) -> Result<RheoWorld> + Send + Sync>;
+
+/// One loaded rheo project: its root and a recipe for the [`RheoWorld`] over
+/// its `content/` spine, ready to synthesize any vertebra's compiled Typst
+/// text from either the file on disk or an editor buffer.
 pub struct RheoProject {
     root: PathBuf,
-    world: RheoWorld,
+    build_world: WorldBuilder,
+    /// Moulded bodies from the spine; a buffer is layered over these per call.
+    sources: Arc<HashMap<String, String>>,
     bundle_text: String,
 }
 
@@ -63,24 +71,36 @@ impl RheoProject {
             title_overrides: &HashMap::new(),
         });
 
-        let world = RheoWorld::new_for_bundle(
-            &root,
-            moulded.main.clone(),
-            WorldSpec {
-                source_overlay: Arc::new(moulded.sources),
-                rheo_context: Arc::new(rheo_context),
-                global_context: Some(global_context),
-                format_name: Some(FORMAT.to_string()),
-                ..Default::default()
-            },
-        )
-        .map_err(|e| Self::config_error("building rheo world", e))?;
-
-        Ok(Self {
+        let fonts = Arc::new(scan_fonts(&[]));
+        let main = moulded.main.clone();
+        let moulded_sources = moulded.sources;
+        let rheo_context = Arc::new(rheo_context);
+        let build_root = root.clone();
+        let build_world: WorldBuilder = Box::new(move |overlay| {
+            RheoWorld::new_for_bundle(
+                &build_root,
+                main.clone(),
+                WorldSpec {
+                    source_overlay: overlay,
+                    rheo_context: rheo_context.clone(),
+                    global_context: Some(global_context.clone()),
+                    format_name: Some(FORMAT.to_string()),
+                    fonts: Some(fonts.clone()),
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| Self::config_error("building rheo world", e))
+        });
+        let sources = Arc::new(moulded_sources);
+        let project = Self {
             root,
-            world,
+            build_world,
             bundle_text: moulded.main,
-        })
+            sources,
+        };
+        // Fail `open` on a bad root now rather than at the first keystroke.
+        (project.build_world)(project.sources.clone())?;
+        Ok(project)
     }
 
     fn config_error(context: &str, err: impl std::fmt::Display) -> RheoError {
@@ -99,23 +119,8 @@ impl RheoProject {
     }
 
     /// Synthesize `rel_path` (a page's path relative to `content/`, e.g.
-    /// `"intro.typ"`) exactly as rheo would compile it, together with the
-    /// line delta into the author's own body.
-    ///
-    /// Errors when the authored body cannot be found in the synthesized text
-    /// exactly once — the assumption the whole line-delta shortcut rests on.
+    /// `"intro.typ"`) from the file on disk. See [`Self::synthesize_buffer`].
     pub fn synthesize(&self, rel_path: &str) -> Result<SynthesizedPage> {
-        let bundle_path = format!("content/{rel_path}");
-        let vpath = VirtualPath::new(&bundle_path).map_err(|e| {
-            Self::config_error(&format!("{bundle_path} is not a valid virtual path"), e)
-        })?;
-        let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
-
-        let source = World::source(&self.world, id).map_err(|e| {
-            Self::config_error(&format!("reading synthesized source for {bundle_path}"), e)
-        })?;
-        let text = source.text().to_string();
-
         let author_path = self.root.join("content").join(rel_path);
         let author_text = std::fs::read_to_string(&author_path).map_err(|e| {
             RheoError::io(
@@ -123,8 +128,38 @@ impl RheoProject {
                 format!("reading authored file {}", author_path.display()),
             )
         })?;
+        self.synthesize_buffer(rel_path, &author_text)
+    }
 
-        let occurrences = text.matches(author_text.as_str()).count();
+    /// Synthesize `rel_path` exactly as rheo would compile it, with
+    /// `author_text` (the editor's live buffer) as the page's own body,
+    /// together with the line delta into that body.
+    ///
+    /// The injection stays the one derived from the on-disk scan at
+    /// [`Self::open`]; only the body spliced in changes. Each call builds a
+    /// fresh world over the patched overlay (fonts and spine data are
+    /// shared) and synthesizes one source, so the cost is one world
+    /// assembly plus one injection per call.
+    ///
+    /// Errors when the body cannot be found in the synthesized text exactly
+    /// once — the assumption the whole line-delta shortcut rests on.
+    pub fn synthesize_buffer(&self, rel_path: &str, author_text: &str) -> Result<SynthesizedPage> {
+        let bundle_path = format!("content/{rel_path}");
+        let vpath = VirtualPath::new(&bundle_path).map_err(|e| {
+            Self::config_error(&format!("{bundle_path} is not a valid virtual path"), e)
+        })?;
+        let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
+
+        let mut overlay = (*self.sources).clone();
+        overlay.insert(bundle_path.clone(), author_text.to_string());
+        let world = (self.build_world)(Arc::new(overlay))?;
+
+        let source = World::source(&world, id).map_err(|e| {
+            Self::config_error(&format!("reading synthesized source for {bundle_path}"), e)
+        })?;
+        let text = source.text().to_string();
+
+        let occurrences = text.matches(author_text).count();
         if occurrences != 1 {
             return Err(RheoError::InvalidData {
                 message: format!(
@@ -134,7 +169,7 @@ impl RheoProject {
             });
         }
         let offset = text
-            .find(author_text.as_str())
+            .find(author_text)
             .expect("just verified the substring occurs exactly once");
 
         let line_delta = text[..offset].matches('\n').count();
@@ -263,5 +298,28 @@ mod tests {
         let tmp = project(&[("intro.typ", "= Intro\n")]);
         let rheo = RheoProject::open(tmp.path()).unwrap();
         assert_eq!(rheo.bundle().path, "rheo_spine.typ");
+    }
+
+    #[test]
+    fn buffer_text_replaces_disk_text() {
+        let tmp = project(&[("intro.typ", "= On disk\n")]);
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        let page = rheo
+            .synthesize_buffer("intro.typ", "= In the buffer\n")
+            .unwrap();
+        assert!(page.text.contains("= In the buffer"));
+        assert!(!page.text.contains("= On disk"));
+    }
+
+    #[test]
+    fn body_edit_does_not_move_injection() {
+        let tmp = project(&[("intro.typ", "= On disk\n")]);
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        let disk = rheo.synthesize("intro.typ").unwrap();
+        let buffer = rheo
+            .synthesize_buffer("intro.typ", "= Edited heading\n\nMore.\n")
+            .unwrap();
+        assert_eq!(disk.line_delta, buffer.line_delta);
+        assert_eq!(buffer.body_line_count, 4);
     }
 }
