@@ -77,7 +77,12 @@ impl ProjectChecker {
         thread::spawn(move || {
             let mut request = request;
             loop {
-                let checked = Self::run(&build, &root, &request);
+                // A panicking check must still clear `running`, or no later
+                // check would ever start.
+                let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    Self::run(&build, &root, &request)
+                }))
+                .unwrap_or_else(|_| Self::panicked(&request));
                 let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
                 match queue.next.take() {
                     Some(next) => request = next,
@@ -91,6 +96,19 @@ impl ProjectChecker {
                 }
             }
         });
+    }
+
+    fn panicked(request: &CheckRequest) -> Checked {
+        warn!("rheo's project check panicked");
+        let diagnostic = RheoDiagnostics::lsp(
+            1,
+            "rheo's project check failed".into(),
+            RheoDiagnostics::TOP,
+        );
+        Checked {
+            diagnostics: BTreeMap::from([(request.trigger.clone(), vec![diagnostic])]),
+            labels: None,
+        }
     }
 
     fn run(build: &Build, root: &Path, request: &CheckRequest) -> Checked {

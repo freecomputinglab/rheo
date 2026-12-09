@@ -182,8 +182,11 @@ impl OpenDocuments {
             OpenDocument::synthesize(project, &rel_path, &text, self.prelude_text().as_deref())
                 .inspect_err(
                     |err| debug!(uri, %err, "not a page rheo synthesizes; forwarding it as is"),
-                )
-                .ok()?;
+                );
+        let Ok(page) = page else {
+            self.open.remove(uri);
+            return None;
+        };
         let mut out = message.clone();
         out["params"]["textDocument"]["text"] = json!(page.text);
         let version = message.pointer("/params/textDocument/version");

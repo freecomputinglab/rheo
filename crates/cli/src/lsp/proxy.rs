@@ -9,7 +9,7 @@ mod positions;
 mod reload;
 
 use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
-use super::framing::Framing;
+use super::framing::{Frame, Framing};
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
 use completion::LabelCompletion;
@@ -26,8 +26,17 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
+/// Failure policy: fail open to passthrough, never closed to silence. A
+/// project that cannot open proxies bare for the session with one
+/// `window/showMessage` warning; a page that cannot be synthesized is
+/// forwarded as the author wrote it, for that URI alone and without a popup;
+/// a body that is not JSON is forwarded byte for byte; the page child
+/// exiting ends the proxy so the editor restarts it. Nothing retries, and no
+/// pump path panics.
+///
 /// Supervises the `tinymist` child that compiles the page being edited
 /// (`docs/lsp/diagnostics-source.md`). The editor side stays single — one
 /// stdin read, one stdout written.
@@ -75,12 +84,20 @@ impl TinymistProxy {
         let editor_session = session.clone();
         let answers = editor_out.clone();
         let stdin_pump = thread::spawn(move || -> io::Result<()> {
-            while let Some(message) = Framing::read_message(&mut editor_in)? {
+            while let Some(frame) = Framing::read_frame(&mut editor_in)? {
+                let Frame::Message(message) = frame else {
+                    let Frame::Raw(body) = frame else { continue };
+                    page_input.send_raw(&body)?;
+                    continue;
+                };
                 if EditorSession::is_watch_registration_response(&message) {
                     continue;
                 }
                 if message.get("method").and_then(Value::as_str) == Some("initialize") {
-                    editor_session.lock().initialize(message.get("params"))?;
+                    let notice = editor_session.lock().initialize(message.get("params"))?;
+                    if let Some(notice) = notice {
+                        answers.send(&notice)?;
+                    }
                 }
                 let answer = editor_session.lock().answer(&message);
                 if let Some(answer) = answer {
@@ -107,7 +124,24 @@ impl TinymistProxy {
         });
 
         let page_done = page.finish();
-        let pumped = stdin_pump.join().expect("stdin pump thread panicked");
+        // The editor closes its stdin after `exit`; if the child died on its
+        // own the pump may sit on a read that never ends, so give it a moment
+        // and go on without it rather than hang the shutdown.
+        let grace = Instant::now() + Duration::from_millis(500);
+        while !stdin_pump.is_finished() && Instant::now() < grace {
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Dropping the project removes its support files even if the pump
+        // still holds the session.
+        session.lock().project = None;
+        let pumped = if stdin_pump.is_finished() {
+            stdin_pump
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("the editor pump panicked")))
+        } else {
+            warn!("tinymist exited before the editor closed its input; shutting down");
+            Ok(())
+        };
         drop(session);
         let pumped = pumped.map_err(|err| RheoError::io(err, "proxying LSP traffic"));
         page_done?;
@@ -177,8 +211,10 @@ impl EditorSession {
     }
 
     /// Opens the rheo project at or above the workspace `params` names, or
-    /// the fallback root when it names no workspace.
-    fn initialize(&mut self, params: Option<&Value>) -> io::Result<()> {
+    /// the fallback root when it names no workspace. A project that cannot
+    /// open leaves the session proxying tinymist bare, never retried, and
+    /// returns the one `window/showMessage` warning to tell the author.
+    fn initialize(&mut self, params: Option<&Value>) -> io::Result<Option<Value>> {
         let root = match params.and_then(Self::workspace) {
             Some(workspace) => ProjectRoot::find(&workspace),
             None => self.fallback_root.clone(),
@@ -189,10 +225,14 @@ impl EditorSession {
             })
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let mut notice = None;
         self.project = root.as_deref().and_then(|root| match RheoProject::open(root) {
             Ok(project) => Some(Box::new(project)),
             Err(err) => {
                 warn!(root = %root.display(), %err, "could not open the rheo project; proxying tinymist without it");
+                notice = Some(json!({"jsonrpc": "2.0", "method": "window/showMessage",
+                    "params": {"type": 2, "message": format!(
+                        "rheo could not open this project, so tinymist runs without it: {err}")}}));
                 None
             }
         });
@@ -200,7 +240,7 @@ impl EditorSession {
             .project
             .as_ref()
             .map(|project| ProjectChecker::open(project.build().clone(), self.done.clone()));
-        Ok(())
+        Ok(notice)
     }
 
     /// Checks the project with the open pages' author texts when `message`
@@ -495,7 +535,12 @@ impl TinymistChild {
         let session = session.clone();
         let view = session.lock().view.clone();
         let stdout_pump = thread::spawn(move || -> io::Result<()> {
-            while let Some(message) = Framing::read_message(&mut stdout)? {
+            while let Some(frame) = Framing::read_frame(&mut stdout)? {
+                let Frame::Message(message) = frame else {
+                    let Frame::Raw(body) = frame else { continue };
+                    out.send_raw(&body)?;
+                    continue;
+                };
                 let message = session.lock().editor_message(message);
                 let Some(message) = message else { continue };
                 if message.get("method").and_then(Value::as_str)
@@ -545,7 +590,7 @@ impl RunningChild {
         for thread in self.threads {
             thread
                 .join()
-                .expect("tinymist output thread panicked")
+                .unwrap_or_else(|_| Err(io::Error::other("a tinymist output thread panicked")))
                 .map_err(|err| RheoError::io(err, "proxying LSP traffic"))?;
         }
         if !status.success() {
@@ -573,6 +618,11 @@ impl ChildInput {
             return self.send(&message);
         }
         self.send(message)
+    }
+
+    fn send_raw(&self, body: &[u8]) -> io::Result<()> {
+        let mut stdin = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        Framing::write_raw(&mut *stdin, body)
     }
 
     fn send(&self, message: &Value) -> io::Result<()> {
@@ -627,6 +677,10 @@ impl<W> Shared<W> {
 }
 
 impl<W: Write> Shared<W> {
+    fn send_raw(&self, body: &[u8]) -> io::Result<()> {
+        Framing::write_raw(&mut *self.lock(), body)
+    }
+
     fn send(&self, message: &Value) -> io::Result<()> {
         Framing::write_message(&mut *self.lock(), message)
     }
@@ -661,7 +715,8 @@ mod tests {
         let (mut from_proxy, editor_out) = io::pipe().unwrap();
         let (tx, incoming) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            while let Some(message) = Framing::read_message(&mut from_proxy).unwrap() {
+            while let Some(Frame::Message(message)) = Framing::read_frame(&mut from_proxy).unwrap()
+            {
                 tx.send(message).unwrap();
             }
         });
@@ -932,6 +987,75 @@ mod tests {
         let init = json!({"rootUri": format!("file://{}", tmp.path().display())});
         session.initialize(Some(&init)).unwrap();
         assert!(session.project.is_none());
+    }
+
+    #[test]
+    fn a_project_that_cannot_open_warns_once_and_forwards_pages_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("rheo.toml"), "not = [valid").unwrap();
+        std::fs::write(tmp.path().join("a.typ"), "= A\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", tmp.path().display())});
+        let notice = session.initialize(Some(&init)).unwrap().unwrap();
+        assert_eq!(notice["method"], "window/showMessage");
+        assert_eq!(notice["params"]["type"], 2);
+        let open = did_open(&format!("file://{}", tmp.path().join("a.typ").display()));
+        assert_eq!(session.page_message(&open), None, "forwarded as is");
+        assert!(session.editor_message(open.clone()) == Some(open));
+    }
+
+    #[test]
+    fn a_page_that_fails_to_synthesize_is_forwarded_and_others_still_rewrite() {
+        let (_tmp, mut session, uri, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        let outside = format!("file://{}", root.join("content/../../x.typ").display());
+        let open = did_open(&outside);
+        assert_eq!(session.page_message(&open), Some(open));
+        assert!(session.documents.page(&outside).is_none());
+
+        let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "= A2\n"}]}});
+        let sent = session.page_message(&change).unwrap();
+        let text = sent["params"]["contentChanges"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains("rheo-context") && text.contains("= A2\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_forwarded_byte_for_byte() {
+        let mut framed = Vec::new();
+        Framing::write_raw(&mut framed, b"{not json").unwrap();
+        let frame = Framing::read_frame(&mut framed.as_slice()).unwrap();
+        assert!(matches!(frame, Some(Frame::Raw(body)) if body == b"{not json"));
+        let mut out = Vec::new();
+        Framing::write_raw(&mut out, b"{not json").unwrap();
+        assert_eq!(out, framed);
+    }
+
+    #[test]
+    fn a_page_child_that_dies_ends_the_proxy_without_waiting_for_the_editor() {
+        if !tinymist_on_path() {
+            eprintln!("skipping: `tinymist` is not on PATH");
+            return;
+        }
+        let proxy = TinymistProxy::spawn(None).expect("spawn proxy");
+        let pid = proxy.page.process.id();
+        let (editor_in, _keep_open) = io::pipe().unwrap();
+        let (_from_proxy, editor_out) = io::pipe().unwrap();
+        let done = thread::spawn(move || proxy.run_on(editor_in, editor_out, io::sink()));
+        let status = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+        assert!(status.unwrap().success());
+        let started = Instant::now();
+        while !done.is_finished() {
+            assert!(started.elapsed() < Duration::from_secs(10), "proxy hung");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(done.join().unwrap().is_err());
     }
 
     fn initialize(options: Value) -> Value {

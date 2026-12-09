@@ -3,14 +3,22 @@
 use serde_json::Value;
 use std::io::{self, Read, Write};
 
+/// One framed message: parsed JSON, or the body bytes when they are not JSON,
+/// which a forwarder passes on untouched.
+pub enum Frame {
+    Message(Value),
+    Raw(Vec<u8>),
+}
+
 /// Reads and writes LSP's `Content-Length`-framed JSON-RPC messages, shared
 /// by both directions of the proxy.
 pub struct Framing;
 
 impl Framing {
     /// Reads one framed message, or `Ok(None)` if `reader` is at EOF before
-    /// any header bytes arrive.
-    pub fn read_message<R: Read>(reader: &mut R) -> io::Result<Option<Value>> {
+    /// any header bytes arrive. A body that is not JSON comes back as
+    /// [`Frame::Raw`] rather than an error.
+    pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Frame>> {
         let mut content_length: Option<usize> = None;
         let mut header = Vec::new();
         loop {
@@ -39,9 +47,10 @@ impl Framing {
         })?;
         let mut body = vec![0u8; content_length];
         reader.read_exact(&mut body)?;
-        let value = serde_json::from_slice(&body)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-        Ok(Some(value))
+        Ok(Some(match serde_json::from_slice(&body) {
+            Ok(value) => Frame::Message(value),
+            Err(_) => Frame::Raw(body),
+        }))
     }
 
     /// Reads one `\r\n`- or `\n`-terminated header line into `out`,
@@ -68,12 +77,17 @@ impl Framing {
         }
     }
 
+    /// Writes one frame of `body` bytes to `writer`.
+    pub fn write_raw<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> {
+        write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
+        writer.write_all(body)?;
+        writer.flush()
+    }
+
     /// Writes one framed message to `writer`.
     pub fn write_message<W: Write>(writer: &mut W, message: &Value) -> io::Result<()> {
         let body = serde_json::to_vec(message)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-        write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
-        writer.write_all(&body)?;
-        writer.flush()
+        Self::write_raw(writer, &body)
     }
 }
