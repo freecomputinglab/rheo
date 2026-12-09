@@ -19,7 +19,7 @@ use rheo_core::{
     Buffers, Build, BuildOptions, FormatPlugin, LspPage, LspSession, Result, RheoError,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 /// The output format this module synthesizes pages for. An LSP always wants
@@ -37,9 +37,6 @@ pub struct RheoProject {
     /// The `[spine] prelude` path, relative to the content directory.
     prelude: Option<String>,
     session: LspSession,
-    /// The session prepared with the prelude buffer last synthesized from, by
-    /// its text: a session reads the prelude once, when it is prepared.
-    buffered: Mutex<Option<(String, Arc<LspSession>)>>,
     /// Every support file written under `root`, removed on drop.
     written: Vec<PathBuf>,
 }
@@ -74,7 +71,6 @@ impl RheoProject {
             content_dir,
             prelude,
             session,
-            buffered: Mutex::new(None),
             written: Vec::new(),
         };
         project.write_support_files()?;
@@ -160,22 +156,9 @@ impl RheoProject {
             .text)
     }
 
-    /// `path` as `buffers` has it, through a session that read `prelude`, the
-    /// editor's text of the prelude file, when that is given.
-    fn page(&self, path: &str, buffers: &Buffers, prelude: Option<&str>) -> Result<LspPage> {
-        let Some(text) = prelude.filter(|_| self.prelude.is_some()) else {
-            return self.session.page(path, buffers);
-        };
-        let mut cached = self.buffered.lock().unwrap_or_else(|e| e.into_inner());
-        let session = match cached.as_ref().filter(|(have, _)| have == text) {
-            Some((_, session)) => session.clone(),
-            None => {
-                let session = Arc::new(self.build().lsp_session(FORMAT, buffers)?);
-                *cached = Some((text.to_string(), session.clone()));
-                session
-            }
-        };
-        session.page(path, buffers)
+    /// `path` as `buffers` has it; `buffers` carries the prelude's editor text.
+    fn page(&self, path: &str, buffers: &Buffers) -> Result<LspPage> {
+        self.session.page(path, buffers)
     }
 
     /// `buffer`, when given, as the text of `rel_path`.
@@ -239,7 +222,7 @@ impl RheoProject {
     ) -> Result<SynthesizedPage> {
         let path = self.project_path(rel_path);
         let buffers = self.buffers_with(rel_path, Some(author_text), prelude);
-        let page = self.page(&path, &buffers, prelude)?;
+        let page = self.page(&path, &buffers)?;
         let line_delta = page
             .line_delta(&path)
             .ok_or_else(|| RheoError::InvalidData {
@@ -291,7 +274,7 @@ impl RheoProject {
             .strip_prefix(&format!("{}/", self.content_dir))
             .unwrap_or(host);
         let buffers = self.buffers_with(host, Some(""), Some(text));
-        let page = self.page(&self.project_path(host), &buffers, Some(text))?;
+        let page = self.page(&self.project_path(host), &buffers)?;
         let line_delta =
             page.line_delta(&self.project_path(rel))
                 .ok_or_else(|| RheoError::InvalidData {

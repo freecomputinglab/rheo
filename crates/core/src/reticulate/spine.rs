@@ -202,6 +202,7 @@ impl SpineScan {
 // ── Bundle spine: VirtualSpine, Vertebra, SpineLayout ────────────────────────
 
 /// How a spine is compiled into output files under the bundle path.
+#[derive(Clone)]
 pub enum SpineLayout {
     /// One output file per vertebra (e.g. HTML: "intro.html", "closing.html").
     OnePerVertebra { ext: String, format: String },
@@ -210,6 +211,7 @@ pub enum SpineLayout {
 }
 
 /// Resolved metadata for one vertebra in a bundle compile.
+#[derive(Clone)]
 pub struct Vertebra {
     /// Path relative to the project root, forward-slash separated (for `#include`).
     pub rel_path: String,
@@ -272,6 +274,7 @@ pub struct VertebraInjection {
 ///
 /// Constructed via `VirtualSpine::build`; call `source()` to get the synthesized
 /// Typst source that drives `RheoWorld::compile_bundle`.
+#[derive(Clone)]
 pub struct VirtualSpine {
     pub vertebrae: Vec<Vertebra>,
     pub layout: SpineLayout,

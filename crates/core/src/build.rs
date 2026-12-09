@@ -497,10 +497,27 @@ impl LspSession {
             .collect()
     }
 
+    /// The bundle re-moulded with the `[spine] prelude` text `buffers` holds,
+    /// when it differs from the one this session prepared with.
+    fn remoulded(&self, buffers: &Buffers) -> Option<MouldedBundle> {
+        let spine = &self.prepared.virtual_spine;
+        let prelude = spine.vertebra_prelude.as_ref()?;
+        let text = buffers.get(&self.build.project.root.join(&prelude.path))?;
+        (*text != prelude.text).then(|| {
+            let spine = spine.clone().with_vertebra_prelude(Some(SpinePrelude {
+                path: prelude.path.clone(),
+                text: text.clone(),
+            }));
+            self.build
+                .mould_bundle(&spine, self.build.plugins[self.plugin].as_ref())
+        })
+    }
+
     fn world(&self, buffers: &Buffers) -> Result<RheoWorld> {
+        let remoulded = self.remoulded(buffers);
         self.build.bundle_world(
             self.build.plugins[self.plugin].as_ref(),
-            &self.prepared.moulded,
+            remoulded.as_ref().unwrap_or(&self.prepared.moulded),
             self.prepared.global_context(&HashMap::new()),
             &self.resolver,
             true,
@@ -5535,6 +5552,82 @@ mod tests {
 
         let text = lsp_text(root, &[("content/a.typ", "= typed\n")]);
         assert!(text.contains("= typed") && !text.contains("= a\n"));
+    }
+
+    #[test]
+    fn lsp_session_page_reads_a_buffered_prelude_without_re_preparing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        std::fs::write(root.join("content/prelude.typ"), "#let text-a = 1\n")
+            .expect("write prelude");
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let mut project = ligaments_project(root, &["a"]);
+        project.config.spine = Some(crate::config::Spine {
+            prelude: Some("prelude.typ".to_string()),
+            ..Default::default()
+        });
+        let build = Arc::new(
+            Build::prepare(project, vec![plugin], BuildOptions::default()).expect("prepare build"),
+        );
+        let session = build
+            .lsp_session("html", &Buffers::default())
+            .expect("session");
+
+        let buffered: Buffers = [(root.join("content/prelude.typ"), "#let text-b = 1\n".into())]
+            .into_iter()
+            .collect();
+        let text = session.page("content/a.typ", &buffered).expect("b").text;
+        assert!(text.contains("text-b") && !text.contains("text-a"));
+        let text = session
+            .page("content/a.typ", &Buffers::default())
+            .expect("a")
+            .text;
+        assert!(text.contains("text-a") && !text.contains("text-b"));
+    }
+
+    /// `RHEO_TIMING_ROOT=<project> RHEO_TIMING_PAGE=<project-relative page>`:
+    /// a prelude-buffered page against a re-prepare, on a real project.
+    #[test]
+    #[ignore = "timing; needs RHEO_TIMING_ROOT"]
+    fn lsp_session_buffered_prelude_page_beats_re_preparing() {
+        let (Ok(root), Ok(page)) = (
+            std::env::var("RHEO_TIMING_ROOT"),
+            std::env::var("RHEO_TIMING_PAGE"),
+        ) else {
+            return;
+        };
+        let project =
+            crate::project::ProjectConfig::from_path(Path::new(&root), None).expect("project");
+        let root = project.root.clone();
+        let rel = project
+            .config
+            .spine
+            .as_ref()
+            .and_then(|s| s.prelude.clone());
+        let prelude = project
+            .config
+            .resolve_content_dir(&root)
+            .unwrap_or_else(|| root.clone())
+            .join(rel.expect("project sets a prelude"));
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Arc::new(
+            Build::prepare(project, vec![plugin], BuildOptions::default()).expect("prepare"),
+        );
+        let none = Buffers::default();
+        let t = std::time::Instant::now();
+        let session = build.lsp_session("html", &none).expect("session");
+        eprintln!("re-prepare: {:?}", t.elapsed());
+        session.page(&page, &none).expect("warm");
+        let text = std::fs::read_to_string(&prelude).expect("read prelude");
+        for i in 0..5 {
+            let buffers: Buffers = [(prelude.clone(), format!("{text}\n// {i}\n"))]
+                .into_iter()
+                .collect();
+            let t = std::time::Instant::now();
+            session.page(&page, &buffers).expect("buffered page");
+            eprintln!("buffered page: {:?}", t.elapsed());
+        }
     }
 
     #[test]

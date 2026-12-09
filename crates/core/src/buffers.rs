@@ -17,7 +17,7 @@ impl Buffers {
         }
     }
 
-    fn get(&self, path: &Path) -> Option<&String> {
+    pub(crate) fn get(&self, path: &Path) -> Option<&String> {
         if self.0.is_empty() {
             return None;
         }
