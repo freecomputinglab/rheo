@@ -955,8 +955,14 @@ impl Build {
     /// `format`: synthesized as a build would, but with rheo's context written
     /// into the text rather than read off `sys.inputs`. `path` is
     /// project-relative; the bundle main is `rheo_spine.typ`. Single-pass, so
-    /// the context never carries title overrides.
-    pub fn synthesize_for_lsp(&self, format: &str, path: &str) -> Result<LspPage> {
+    /// the context never carries title overrides. `buffers` are read in place
+    /// of the files they name.
+    pub fn synthesize_for_lsp(
+        &self,
+        format: &str,
+        path: &str,
+        buffers: &Buffers,
+    ) -> Result<LspPage> {
         let plugin = self
             .plugins
             .iter()
@@ -964,7 +970,7 @@ impl Build {
             .ok_or_else(|| {
                 RheoError::project_config(format!("format {format} is not selected for this build"))
             })?;
-        self.plugin_world(plugin.as_ref(), true, &Buffers::default())?
+        self.plugin_world(plugin.as_ref(), true, buffers)?
             .0
             .lsp_page(path)
     }
@@ -5408,6 +5414,45 @@ mod tests {
         write_vertebra(root, "b", "#nope-b()\n");
 
         assert_eq!(errors_in(&checked(root, &["a", "b"], &[])).len(), 1);
+    }
+
+    fn lsp_text(root: &Path, buffers: &[(&str, &str)]) -> String {
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let mut project = ligaments_project(root, &["a"]);
+        project.config.spine = Some(crate::config::Spine {
+            prelude: Some("prelude.typ".to_string()),
+            ..Default::default()
+        });
+        Build::prepare(project, vec![plugin], BuildOptions::default())
+            .expect("prepare build")
+            .synthesize_for_lsp(
+                "html",
+                "content/a.typ",
+                &buffers
+                    .iter()
+                    .map(|(rel, text)| (root.join(rel), text.to_string()))
+                    .collect(),
+            )
+            .expect("synthesize")
+            .text
+    }
+
+    #[test]
+    fn synthesize_for_lsp_reads_a_buffered_prelude_and_page() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        std::fs::write(root.join("content/prelude.typ"), "#let on-disk = 1\n")
+            .expect("write prelude");
+
+        let disk = lsp_text(root, &[]);
+        assert!(disk.contains("#let on-disk = 1") && !disk.contains("#let buffered"));
+
+        let text = lsp_text(root, &[("content/prelude.typ", "#let buffered = 1\n")]);
+        assert!(text.contains("#let buffered = 1") && !text.contains("on-disk"));
+
+        let text = lsp_text(root, &[("content/a.typ", "= typed\n")]);
+        assert!(text.contains("= typed") && !text.contains("= a\n"));
     }
 
     fn site_text(root: &Path, site: &crate::labels::LabelSite) -> String {
