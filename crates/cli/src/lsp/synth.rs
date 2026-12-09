@@ -63,22 +63,65 @@ impl RheoProject {
             session,
             written: Vec::new(),
         };
-        for (rel_path, text) in project.session.support_files()? {
-            let path = project.root.join(&rel_path);
+        project.write_support_files()?;
+        Ok(project)
+    }
+
+    /// Writes the support files the session imports, leaving a file whose text
+    /// is already there untouched: a language server watching it would
+    /// otherwise see a change on every reload.
+    fn write_support_files(&mut self) -> Result<()> {
+        self.written.clear();
+        for (rel_path, text) in self.session.support_files()? {
+            let path = self.root.join(&rel_path);
             let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
+            self.written.push(path.clone());
+            if std::fs::read_to_string(&path).is_ok_and(|have| have == text) {
+                continue;
+            }
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(ctx)?;
             }
             std::fs::write(&path, &text).map_err(ctx)?;
             debug!(path = %path.display(), "wrote language-server support file");
-            project.written.push(path);
         }
-        Ok(project)
+        Ok(())
+    }
+
+    /// Replaces this project with a freshly opened one at the same root. If it
+    /// cannot be opened this project is kept and its support files restored,
+    /// since the failed attempt's own drop removes what it wrote.
+    pub fn reloaded(&mut self) -> Result<Self> {
+        match Self::open(&self.root) {
+            Ok(new) => {
+                // Both own the same paths; this one must not remove them.
+                self.written.retain(|path| !new.written.contains(path));
+                Ok(new)
+            }
+            Err(err) => {
+                if let Err(restore) = self.write_support_files() {
+                    warn!(%restore, "could not restore language-server support files");
+                }
+                Err(err)
+            }
+        }
     }
 
     /// The build this project synthesizes from, for sharing with other checks.
     pub fn build(&self) -> &Arc<Build> {
         self.session.build()
+    }
+
+    /// Whether the spine holds `rel_path`, a page relative to the content
+    /// directory.
+    pub fn has_page(&self, rel_path: &str) -> bool {
+        let path = self.project_path(rel_path);
+        self.session.pages().any(|page| page == path)
+    }
+
+    /// The project root.
+    pub fn root(&self) -> PathBuf {
+        self.root.clone()
     }
 
     /// The absolute content directory, against which page paths are relative.

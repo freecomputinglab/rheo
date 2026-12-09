@@ -20,12 +20,12 @@ impl<'a> WatchedChanges<'a> {
         Self { params }
     }
 
-    /// Whether any change forces a reload. Malformed params never do.
-    pub fn requires_reload(&self, root: &Path) -> bool {
+    /// Whether any change forces a reload: a page created or deleted under
+    /// `content`, or the manifest at `root` touched. Malformed params never do.
+    pub fn requires_reload(&self, root: &Path, content: &Path) -> bool {
         let Some(changes) = self.params.get("changes").and_then(Value::as_array) else {
             return false;
         };
-        let content = root.join("content");
         let manifest = root.join("rheo.toml");
         changes.iter().any(|change| {
             let (Some(uri), Some(kind)) = (
@@ -39,7 +39,7 @@ impl<'a> WatchedChanges<'a> {
             };
             path == manifest
                 || ((kind == CREATED || kind == DELETED)
-                    && path.starts_with(&content)
+                    && path.starts_with(content)
                     && path.extension().is_some_and(|e| e == "typ"))
         })
     }
@@ -69,7 +69,7 @@ mod tests {
 
     fn reloads(uri: &str, kind: u64) -> bool {
         let params = json!({ "changes": [ { "uri": uri, "type": kind } ] });
-        WatchedChanges::new(&params).requires_reload(Path::new("/proj"))
+        WatchedChanges::new(&params).requires_reload(Path::new("/proj"), Path::new("/proj/content"))
     }
 
     #[test]
@@ -98,6 +98,14 @@ mod tests {
     }
 
     #[test]
+    fn content_dir_is_the_effective_one() {
+        let params = json!({ "changes": [ { "uri": "file:///proj/a.typ", "type": 1 } ] });
+        let changes = WatchedChanges::new(&params);
+        assert!(changes.requires_reload(Path::new("/proj"), Path::new("/proj")));
+        assert!(!changes.requires_reload(Path::new("/proj"), Path::new("/proj/content")));
+    }
+
+    #[test]
     fn content2_does_not_reload() {
         assert!(!reloads("file:///proj/content2/a.typ", 1));
     }
@@ -116,6 +124,7 @@ mod tests {
     #[test]
     fn malformed_params_do_not_reload() {
         let root = Path::new("/proj");
+        let content = Path::new("/proj/content");
         for params in [
             json!({}),
             json!({ "changes": 3 }),
@@ -123,7 +132,7 @@ mod tests {
             json!({ "changes": [ { "uri": "file:///proj/content/a.typ" } ] }),
             json!({ "changes": [ { "uri": "file:///proj/content/%zz.typ", "type": 1 } ] }),
         ] {
-            assert!(!WatchedChanges::new(&params).requires_reload(root));
+            assert!(!WatchedChanges::new(&params).requires_reload(root, content));
         }
     }
 }

@@ -6,7 +6,6 @@ mod definition;
 mod documents;
 mod labels;
 mod positions;
-#[allow(dead_code)]
 mod reload;
 
 use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
@@ -17,7 +16,7 @@ use completion::LabelCompletion;
 use definition::LabelQuery;
 use documents::OpenDocuments;
 use positions::Translated;
-use reload::file_uri_path;
+use reload::{WatchedChanges, file_uri_path};
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -27,7 +26,7 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 /// Supervises the `tinymist` child that compiles the page being edited
 /// (`docs/lsp/diagnostics-source.md`). The editor side stays single — one
@@ -77,6 +76,9 @@ impl TinymistProxy {
         let answers = editor_out.clone();
         let stdin_pump = thread::spawn(move || -> io::Result<()> {
             while let Some(message) = Framing::read_message(&mut editor_in)? {
+                if EditorSession::is_watch_registration_response(&message) {
+                    continue;
+                }
                 if message.get("method").and_then(Value::as_str) == Some("initialize") {
                     editor_session.lock().initialize(message.get("params"))?;
                 }
@@ -87,6 +89,14 @@ impl TinymistProxy {
                 }
                 let rewritten = editor_session.lock().page_message(&message);
                 page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
+                let registration = editor_session.lock().watch_registration(&message);
+                if let Some(registration) = registration {
+                    answers.send(&registration)?;
+                }
+                let resent = editor_session.lock().reload_on_watched_files(&message);
+                for message in &resent {
+                    page_input.send(message)?;
+                }
             }
             Ok(())
         });
@@ -134,6 +144,9 @@ struct EditorSession {
     completions: HashMap<String, LabelCompletion>,
     /// Checks the project on open and save; opened with `project`.
     checker: Option<ProjectChecker>,
+    /// Whether the editor accepts `workspace/didChangeWatchedFiles`
+    /// registrations.
+    dynamic_watch: bool,
     done: Sender<Checked>,
     /// Taken by the proxy to publish finished checks.
     checked: Option<Receiver<Checked>>,
@@ -151,6 +164,7 @@ impl EditorSession {
             requests: HashMap::new(),
             completions: HashMap::new(),
             checker: None,
+            dynamic_watch: false,
             done,
             checked: Some(checked),
             view: Shared::new(ProjectView::default()),
@@ -164,6 +178,12 @@ impl EditorSession {
             Some(workspace) => ProjectRoot::find(&workspace),
             None => self.fallback_root.clone(),
         };
+        self.dynamic_watch = params
+            .and_then(|p| {
+                p.pointer("/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration")
+            })
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         self.project = root.as_deref().and_then(|root| match RheoProject::open(root) {
             Ok(project) => Some(Box::new(project)),
             Err(err) => {
@@ -182,17 +202,17 @@ impl EditorSession {
     /// opens or saves `uri`.
     fn check_on_open_or_save(&self, message: &Value, uri: Option<&str>) {
         let method = message.get("method").and_then(Value::as_str);
-        let (Some(checker), Some(project), Some(uri)) =
-            (&self.checker, self.project.as_deref(), uri)
-        else {
+        if let (Some(uri), Some("textDocument/didOpen" | "textDocument/didSave")) = (uri, method) {
+            self.check_open_pages(uri);
+        }
+    }
+
+    /// Checks the project with the open pages' author texts; `trigger` is the
+    /// document whose event asked.
+    fn check_open_pages(&self, trigger: &str) {
+        let (Some(checker), Some(project)) = (&self.checker, self.project.as_deref()) else {
             return;
         };
-        if !matches!(
-            method,
-            Some("textDocument/didOpen" | "textDocument/didSave")
-        ) {
-            return;
-        }
         let texts: Vec<_> = self.documents.texts(project).collect();
         checker.check(CheckRequest {
             buffers: texts
@@ -203,8 +223,71 @@ impl EditorSession {
                 .iter()
                 .map(|(path, uri, _)| (path.clone(), uri.to_string()))
                 .collect(),
-            trigger: uri.to_string(),
+            trigger: trigger.to_string(),
         });
+    }
+
+    /// The id of the proxy's own `client/registerCapability` request.
+    const WATCH_REGISTRATION_ID: &'static str = "rheo-watch-pages";
+
+    /// The request registering for page and manifest changes, to send the
+    /// editor once it is `initialized`; `None` when it cannot register, in
+    /// which case the notification is still handled if it sends one.
+    fn watch_registration(&self, message: &Value) -> Option<Value> {
+        if !self.dynamic_watch
+            || self.project.is_none()
+            || message.get("method").and_then(Value::as_str) != Some("initialized")
+        {
+            return None;
+        }
+        Some(json!({"jsonrpc": "2.0", "id": Self::WATCH_REGISTRATION_ID,
+            "method": "client/registerCapability", "params": {"registrations": [{
+                "id": Self::WATCH_REGISTRATION_ID,
+                "method": "workspace/didChangeWatchedFiles",
+                "registerOptions": {"watchers": [
+                    {"globPattern": "**/*.typ"}, {"globPattern": "**/rheo.toml"}]}}]}}))
+    }
+
+    /// Whether `message` answers [`Self::watch_registration`]'s request, which
+    /// the page child never sent and must not see.
+    fn is_watch_registration_response(message: &Value) -> bool {
+        message.get("method").is_none()
+            && message.get("id") == Some(&json!(Self::WATCH_REGISTRATION_ID))
+    }
+
+    /// The `didChange` messages that re-send every open page to the page child
+    /// when `message` is a watched-files change that alters the spine.
+    fn reload_on_watched_files(&mut self, message: &Value) -> Vec<Value> {
+        let (Some(project), Some(params)) = (self.project.as_deref_mut(), message.get("params"))
+        else {
+            return Vec::new();
+        };
+        if message.get("method").and_then(Value::as_str) != Some("workspace/didChangeWatchedFiles")
+            || !WatchedChanges::new(params).requires_reload(&project.root(), &project.content_dir())
+        {
+            return Vec::new();
+        }
+        match project.reloaded() {
+            Ok(new) => {
+                info!("reloaded the rheo project after its pages changed");
+                let new = Box::new(new);
+                self.checker = Some(ProjectChecker::open(new.build().clone(), self.done.clone()));
+                let resent = self.documents.resend(&new);
+                self.project = Some(new);
+                let trigger = self.project.as_deref().and_then(|project| {
+                    let first = self.documents.texts(project).next();
+                    first.map(|(_, uri, _)| uri.to_string())
+                });
+                if let Some(uri) = trigger {
+                    self.check_open_pages(&uri);
+                }
+                resent
+            }
+            Err(err) => {
+                warn!(%err, "could not reload the rheo project; keeping the previous one");
+                Vec::new()
+            }
+        }
     }
 
     /// The workspace an `initialize` names: `rootUri`, else `rootPath`, else
@@ -857,5 +940,86 @@ mod tests {
         expected.extend(version_args());
         assert_eq!(options["typstExtraArgs"], json!(expected));
         assert_eq!(request["params"]["rootUri"], Value::Null);
+    }
+
+    fn watched(path: &Path, kind: u64) -> Value {
+        json!({"jsonrpc": "2.0", "method": "workspace/didChangeWatchedFiles", "params": {
+            "changes": [{"uri": format!("file://{}", path.display()), "type": kind}]}})
+    }
+
+    #[test]
+    fn a_created_page_resends_open_pages_and_a_modified_one_does_not() {
+        let (_tmp, mut session, uri, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        std::fs::write(root.join("content/b.typ"), "= B\n").unwrap();
+
+        let modified = watched(&root.join("content/b.typ"), 2);
+        assert!(session.reload_on_watched_files(&modified).is_empty());
+
+        let created = watched(&root.join("content/b.typ"), 1);
+        let resent = session.reload_on_watched_files(&created);
+        assert_eq!(resent.len(), 1, "{resent:?}");
+        assert_eq!(resent[0]["method"], "textDocument/didChange");
+        assert_eq!(resent[0]["params"]["textDocument"]["uri"], uri);
+        let text = resent[0]["params"]["contentChanges"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains("rheo-context") && text.contains("= A\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("b.typ") || text.contains("\"b\""),
+            "new page in the injection: {text}"
+        );
+        assert!(
+            root.join(".rheo/lsp/typ/rheo.typ").is_file(),
+            "reload must leave the new project's support files in place"
+        );
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_previous_project() {
+        let (_tmp, mut session, _, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        let toml = std::fs::read_to_string(root.join("rheo.toml")).unwrap();
+        std::fs::write(root.join("rheo.toml"), "not = [valid").unwrap();
+
+        let resent = session.reload_on_watched_files(&watched(&root.join("rheo.toml"), 2));
+        assert!(resent.is_empty());
+        assert!(session.project.is_some(), "dropped to passthrough");
+        assert!(root.join(".rheo/lsp/typ/rheo.typ").is_file());
+        std::fs::write(root.join("rheo.toml"), toml).unwrap();
+        let resent = session.reload_on_watched_files(&watched(&root.join("rheo.toml"), 2));
+        assert_eq!(resent.len(), 1);
+    }
+
+    #[test]
+    fn a_page_that_leaves_the_spine_is_resent_as_the_authors_text() {
+        let (_tmp, mut session, _, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        std::fs::write(root.join("content/b.typ"), "= B\n").unwrap();
+        std::fs::remove_file(root.join("content/a.typ")).unwrap();
+        let resent = session.reload_on_watched_files(&watched(&root.join("content/a.typ"), 3));
+        assert_eq!(resent[0]["params"]["contentChanges"][0]["text"], "= A\n");
+        assert!(
+            session
+                .documents
+                .text(resent[0]["params"]["textDocument"]["uri"].as_str().unwrap())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn registration_is_sent_only_to_a_client_that_can_register() {
+        let (_tmp, root) = project_dir();
+        let initialized = json!({"method": "initialized", "params": {}});
+        for (capable, sent) in [(true, true), (false, false)] {
+            let mut session = EditorSession::new(None);
+            let init = json!({"rootUri": format!("file://{}", root.display()), "capabilities":
+                {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": capable}}}});
+            session.initialize(Some(&init)).unwrap();
+            assert_eq!(session.watch_registration(&initialized).is_some(), sent);
+        }
     }
 }

@@ -61,6 +61,41 @@ impl OpenDocuments {
         })
     }
 
+    /// A full-text `didChange` per open page, re-synthesized against
+    /// `project`. A page it no longer synthesizes stops being tracked and the
+    /// author's own text goes instead, as for any page outside a project.
+    pub fn resend(&mut self, project: &RheoProject) -> Vec<Value> {
+        let mut messages = Vec::new();
+        for (uri, doc) in std::mem::take(&mut self.open) {
+            let synthesized = OpenDocument::rel_path(project, &uri).and_then(|rel_path| {
+                project.has_page(&rel_path).then_some(())?;
+                let page = project.synthesize_buffer(&rel_path, &doc.text).ok()?;
+                Some((rel_path, page))
+            });
+            let text = match synthesized {
+                Some((rel_path, page)) => {
+                    let text = page.text.clone();
+                    self.open.insert(
+                        uri.clone(),
+                        OpenDocument {
+                            rel_path,
+                            page,
+                            ..doc
+                        },
+                    );
+                    text
+                }
+                None => doc.text,
+            };
+            messages.push(
+                json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": uri, "version": doc.version},
+                "contentChanges": [{"text": text}]}}),
+            );
+        }
+        messages
+    }
+
     fn did_open(&mut self, project: &RheoProject, uri: &str, message: &Value) -> Option<Value> {
         let rel_path = OpenDocument::rel_path(project, uri)?;
         let text = message
@@ -75,11 +110,13 @@ impl OpenDocuments {
             .ok()?;
         let mut out = message.clone();
         out["params"]["textDocument"]["text"] = json!(page.text);
+        let version = message.pointer("/params/textDocument/version");
         self.open.insert(
             uri.to_string(),
             OpenDocument {
                 rel_path,
                 text,
+                version: version.and_then(Value::as_i64).unwrap_or_default(),
                 page,
             },
         );
@@ -94,6 +131,10 @@ impl OpenDocuments {
         let changes = message.pointer("/params/contentChanges")?.as_array()?;
         let doc = self.open.get_mut(uri)?;
         changes.iter().for_each(|change| doc.apply(change));
+        doc.version = message
+            .pointer("/params/textDocument/version")
+            .and_then(Value::as_i64)
+            .unwrap_or(doc.version);
         let text = match project.synthesize_buffer(&doc.rel_path, &doc.text) {
             Ok(page) => {
                 doc.page = page;
@@ -116,6 +157,8 @@ struct OpenDocument {
     /// Path relative to the project's content directory.
     rel_path: String,
     text: String,
+    /// The editor's last version of the page.
+    version: i64,
     page: SynthesizedPage,
 }
 
@@ -298,6 +341,7 @@ mod tests {
         let mut doc = OpenDocument {
             rel_path: "intro.typ".into(),
             text: "aé😀b\r\nz".into(),
+            version: 0,
             page: rheo.synthesize("intro.typ").unwrap(),
         };
         let at = |line, character| json!({"line": line, "character": character});
