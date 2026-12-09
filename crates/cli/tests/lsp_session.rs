@@ -230,6 +230,14 @@ fn session() {
     // resolves and this stays empty (or carries only rheo-aware diagnostics).
     client.await_diagnostics(&uri);
     let diagnostics = client.diagnostics_for(&uri);
+    // The page child reports these on synthesized lines; the editor must see
+    // them on the author's `#link(<intro>)` and `See @intro` lines.
+    let intro_lines: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d["message"].as_str().is_some_and(|m| m.contains("<intro>")))
+        .map(|d| d["range"]["start"]["line"].clone())
+        .collect();
+    assert_eq!(intro_lines, [json!(0), json!(2)], "{diagnostics:?}");
     let version_errors: Vec<_> = diagnostics
         .iter()
         .filter(|d| {

@@ -1,6 +1,7 @@
 //! Rewrites the pages an editor opens in a rheo project to the text rheo
 //! synthesizes for them, so the page child compiles what a build would.
 
+use super::positions::{LineMap, PositionTranslator, Translated};
 use super::reload::file_uri_path;
 use crate::lsp::synth::{RheoProject, SynthesizedPage};
 use serde_json::{Value, json};
@@ -27,6 +28,17 @@ impl OpenDocuments {
             }
             _ => None,
         }
+    }
+
+    /// Maps `value`'s synthesized lines to its open pages' author lines;
+    /// `uri` is the document of positions that name none of their own.
+    pub fn to_author(&self, value: &mut Value, uri: Option<&str>) -> Translated {
+        PositionTranslator::new(&self.open).to_author(value, uri)
+    }
+
+    /// Maps `value`'s author lines to its open pages' synthesized lines.
+    pub fn to_synth(&self, value: &mut Value, uri: Option<&str>) {
+        PositionTranslator::new(&self.open).to_synth(value, uri)
     }
 
     fn did_open(&mut self, project: &RheoProject, uri: &str, message: &Value) -> Option<Value> {
@@ -85,6 +97,16 @@ struct OpenDocument {
     rel_path: String,
     text: String,
     page: SynthesizedPage,
+}
+
+impl LineMap for OpenDocument {
+    fn to_author(&self, synth_line: usize) -> Option<usize> {
+        self.page.to_author(synth_line)
+    }
+
+    fn to_synth(&self, author_line: usize) -> usize {
+        self.page.to_synth(author_line)
+    }
 }
 
 impl OpenDocument {

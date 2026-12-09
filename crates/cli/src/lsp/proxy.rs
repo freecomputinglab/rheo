@@ -5,7 +5,6 @@ mod cursor;
 mod documents;
 #[allow(dead_code)]
 mod labels;
-#[allow(dead_code)]
 mod positions;
 #[allow(dead_code)]
 mod reload;
@@ -14,9 +13,11 @@ use super::framing::Framing;
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
 use documents::OpenDocuments;
+use positions::Translated;
 use reload::file_uri_path;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -66,44 +67,43 @@ impl TinymistProxy {
         let Self {
             page,
             bundle,
-            mut session,
+            session,
         } = self;
         let editor_out = Shared::new(editor_out);
         let editor_err = Shared::new(editor_err);
-        let (page, page_input) = page.start(&editor_out, &editor_err);
-        let (bundle, bundle_input) = bundle.start(&editor_out, &editor_err);
+        let session = Shared::new(session);
+        let (page, page_input) = page.start(&editor_out, &editor_err, &session);
+        let (bundle, bundle_input) = bundle.start(&editor_out, &editor_err, &session);
 
         // Routing is a stub: every editor message reaches both children. The
         // bundle child compiles the whole project (seconds on a large one), so
         // a later change drives it on idle or save rather than per keystroke.
-        // The session outlives the pump so its shadow root is dropped only
+        // The session outlives the pumps so its shadow root is dropped only
         // once both children are waited on.
-        let stdin_pump = thread::spawn(move || {
-            let mut pump = || -> io::Result<()> {
-                while let Some(message) = Framing::read_message(&mut editor_in)? {
-                    let method = message.get("method").and_then(Value::as_str);
-                    if method == Some("initialize") {
-                        session.initialize(message.get("params"))?;
-                    }
-                    let rewritten = session.page_message(&message);
-                    page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
-                    bundle_input.send_editor(&message)?;
-                    // tinymist accepts commands only once initialized.
-                    if method == Some("initialized") {
-                        bundle_input.pin_main(&session.shadow()?.bundle_main())?;
-                    }
+        let editor_session = session.clone();
+        let stdin_pump = thread::spawn(move || -> io::Result<()> {
+            while let Some(message) = Framing::read_message(&mut editor_in)? {
+                let method = message.get("method").and_then(Value::as_str);
+                if method == Some("initialize") {
+                    editor_session.lock().initialize(message.get("params"))?;
                 }
-                Ok(())
-            };
-            let pumped = pump();
-            (session, pumped)
+                let rewritten = editor_session.lock().page_message(&message);
+                page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
+                bundle_input.send_editor(&message)?;
+                // tinymist accepts commands only once initialized.
+                if method == Some("initialized") {
+                    let main = editor_session.lock().shadow()?.bundle_main();
+                    bundle_input.pin_main(&main)?;
+                }
+            }
+            Ok(())
         });
 
         // Wait on both before surfacing either's failure, so neither outlives
         // the proxy.
         let page_done = page.finish();
         let bundle_done = bundle.finish();
-        let (session, pumped) = stdin_pump.join().expect("stdin pump thread panicked");
+        let pumped = stdin_pump.join().expect("stdin pump thread panicked");
         drop(session);
         let pumped = pumped.map_err(|err| RheoError::io(err, "proxying LSP traffic"));
         page_done?;
@@ -113,12 +113,16 @@ impl TinymistProxy {
 }
 
 /// What the proxy knows of the editor's session: the project its
-/// `initialize` named and the pages open in it.
+/// `initialize` named, the pages open in it, and the document each pending
+/// request to the page child is about.
 struct EditorSession {
     fallback_root: Option<PathBuf>,
     /// Created on `initialize`; removes every file it holds when dropped.
     shadow: Option<ShadowRoot>,
     documents: OpenDocuments,
+    /// `params.textDocument.uri` of each pending editor request, keyed by its
+    /// serialized id: a response names no document of its own.
+    requests: HashMap<String, String>,
 }
 
 impl EditorSession {
@@ -127,6 +131,7 @@ impl EditorSession {
             fallback_root: fallback_root.map(Path::to_path_buf),
             shadow: None,
             documents: OpenDocuments::default(),
+            requests: HashMap::new(),
         }
     }
 
@@ -169,7 +174,54 @@ impl EditorSession {
         if message.get("method").and_then(Value::as_str) == Some("initialize") {
             return Some(Self::utf16_initialize(message));
         }
-        self.documents.rewrite(project, message)
+        let uri = Self::document_uri(message);
+        if let (Some(id), Some(_), Some(uri)) = (message.get("id"), message.get("method"), uri) {
+            self.requests.insert(id.to_string(), uri.to_string());
+        }
+        self.documents.rewrite(project, message).or_else(|| {
+            let mut message = message.clone();
+            if let Some(params) = message.get_mut("params") {
+                self.documents.to_synth(params, uri);
+            }
+            Some(message)
+        })
+    }
+
+    /// The message the editor gets in place of the page child's `message`,
+    /// its lines moved to the author's, or `None` to drop a notification or
+    /// request whose position the author did not write. A response is always
+    /// kept, with a `result` it cannot map replaced by `null`.
+    fn editor_message(&mut self, mut message: Value) -> Option<Value> {
+        if !matches!(self.shadow, Some(ShadowRoot::Project(_))) {
+            return Some(message);
+        }
+        if message.get("method").is_none() {
+            let uri = message
+                .get("id")
+                .and_then(|id| self.requests.remove(&id.to_string()));
+            if let Some(result) = message.get_mut("result")
+                && self.documents.to_author(result, uri.as_deref()) == Translated::Unmappable
+            {
+                *result = Value::Null;
+            }
+            return Some(message);
+        }
+        let uri = Self::document_uri(&message).map(str::to_owned);
+        let Some(params) = message.get_mut("params") else {
+            return Some(message);
+        };
+        match self.documents.to_author(params, uri.as_deref()) {
+            Translated::Kept => Some(message),
+            Translated::Unmappable => {
+                debug!(method = ?message.get("method"), "dropping a message positioned outside the author's text");
+                None
+            }
+        }
+    }
+
+    /// The document a message's `params.textDocument` names.
+    fn document_uri(message: &Value) -> Option<&str> {
+        message.pointer("/params/textDocument/uri")?.as_str()
     }
 
     /// `initialize` without the editor's offered position encodings, so
@@ -283,6 +335,7 @@ impl TinymistChild {
         self,
         editor_out: &Shared<O>,
         editor_err: &Shared<E>,
+        session: &Shared<EditorSession>,
     ) -> (RunningChild, ChildInput)
     where
         O: Write + Send + 'static,
@@ -296,9 +349,14 @@ impl TinymistChild {
             mut stderr,
         } = self;
         let out = editor_out.clone();
+        let session = session.clone();
         let stdout_pump = thread::spawn(move || -> io::Result<()> {
             while let Some(message) = Framing::read_message(&mut stdout)? {
-                if role.speaks_to_editor() && !ChildInput::is_own_reply(&message) {
+                if !role.speaks_to_editor() || ChildInput::is_own_reply(&message) {
+                    continue;
+                }
+                let message = session.lock().editor_message(message);
+                if let Some(message) = message {
                     out.send(&message)?;
                 }
             }
@@ -410,9 +468,10 @@ impl ChildInput {
     }
 }
 
-/// A writer several threads share. [`Shared::send`] holds the lock for a
-/// whole framed message, so two children's output never interleaves inside
-/// one; plain [`Write`] locks per call, which is enough for log bytes.
+/// A value several threads share. For a writer, [`Shared::send`] holds the
+/// lock for a whole framed message, so two children's output never
+/// interleaves inside one; plain [`Write`] locks per call, which is enough
+/// for log bytes.
 struct Shared<W>(Arc<Mutex<W>>);
 
 impl<W> Clone for Shared<W> {
@@ -421,15 +480,17 @@ impl<W> Clone for Shared<W> {
     }
 }
 
-impl<W: Write> Shared<W> {
-    fn new(writer: W) -> Self {
-        Self(Arc::new(Mutex::new(writer)))
+impl<W> Shared<W> {
+    fn new(value: W) -> Self {
+        Self(Arc::new(Mutex::new(value)))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, W> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
 
+impl<W: Write> Shared<W> {
     fn send(&self, message: &Value) -> io::Result<()> {
         Framing::write_message(&mut *self.lock(), message)
     }
@@ -654,6 +715,67 @@ mod tests {
             text.contains("rheo-context") && !text.contains("sys.inputs"),
             "{text}"
         );
+    }
+
+    /// A session in [`project_dir`] with `content/a.typ` open; returns its
+    /// URI and how many lines rheo injects above the author's text.
+    fn open_page() -> (tempfile::TempDir, EditorSession, String, u64) {
+        let (tmp, root) = project_dir();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        let uri = format!("file://{}", root.join("content/a.typ").display());
+        let sent = session.page_message(&did_open(&uri)).unwrap();
+        let text = sent["params"]["textDocument"]["text"].as_str().unwrap();
+        let delta = text
+            .find("= A\n")
+            .map(|at| text[..at].matches('\n').count());
+        (tmp, session, uri, delta.unwrap() as u64)
+    }
+
+    fn diagnostic(line: u64) -> Value {
+        json!({"message": "m", "range": {"start": {"line": line, "character": 0},
+            "end": {"line": line, "character": 1}}})
+    }
+
+    #[test]
+    fn page_diagnostics_reach_the_editor_on_author_lines() {
+        let (_tmp, mut session, uri, delta) = open_page();
+        let publish = json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+            "params": {"uri": uri, "diagnostics": [diagnostic(delta), diagnostic(0)]}});
+        let out = session.editor_message(publish).unwrap();
+        assert_eq!(
+            out["params"]["diagnostics"],
+            json!([diagnostic(0)]),
+            "the injected-prefix diagnostic is dropped, not moved"
+        );
+    }
+
+    #[test]
+    fn hover_goes_in_on_the_synthesized_line_and_comes_back_on_the_author_line() {
+        let (_tmp, mut session, uri, delta) = open_page();
+        let hover = json!({"jsonrpc": "2.0", "id": 7, "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 2}}});
+        let sent = session.page_message(&hover).unwrap();
+        assert_eq!(sent["params"]["position"]["line"], delta);
+
+        let reply = json!({"jsonrpc": "2.0", "id": 7, "result": {"contents": "x",
+            "range": diagnostic(delta)["range"]}});
+        let out = session.editor_message(reply).unwrap();
+        assert_eq!(out["result"]["range"], diagnostic(0)["range"]);
+        assert!(session.requests.is_empty());
+    }
+
+    #[test]
+    fn an_unmappable_result_becomes_null() {
+        let (_tmp, mut session, uri, _) = open_page();
+        let hover = json!({"jsonrpc": "2.0", "id": "h", "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}});
+        session.page_message(&hover);
+        let reply = json!({"jsonrpc": "2.0", "id": "h", "result": {"contents": "x",
+            "range": diagnostic(0)["range"]}});
+        let out = session.editor_message(reply).unwrap();
+        assert_eq!(out, json!({"jsonrpc": "2.0", "id": "h", "result": null}));
     }
 
     #[test]
