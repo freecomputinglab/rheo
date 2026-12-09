@@ -1,5 +1,14 @@
 //! JSON-RPC transport to and from the `tinymist` subprocess.
 
+#[allow(dead_code)]
+mod cursor;
+#[allow(dead_code)]
+mod labels;
+#[allow(dead_code)]
+mod positions;
+#[allow(dead_code)]
+mod reload;
+
 use super::framing::Framing;
 use rheo_core::{Result, RheoError};
 use std::io::{self, Read, Write};
