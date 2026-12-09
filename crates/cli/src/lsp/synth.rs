@@ -34,6 +34,7 @@ const FORMAT: &str = "html";
 pub struct RheoProject {
     root: PathBuf,
     world: RheoWorld,
+    bundle_text: String,
 }
 
 impl RheoProject {
@@ -64,7 +65,7 @@ impl RheoProject {
 
         let world = RheoWorld::new_for_bundle(
             &root,
-            moulded.main,
+            moulded.main.clone(),
             WorldSpec {
                 source_overlay: Arc::new(moulded.sources),
                 rheo_context: Arc::new(rheo_context),
@@ -75,12 +76,25 @@ impl RheoProject {
         )
         .map_err(|e| Self::config_error("building rheo world", e))?;
 
-        Ok(Self { root, world })
+        Ok(Self {
+            root,
+            world,
+            bundle_text: moulded.main,
+        })
     }
 
     fn config_error(context: &str, err: impl std::fmt::Display) -> RheoError {
         RheoError::ProjectConfig {
             message: format!("{context}: {err}"),
+        }
+    }
+
+    /// The synthesized bundle root: the text rheo compiles to resolve
+    /// cross-page labels, served at [`SynthesizedBundle::PATH`].
+    pub fn bundle(&self) -> SynthesizedBundle {
+        SynthesizedBundle {
+            text: self.bundle_text.clone(),
+            path: SynthesizedBundle::PATH,
         }
     }
 
@@ -160,6 +174,19 @@ impl SynthesizedPage {
     }
 }
 
+/// The synthesized bundle-root Typst text and the virtual path it is served
+/// at. It splices many files, so it has no line mapping back to any one.
+pub struct SynthesizedBundle {
+    pub text: String,
+    /// Virtual path at the project root, for pinning the file as an entrypoint.
+    pub path: &'static str,
+}
+
+impl SynthesizedBundle {
+    /// The synthetic name `RheoWorld::new_for_bundle` gives the bundle main.
+    pub const PATH: &'static str = "rheo_spine.typ";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +247,21 @@ mod tests {
             page.line_delta > 0,
             "need at least one injected line to test against"
         );
+    }
+
+    #[test]
+    fn bundle_text_differs_from_page_text() {
+        let tmp = project(&[("intro.typ", "= Intro\n")]);
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        let bundle = rheo.bundle();
+        assert!(!bundle.text.is_empty());
+        assert_ne!(bundle.text, rheo.synthesize("intro.typ").unwrap().text);
+    }
+
+    #[test]
+    fn bundle_path_is_rheo_spine() {
+        let tmp = project(&[("intro.typ", "= Intro\n")]);
+        let rheo = RheoProject::open(tmp.path()).unwrap();
+        assert_eq!(rheo.bundle().path, "rheo_spine.typ");
     }
 }
