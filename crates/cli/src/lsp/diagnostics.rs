@@ -124,6 +124,25 @@ impl ProjectChecker {
     }
 }
 
+/// A text whose byte offsets are read as LSP positions.
+pub struct Utf16Text<'a>(pub &'a str);
+
+impl Utf16Text<'_> {
+    /// The line and UTF-16 column of byte `offset`, clamped to the text and
+    /// floored to a character boundary.
+    pub fn position(&self, offset: usize) -> (u32, u32) {
+        let mut offset = offset.min(self.0.len());
+        while !self.0.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let text = &self.0[..offset];
+        let line_start = text.rfind('\n').map_or(0, |at| at + 1);
+        let line = text.matches('\n').count() as u32;
+        let column = text[line_start..].encode_utf16().count() as u32;
+        (line, column)
+    }
+}
+
 /// Converts a [`DiagnosticReport`] to LSP diagnostics by URI.
 struct RheoDiagnostics<'a> {
     root: &'a Path,
@@ -176,8 +195,8 @@ impl<'a> RheoDiagnostics<'a> {
     ) -> (String, (u32, u32, u32, u32), Option<&'f str>) {
         match span {
             Some((file, range)) if !file.generated && !file.name.starts_with('@') => {
-                let start = Self::position(file, range.start);
-                let end = Self::position(file, range.end);
+                let text = Utf16Text(&file.text);
+                let (start, end) = (text.position(range.start), text.position(range.end));
                 (self.uri(&file.name), (start.0, start.1, end.0, end.1), None)
             }
             Some((file, _)) => (self.request.trigger.clone(), Self::TOP, Some(&file.name)),
@@ -194,15 +213,6 @@ impl<'a> RheoDiagnostics<'a> {
             .get(&path)
             .cloned()
             .unwrap_or_else(|| format!("file://{}", path.display()))
-    }
-
-    /// The line and UTF-16 column of byte `offset` in `file`.
-    fn position(file: &SourceFile, offset: usize) -> (u32, u32) {
-        let text = &file.text[..offset.min(file.text.len())];
-        let line_start = text.rfind('\n').map_or(0, |at| at + 1);
-        let line = text.matches('\n').count() as u32;
-        let column = text[line_start..].encode_utf16().count() as u32;
-        (line, column)
     }
 
     fn lsp(severity: u8, message: String, (l0, c0, l1, c1): (u32, u32, u32, u32)) -> Value {
@@ -381,7 +391,8 @@ mod tests {
         assert_eq!(((uri, range), name), (top.clone(), Some("content/a.typ")));
         let (uri, range, name) = rheo.locate(None);
         assert_eq!(((uri, range), name), (top, None));
-        assert_eq!(RheoDiagnostics::position(&own, 99), (1, 1));
+        assert_eq!(Utf16Text(&own.text).position(99), (1, 1));
+        assert_eq!(Utf16Text("é\nb").position(1), (0, 0));
     }
 
     fn publish(uri: &str, diagnostics: Value) -> Value {

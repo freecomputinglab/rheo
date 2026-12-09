@@ -260,6 +260,17 @@ fn session() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    // With the index in, definition on `@intro` lands on the page that wrote it.
+    let definition = client.request(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 6}}),
+    );
+    assert_eq!(
+        definition["result"]["uri"],
+        file_uri(&root.join("content/intro.typ")),
+        "{definition}"
+    );
+
     client.notify(
         "textDocument/didSave",
         json!({"textDocument": {"uri": uri}}),

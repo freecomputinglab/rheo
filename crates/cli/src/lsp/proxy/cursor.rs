@@ -28,7 +28,6 @@ impl<'a> LabelCursor<'a> {
     /// on a `<name>` or `@name` reference, from the opening marker through the
     /// position just after the last name character. A bare marker yields `""`.
     /// Lexical on purpose: it never parses Typst, so it may over-match.
-    #[allow(dead_code)] // Read by hover and definition.
     pub fn label_at(&self, line: u32, character: u32) -> Option<String> {
         self.reference_at(line, character).map(|r| r.name)
     }

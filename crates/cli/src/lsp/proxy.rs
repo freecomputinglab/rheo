@@ -2,6 +2,7 @@
 
 mod completion;
 mod cursor;
+mod definition;
 mod documents;
 mod labels;
 mod positions;
@@ -13,6 +14,7 @@ use super::framing::Framing;
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
 use completion::LabelCompletion;
+use definition::LabelQuery;
 use documents::OpenDocuments;
 use positions::Translated;
 use reload::file_uri_path;
@@ -72,10 +74,16 @@ impl TinymistProxy {
         // The session outlives the pump so its project's support files are
         // removed only once the child is waited on.
         let editor_session = session.clone();
+        let answers = editor_out.clone();
         let stdin_pump = thread::spawn(move || -> io::Result<()> {
             while let Some(message) = Framing::read_message(&mut editor_in)? {
                 if message.get("method").and_then(Value::as_str) == Some("initialize") {
                     editor_session.lock().initialize(message.get("params"))?;
+                }
+                let answer = editor_session.lock().answer(&message);
+                if let Some(answer) = answer {
+                    answers.send(&answer)?;
+                    continue;
                 }
                 let rewritten = editor_session.lock().page_message(&message);
                 page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
@@ -230,6 +238,19 @@ impl EditorSession {
         });
         self.check_on_open_or_save(message, uri);
         rewritten
+    }
+
+    /// The proxy's own response to a definition or hover request on a label
+    /// rheo's index places, which then never reaches the page child.
+    fn answer(&self, message: &Value) -> Option<Value> {
+        let project = self.project.as_deref()?;
+        let id = message.get("id")?;
+        let query = LabelQuery::at(message, self.documents.text(Self::document_uri(message)?)?)?;
+        let labels = self.view.lock().labels();
+        let open: Vec<_> = self.documents.texts(project).collect();
+        let root = &project.build().project().root;
+        let result = query.reply(|name| labels.get(name)?.site.clone(), root, &open)?;
+        Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
 
     /// Remembers a completion request on a label reference in the open page
@@ -742,6 +763,43 @@ mod tests {
         assert_eq!(items[0]["textEdit"], edit(1));
         assert_eq!(out["result"]["isIncomplete"], true);
         assert!(session.completions.is_empty());
+    }
+
+    #[test]
+    fn definition_on_a_placed_label_is_answered_and_else_forwarded() {
+        let (_tmp, root) = project_dir();
+        std::fs::write(root.join("content/b.typ"), "= B <bee>\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let checked = session.checked.take().unwrap();
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        let uri = format!("file://{}", root.join("content/a.typ").display());
+        let mut open = did_open(&uri);
+        open["params"]["textDocument"]["text"] = json!("#link(<bee>)[x] and `@nope`.\n");
+        session.page_message(&open);
+        let done = checked.recv_timeout(std::time::Duration::from_secs(60));
+        session.view.lock().checked(done.expect("a check"));
+
+        let definition = |character| {
+            json!({"jsonrpc": "2.0", "id": 9, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": 0, "character": character}}})
+        };
+        let answer = session
+            .answer(&definition(8))
+            .expect("answered by the proxy");
+        assert_eq!(answer["id"], 9);
+        assert_eq!(
+            answer["result"]["uri"],
+            format!("file://{}", root.join("content/b.typ").display())
+        );
+        assert_eq!(
+            answer["result"]["range"]["start"],
+            json!({"line": 0, "character": 0})
+        );
+        assert!(
+            session.answer(&definition(23)).is_none(),
+            "no site: forwarded"
+        );
     }
 
     #[test]
