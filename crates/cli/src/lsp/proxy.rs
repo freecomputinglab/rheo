@@ -252,8 +252,8 @@ impl EditorSession {
     /// thread, so completion has labels before the first check lands. Preparing
     /// the session and parsing the pages is too slow for the pump on a large project.
     fn seed_labels(&self, project: &RheoProject) {
-        let build = project.build().clone();
         let root = project.root();
+        let vertebrae = project.vertebrae();
         let buffers: Buffers = self
             .documents
             .texts()
@@ -262,10 +262,13 @@ impl EditorSession {
         let view = self.view.clone();
         thread::spawn(move || {
             let started = Instant::now();
-            let Ok(session) = build.lsp_session("html", &buffers) else {
-                return;
-            };
-            let labels = LabelIndex::scanned(&root, session.pages(), &buffers);
+            let labels = LabelIndex::scanned(
+                &root,
+                vertebrae
+                    .iter()
+                    .map(|(page, handle)| (page.as_str(), handle.as_ref())),
+                &buffers,
+            );
             debug!(
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "scanned the project's labels"

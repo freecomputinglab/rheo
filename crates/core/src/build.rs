@@ -485,6 +485,16 @@ impl LspSession {
             .map(|v| v.rel_path.as_str())
     }
 
+    /// Each vertebra's project-relative path with its canonical handle, when
+    /// rheo emits that handle (not when an author's own label holds the name).
+    pub fn vertebrae(&self) -> impl Iterator<Item = (&str, Option<&Handle>)> {
+        self.prepared
+            .virtual_spine
+            .vertebrae
+            .iter()
+            .map(|v| (v.rel_path.as_str(), v.emit_handle.then_some(&v.handle)))
+    }
+
     /// Every file the language server writes for its own compiler: rheo's
     /// template modules under [`LSP_SUPPORT_DIR`], each as a project-relative
     /// path and its inline-mode text.

@@ -576,7 +576,7 @@ mod tests {
         let tmp = project(&[("a.typ", &format!("= A <{name}>\n"))]);
         LabelIndex::scanned(
             tmp.path(),
-            ["content/a.typ"],
+            [("content/a.typ", None)],
             &rheo_core::buffers::Buffers::default(),
         )
     }

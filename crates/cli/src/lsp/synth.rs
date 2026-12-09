@@ -15,6 +15,7 @@
 //! disk in the project while it is open.
 
 use rheo_core::project::ProjectConfig;
+use rheo_core::reticulate::handle::Handle;
 use rheo_core::{
     Buffers, Build, BuildOptions, FormatPlugin, LspPage, LspSession, Result, RheoError,
 };
@@ -75,6 +76,14 @@ impl RheoProject {
         };
         project.write_support_files()?;
         Ok(project)
+    }
+
+    /// Each vertebra's path and emitted handle, owned for another thread.
+    pub fn vertebrae(&self) -> Vec<(String, Option<Handle>)> {
+        self.session
+            .vertebrae()
+            .map(|(page, handle)| (page.to_string(), handle.cloned()))
+            .collect()
     }
 
     /// Writes the support files the session imports, leaving a file whose text

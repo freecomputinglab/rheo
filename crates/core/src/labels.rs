@@ -88,16 +88,32 @@ impl LabelIndex {
         index
     }
 
-    /// Index the label definitions found by parsing each of `pages` (paths
-    /// relative to `root`), buffered text first; no compile runs, so a label
-    /// only a compile mints is absent. An unreadable page is skipped.
+    /// Index each of `pages` (paths relative to `root`) with its canonical
+    /// handle label, when given, and the label definitions found by parsing
+    /// it, buffered text first; no compile runs, so a label only a compile
+    /// mints is absent. An unreadable page keeps its handle label only.
     pub fn scanned<'a>(
         root: &Path,
-        pages: impl IntoIterator<Item = &'a str>,
+        pages: impl IntoIterator<Item = (&'a str, Option<&'a Handle>)>,
         buffers: &Buffers,
     ) -> Self {
         let mut index = Self::default();
-        for page in pages {
+        for (page, handle) in pages {
+            if let Some(handle) = handle
+                && !index.by_name.contains_key(handle.as_str())
+            {
+                index
+                    .by_name
+                    .insert(handle.as_str().into(), index.labels.len());
+                index.labels.push(CompiledLabel {
+                    name: handle.as_str().into(),
+                    page: Some(handle.clone()),
+                    site: Some(LabelSite {
+                        file: page.into(),
+                        range: 0..0,
+                    }),
+                });
+            }
             let Ok(text) = buffers.read_to_string(&root.join(page)) else {
                 continue;
             };
@@ -245,12 +261,21 @@ mod tests {
         std::fs::write(tmp.path().join("b.typ"), "= B <a> <b>\n").unwrap();
         let index = LabelIndex::scanned(
             tmp.path(),
-            ["a.typ", "gone.typ", "b.typ"],
+            [
+                ("a.typ", Some(&Handle::new("ha"))),
+                ("gone.typ", Some(&Handle::new("gone"))),
+                ("b.typ", None),
+            ],
             &Buffers::default(),
         );
+        let gone = index.get("gone").unwrap();
+        assert_eq!(gone.page, Some(Handle::new("gone")));
+        assert_eq!(gone.site.as_ref().unwrap().range, 0..0);
+        assert!(index.get("b.typ").is_none());
+        assert!(index.get("ha").is_some());
         let a = index.get("a").unwrap().site.clone().unwrap();
         assert_eq!((a.file, a.range), (PathBuf::from("a.typ"), 4..7));
         assert!(index.get("b").is_some());
-        assert_eq!(index.iter().count(), 2);
+        assert_eq!(index.iter().count(), 4);
     }
 }
