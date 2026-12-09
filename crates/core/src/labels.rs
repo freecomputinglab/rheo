@@ -3,6 +3,8 @@
 //! package from a string the author passed in, or as one of rheo's own
 //! per-page handle anchors.
 
+use crate::buffers::Buffers;
+use crate::parser::LabelSites;
 use crate::reticulate::handle::Handle;
 use crate::reticulate::spine::Vertebra;
 use crate::util::constants::{RESERVED_LIGAMENT_LABEL_PREFIX, RESERVED_META_LABEL_PREFIX};
@@ -11,7 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use typst::introspection::Introspector as _;
-use typst::syntax::{LinkedNode, SyntaxKind, VirtualRoot, ast};
+use typst::syntax::{LinkedNode, Source, SyntaxKind, VirtualRoot, ast};
 
 /// A byte range in an authored, project-relative file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +84,37 @@ impl LabelIndex {
                 page: page.map(|v| v.handle.clone()),
                 site,
             });
+        }
+        index
+    }
+
+    /// Index the label definitions found by parsing each of `pages` (paths
+    /// relative to `root`), buffered text first; no compile runs, so a label
+    /// only a compile mints is absent. An unreadable page is skipped.
+    pub fn scanned<'a>(
+        root: &Path,
+        pages: impl IntoIterator<Item = &'a str>,
+        buffers: &Buffers,
+    ) -> Self {
+        let mut index = Self::default();
+        for page in pages {
+            let Ok(text) = buffers.read_to_string(&root.join(page)) else {
+                continue;
+            };
+            for def in LabelSites::from_source(&Source::detached(text)).definitions {
+                if Self::is_internal(&def.name) || index.by_name.contains_key(&def.name) {
+                    continue;
+                }
+                index.by_name.insert(def.name.clone(), index.labels.len());
+                index.labels.push(CompiledLabel {
+                    name: def.name,
+                    page: None,
+                    site: Some(LabelSite {
+                        file: page.into(),
+                        range: def.range,
+                    }),
+                });
+            }
         }
         index
     }
@@ -203,5 +236,21 @@ mod tests {
     fn author_string_tie_takes_the_first() {
         let src = "#a(\"x\") #b(\"x\")";
         assert_eq!(AuthorString::find("ns:x", src), Some(3..6));
+    }
+
+    #[test]
+    fn scanned_finds_labels_and_keeps_the_first_duplicate() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.typ"), "= A <a>\n").unwrap();
+        std::fs::write(tmp.path().join("b.typ"), "= B <a> <b>\n").unwrap();
+        let index = LabelIndex::scanned(
+            tmp.path(),
+            ["a.typ", "gone.typ", "b.typ"],
+            &Buffers::default(),
+        );
+        let a = index.get("a").unwrap().site.clone().unwrap();
+        assert_eq!((a.file, a.range), (PathBuf::from("a.typ"), 4..7));
+        assert!(index.get("b").is_some());
+        assert_eq!(index.iter().count(), 2);
     }
 }

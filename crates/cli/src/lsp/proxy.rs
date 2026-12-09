@@ -17,6 +17,8 @@ use definition::LabelQuery;
 use documents::OpenDocuments;
 use positions::Translated;
 use reload::{WatchedChanges, file_uri_path};
+use rheo_core::buffers::Buffers;
+use rheo_core::labels::LabelIndex;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -240,7 +242,36 @@ impl EditorSession {
             .project
             .as_ref()
             .map(|project| ProjectChecker::open(project.build().clone(), self.done.clone()));
+        if let Some(project) = &self.project {
+            self.seed_labels(project);
+        }
         Ok(notice)
+    }
+
+    /// Fills the view's labels from a syntax scan of every page on a spawned
+    /// thread, so completion has labels before the first check lands. Preparing
+    /// the session and parsing the pages is too slow for the pump on a large project.
+    fn seed_labels(&self, project: &RheoProject) {
+        let build = project.build().clone();
+        let root = project.root();
+        let buffers: Buffers = self
+            .documents
+            .texts()
+            .map(|(path, _, text)| (path, text.to_string()))
+            .collect();
+        let view = self.view.clone();
+        thread::spawn(move || {
+            let started = Instant::now();
+            let Ok(session) = build.lsp_session("html", &buffers) else {
+                return;
+            };
+            let labels = LabelIndex::scanned(&root, session.pages(), &buffers);
+            debug!(
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "scanned the project's labels"
+            );
+            view.lock().seed(labels);
+        });
     }
 
     /// Checks the project with the open pages' author texts when `message`
@@ -317,6 +348,7 @@ impl EditorSession {
                 info!("reloaded the rheo project after its pages changed");
                 let new = Box::new(new);
                 self.checker = Some(ProjectChecker::open(new.build().clone(), self.done.clone()));
+                self.seed_labels(&new);
                 let resent = self.documents.resend(&new);
                 self.project = Some(new);
                 let trigger = self

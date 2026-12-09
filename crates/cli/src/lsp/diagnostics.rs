@@ -354,6 +354,15 @@ impl ProjectView {
             .collect()
     }
 
+    /// Fills the labels from a syntax scan, only until a check has compiled;
+    /// never marks the project indexed, so the missing-label filter still
+    /// waits for a real compile.
+    pub fn seed(&mut self, labels: LabelIndex) {
+        if !self.indexed {
+            self.labels = Arc::new(labels);
+        }
+    }
+
     /// The labels of the latest check that compiled.
     pub fn labels(&self) -> Arc<LabelIndex> {
         self.labels.clone()
@@ -561,6 +570,36 @@ mod tests {
         assert!(!Arc::ptr_eq(&before, &replaced));
         view.checked(rheo(&[]));
         assert!(Arc::ptr_eq(&replaced, &view.labels()));
+    }
+
+    fn scanned(name: &str) -> LabelIndex {
+        let tmp = project(&[("a.typ", &format!("= A <{name}>\n"))]);
+        LabelIndex::scanned(
+            tmp.path(),
+            ["content/a.typ"],
+            &rheo_core::buffers::Buffers::default(),
+        )
+    }
+
+    #[test]
+    fn a_seed_fills_labels_but_the_filter_still_drops_every_missing_label() {
+        let mut view = ProjectView::default();
+        view.seed(scanned("top"));
+        assert!(view.labels().get("top").is_some());
+        let out = view.page_published(publish("u", json!([missing("top"), missing("tpo")])));
+        assert_eq!(out["params"]["diagnostics"], json!([]));
+    }
+
+    #[test]
+    fn a_seed_after_a_check_is_ignored() {
+        let mut view = ProjectView::default();
+        let tmp = project(&[("a.typ", "= A <real>\n")]);
+        let mut checked = rheo(&[]);
+        checked.labels = check(tmp.path(), &[]).labels;
+        view.checked(checked);
+        view.seed(scanned("top"));
+        assert!(view.labels().get("real").is_some());
+        assert!(view.labels().get("top").is_none());
     }
 
     fn missing(name: &str) -> Value {
