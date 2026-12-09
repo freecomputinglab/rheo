@@ -1,4 +1,4 @@
-//! JSON-RPC transport to and from the `tinymist` subprocess.
+//! JSON-RPC transport between the editor and two `tinymist` subprocesses.
 
 #[allow(dead_code)]
 mod cursor;
@@ -11,21 +11,132 @@ mod reload;
 
 use super::framing::Framing;
 use rheo_core::{Result, RheoError};
+use serde_json::{Value, json};
 use std::io::{self, Read, Write};
-use std::process::{Child, Command, Stdio};
-use std::thread;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use tempfile::TempDir;
 use tracing::debug;
 
-/// Owns the `tinymist` child process and pumps LSP messages between it and
-/// this process's own stdio, unchanged in both directions.
+/// Supervises the two `tinymist` children of the hybrid design
+/// (`docs/lsp/diagnostics-source.md`): one compiling the page being edited,
+/// one compiling the synthesized bundle root. The editor side stays single —
+/// one stdin read, one stdout written.
 pub struct TinymistProxy {
-    child: Child,
+    page: TinymistChild,
+    bundle: TinymistChild,
+    /// The bundle child's pinned main; always a real file under `shadow`.
+    bundle_main: PathBuf,
+    /// Dropped after both children are waited on, which removes every file
+    /// pinned or imported from it.
+    shadow: ShadowRoot,
 }
 
 impl TinymistProxy {
-    /// Spawns `tinymist lsp` with piped stdin, stdout and stderr.
+    /// Placeholder bundle root, pinned until a synthesized one replaces it.
+    const BUNDLE_MAIN: &'static str = "rheo_spine.typ";
+
+    /// Creates the shadow root and spawns both children.
     pub fn spawn() -> Result<Self> {
-        let child = Command::new("tinymist")
+        let shadow = ShadowRoot::create()?;
+        let bundle_main = shadow.write(Self::BUNDLE_MAIN, "")?;
+        let mut page = TinymistChild::spawn(Role::Page)?;
+        let bundle = TinymistChild::spawn(Role::Bundle).inspect_err(|_| page.kill())?;
+        Ok(Self {
+            page,
+            bundle,
+            bundle_main,
+            shadow,
+        })
+    }
+
+    /// Runs the proxy on this process's own stdio until both children exit.
+    pub fn run(self) -> Result<()> {
+        self.run_on(io::stdin(), io::stdout(), io::stderr())
+    }
+
+    /// Pumps `editor_in` to both children, the page child's stdout to
+    /// `editor_out`, and both children's stderr to `editor_err`, until both
+    /// children exit; then joins every thread.
+    fn run_on<I, O, E>(self, mut editor_in: I, editor_out: O, editor_err: E) -> Result<()>
+    where
+        I: Read + Send + 'static,
+        O: Write + Send + 'static,
+        E: Write + Send + 'static,
+    {
+        let Self {
+            page,
+            bundle,
+            bundle_main,
+            shadow,
+        } = self;
+        let editor_out = Shared::new(editor_out);
+        let editor_err = Shared::new(editor_err);
+        let (page, page_input) = page.start(&editor_out, &editor_err);
+        let (bundle, bundle_input) = bundle.start(&editor_out, &editor_err);
+
+        // Routing is a stub: every editor message reaches both children. The
+        // bundle child compiles the whole project (seconds on a large one), so
+        // a later change drives it on idle or save rather than per keystroke.
+        let stdin_pump = thread::spawn(move || -> io::Result<()> {
+            while let Some(message) = Framing::read_message(&mut editor_in)? {
+                page_input.send(&message)?;
+                bundle_input.send(&message)?;
+                // tinymist accepts commands only once initialized.
+                if message.get("method").and_then(Value::as_str) == Some("initialized") {
+                    bundle_input.pin_main(&bundle_main)?;
+                }
+            }
+            Ok(())
+        });
+
+        // Wait on both before surfacing either's failure, so neither outlives
+        // the proxy.
+        let page_done = page.finish();
+        let bundle_done = bundle.finish();
+        let pumped = stdin_pump
+            .join()
+            .expect("stdin pump thread panicked")
+            .map_err(|err| RheoError::io(err, "proxying LSP traffic"));
+        drop(shadow);
+        page_done?;
+        bundle_done?;
+        pumped
+    }
+}
+
+/// Which half of the two-child design a child serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    /// Compiles the page being edited; its diagnostics and replies are the
+    /// ones the editor sees.
+    Page,
+    /// Compiles the synthesized bundle root, the only place cross-page labels
+    /// exist. Nothing it says reaches the editor.
+    Bundle,
+}
+
+impl Role {
+    fn speaks_to_editor(self) -> bool {
+        self == Role::Page
+    }
+}
+
+/// One spawned `tinymist lsp` subprocess and its three pipes.
+struct TinymistChild {
+    role: Role,
+    process: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+    stderr: ChildStderr,
+}
+
+impl TinymistChild {
+    fn spawn(role: Role) -> Result<Self> {
+        let mut process = Command::new("tinymist")
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -35,81 +146,301 @@ impl TinymistProxy {
                 io::ErrorKind::NotFound => RheoError::ProjectConfig {
                     message: "`tinymist` was not found on PATH; `rheo lsp` proxies it".into(),
                 },
-                _ => RheoError::io(err, "spawning `tinymist lsp`"),
+                _ => RheoError::io(err, format!("spawning the {role:?} `tinymist lsp`")),
             })?;
-        debug!(pid = child.id(), "spawned tinymist");
-        Ok(Self { child })
+        debug!(pid = process.id(), ?role, "spawned tinymist");
+        let pipe = || io::Error::other("tinymist spawned without a piped stdio stream");
+        let io_err = |err| RheoError::io(err, "taking tinymist's pipes");
+        Ok(Self {
+            role,
+            stdin: process.stdin.take().ok_or_else(pipe).map_err(io_err)?,
+            stdout: process.stdout.take().ok_or_else(pipe).map_err(io_err)?,
+            stderr: process.stderr.take().ok_or_else(pipe).map_err(io_err)?,
+            process,
+        })
     }
 
-    /// Runs the proxy to completion: pumps editor stdin to the child, the
-    /// child's stdout back to editor stdout, and drains the child's stderr,
-    /// each on its own thread, until the child exits.
-    pub fn run(mut self) -> Result<()> {
-        let mut child_stdin = self
-            .child
-            .stdin
-            .take()
-            .expect("child spawned with piped stdin");
-        let mut child_stdout = self
-            .child
-            .stdout
-            .take()
-            .expect("child spawned with piped stdout");
-        let mut child_stderr = self
-            .child
-            .stderr
-            .take()
-            .expect("child spawned with piped stderr");
+    fn kill(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
 
-        let stdin_pump = thread::spawn(move || {
-            let mut editor_stdin = io::stdin().lock();
-            Self::pump(&mut editor_stdin, &mut child_stdin)
+    /// Starts this child's stdout pump and stderr drain, handing back the
+    /// running child and the sole owner of its stdin: once every clone of
+    /// that is dropped the child sees EOF, so an editor that vanishes
+    /// without `exit` still ends it.
+    fn start<O, E>(
+        self,
+        editor_out: &Shared<O>,
+        editor_err: &Shared<E>,
+    ) -> (RunningChild, ChildInput)
+    where
+        O: Write + Send + 'static,
+        E: Write + Send + 'static,
+    {
+        let Self {
+            role,
+            process,
+            stdin,
+            mut stdout,
+            mut stderr,
+        } = self;
+        let out = editor_out.clone();
+        let stdout_pump = thread::spawn(move || -> io::Result<()> {
+            while let Some(message) = Framing::read_message(&mut stdout)? {
+                if role.speaks_to_editor() && !ChildInput::is_own_reply(&message) {
+                    out.send(&message)?;
+                }
+            }
+            Ok(())
         });
-        let stdout_pump = thread::spawn(move || {
-            let mut editor_stdout = io::stdout().lock();
-            Self::pump(&mut child_stdout, &mut editor_stdout)
-        });
-        let stderr_drain = thread::spawn(move || {
-            let mut editor_stderr = io::stderr().lock();
-            io::copy(&mut child_stderr, &mut editor_stderr).map(|_| ())
-        });
+        let mut err = editor_err.clone();
+        let stderr_drain = thread::spawn(move || io::copy(&mut stderr, &mut err).map(|_| ()));
+        let running = RunningChild {
+            role,
+            process,
+            threads: [stdout_pump, stderr_drain],
+        };
+        let input = ChildInput {
+            stdin: Arc::new(Mutex::new(stdin)),
+            next_id: Arc::new(AtomicU64::new(0)),
+        };
+        (running, input)
+    }
+}
 
+/// A child whose output threads are running.
+struct RunningChild {
+    role: Role,
+    process: Child,
+    threads: [JoinHandle<io::Result<()>>; 2],
+}
+
+impl RunningChild {
+    /// Waits for the child, then joins its output threads, which end on their
+    /// own once its pipes close.
+    fn finish(mut self) -> Result<()> {
+        let role = self.role;
         let status = self
-            .child
+            .process
             .wait()
-            .map_err(|err| RheoError::io(err, "waiting for tinymist"))?;
-
-        // The child's own pipes are now closed, so each pump sees EOF on its
-        // read side and returns on its own; joining just surfaces I/O errors
-        // and guarantees this call does not return before they finish.
-        let io_ctx = |err| RheoError::io(err, "proxying LSP traffic");
-        stdin_pump
-            .join()
-            .expect("stdin pump thread panicked")
-            .map_err(io_ctx)?;
-        stdout_pump
-            .join()
-            .expect("stdout pump thread panicked")
-            .map_err(io_ctx)?;
-        stderr_drain
-            .join()
-            .expect("stderr drain thread panicked")
-            .map_err(io_ctx)?;
-
+            .map_err(|err| RheoError::io(err, format!("waiting for the {role:?} tinymist")))?;
+        debug!(?role, %status, "tinymist exited");
+        for thread in self.threads {
+            thread
+                .join()
+                .expect("tinymist output thread panicked")
+                .map_err(|err| RheoError::io(err, "proxying LSP traffic"))?;
+        }
         if !status.success() {
             return Err(RheoError::ProjectConfig {
-                message: format!("tinymist exited with {status}"),
+                message: format!("the {role:?} tinymist exited with {status}"),
             });
         }
         Ok(())
     }
+}
 
-    /// Forwards framed messages read from `from` to `to`, one at a time,
-    /// until `from` reaches a clean EOF between messages.
-    fn pump<R: Read, W: Write>(from: &mut R, to: &mut W) -> io::Result<()> {
-        while let Some(message) = Framing::read_message(from)? {
-            Framing::write_message(to, &message)?;
+/// A child's stdin, shared between the editor pump and requests the proxy
+/// makes on its own behalf.
+#[derive(Clone)]
+struct ChildInput {
+    stdin: Arc<Mutex<ChildStdin>>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl ChildInput {
+    /// Prefix of the string ids the proxy gives its own requests, so their
+    /// replies are never forwarded to an editor that did not ask.
+    const OWN_ID_PREFIX: &'static str = "rheo-lsp:";
+
+    fn send(&self, message: &Value) -> io::Result<()> {
+        let mut stdin = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        Framing::write_message(&mut *stdin, message)
+    }
+
+    /// Pins the child's entrypoint to `main`, which must exist on disk: an
+    /// overlay-only main (or import) in a failing compile sends tinymist into
+    /// a continuous recompile loop (`docs/lsp/spikes/tinymist-recompile-loop.md`).
+    fn pin_main(&self, main: &Path) -> io::Result<()> {
+        if !main.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("refusing to pin {}: not a file on disk", main.display()),
+            ));
         }
-        Ok(())
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "id": format!("{}{id}", Self::OWN_ID_PREFIX),
+            "method": "workspace/executeCommand",
+            "params": {"command": "tinymist.pinMain", "arguments": [main]},
+        }))
+    }
+
+    /// Whether `message` is a reply to one of the proxy's own requests.
+    fn is_own_reply(message: &Value) -> bool {
+        message.get("method").is_none()
+            && message
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(Self::OWN_ID_PREFIX))
+    }
+}
+
+/// A writer several threads share. [`Shared::send`] holds the lock for a
+/// whole framed message, so two children's output never interleaves inside
+/// one; plain [`Write`] locks per call, which is enough for log bytes.
+struct Shared<W>(Arc<Mutex<W>>);
+
+impl<W> Clone for Shared<W> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<W: Write> Shared<W> {
+    fn new(writer: W) -> Self {
+        Self(Arc::new(Mutex::new(writer)))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, W> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn send(&self, message: &Value) -> io::Result<()> {
+        Framing::write_message(&mut *self.lock(), message)
+    }
+}
+
+impl<W: Write> Write for Shared<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.lock().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.lock().flush()
+    }
+}
+
+/// A private directory holding every file the children are pointed at but
+/// that has no place in the author's tree: pinned mains, and anything rheo
+/// synthesizes for them to import. tinymist must see these on disk, not as
+/// overlays (see [`ChildInput::pin_main`]). Removed when dropped.
+struct ShadowRoot {
+    dir: TempDir,
+}
+
+impl ShadowRoot {
+    fn create() -> Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix("rheo-lsp-")
+            .tempdir()
+            .map_err(|err| RheoError::io(err, "creating the language server's shadow root"))?;
+        debug!(path = %dir.path().display(), "created shadow root");
+        Ok(Self { dir })
+    }
+
+    /// Writes `text` to `rel_path` under the root, creating parent
+    /// directories, and returns the absolute path.
+    fn write(&self, rel_path: &str, text: &str) -> Result<PathBuf> {
+        let path = self.dir.path().join(rel_path);
+        let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(ctx)?;
+        }
+        std::fs::write(&path, text).map_err(ctx)?;
+        Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tinymist_on_path() -> bool {
+        Command::new("tinymist").arg("--version").output().is_ok()
+    }
+
+    #[test]
+    fn supervises_two_children_and_answers_each_request_once() {
+        if !tinymist_on_path() {
+            eprintln!("skipping: `tinymist` is not on PATH");
+            return;
+        }
+        let proxy = TinymistProxy::spawn().expect("spawn proxy");
+        let pids = [proxy.page.process.id(), proxy.bundle.process.id()];
+        assert_ne!(pids[0], pids[1]);
+        let shadow = proxy.shadow.dir.path().to_path_buf();
+        assert!(proxy.bundle_main.is_file());
+
+        let (editor_in, mut to_proxy) = io::pipe().unwrap();
+        let (mut from_proxy, editor_out) = io::pipe().unwrap();
+        let (tx, incoming) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            while let Some(message) = Framing::read_message(&mut from_proxy).unwrap() {
+                tx.send(message).unwrap();
+            }
+        });
+        let proxy = thread::spawn(move || proxy.run_on(editor_in, editor_out, io::sink()));
+
+        let mut replies = Vec::new();
+        let mut request = |to: &mut io::PipeWriter, id: i64, method: &str, params: Value| {
+            let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            Framing::write_message(to, &message).unwrap();
+            loop {
+                let message = incoming
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("no reply to {method} within 10s"));
+                if message.get("method").is_none() {
+                    let done = message["id"] == json!(id);
+                    replies.push(message);
+                    if done {
+                        break;
+                    }
+                }
+            }
+        };
+        let init = json!({"processId": null, "rootUri": null, "capabilities": {}});
+        request(&mut to_proxy, 1, "initialize", init);
+        let initialized = json!({"jsonrpc": "2.0", "method": "initialized", "params": {}});
+        Framing::write_message(&mut to_proxy, &initialized).unwrap();
+        request(&mut to_proxy, 2, "shutdown", Value::Null);
+        let exit = json!({"jsonrpc": "2.0", "method": "exit"});
+        Framing::write_message(&mut to_proxy, &exit).unwrap();
+        drop(to_proxy);
+
+        proxy.join().unwrap().expect("proxy run");
+        for pid in pids {
+            assert!(
+                !Path::new(&format!("/proc/{pid}")).exists(),
+                "tinymist {pid} was not waited on"
+            );
+        }
+        assert!(!shadow.exists(), "shadow root outlived the proxy");
+
+        // Anything left over arrived after the shutdown reply.
+        replies.extend(incoming.iter().filter(|m| m.get("method").is_none()));
+        for id in [1, 2] {
+            let count = replies.iter().filter(|m| m["id"] == json!(id)).count();
+            assert_eq!(count, 1, "expected one reply to request {id}: {replies:?}");
+        }
+        assert!(
+            !replies.iter().any(ChildInput::is_own_reply),
+            "a reply to the proxy's own pin reached the editor: {replies:?}"
+        );
+    }
+
+    #[test]
+    fn own_replies_are_recognized() {
+        assert!(ChildInput::is_own_reply(
+            &json!({"jsonrpc": "2.0", "id": "rheo-lsp:0", "result": null})
+        ));
+        assert!(!ChildInput::is_own_reply(
+            &json!({"jsonrpc": "2.0", "id": 0, "result": null})
+        ));
+        assert!(!ChildInput::is_own_reply(
+            &json!({"jsonrpc": "2.0", "id": "rheo-lsp:0", "method": "window/showMessage"})
+        ));
     }
 }

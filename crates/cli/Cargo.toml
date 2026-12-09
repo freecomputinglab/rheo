@@ -56,6 +56,8 @@ toml_edit = { workspace = true }
 # Patterns
 glob = { workspace = true }
 
-[dev-dependencies]
+# Disk backing for the language server's pinned mains
 tempfile = { workspace = true }
+
+[dev-dependencies]
 toml = { workspace = true }
