@@ -4,6 +4,7 @@
 use super::positions::{LineMap, Mapped, PositionTranslator, Translated};
 use super::reload::file_uri_path;
 use crate::lsp::synth::{RheoProject, SynthesizedPage};
+use crate::lsp::uri::FileUri;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -57,7 +58,7 @@ impl OpenDocuments {
         self.open
             .iter()
             .find_map(|(uri, doc)| (doc.path == path).then(|| uri.clone()))
-            .unwrap_or_else(|| format!("file://{}", path.display()))
+            .unwrap_or_else(|| FileUri::from_path(path))
     }
 
     /// Takes the diagnostics of the page `params` publishes for that fall in

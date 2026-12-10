@@ -3,6 +3,7 @@
 
 use super::cursor::LabelCursor;
 use crate::lsp::diagnostics::Utf16Text;
+use crate::lsp::uri::FileUri;
 use rheo_core::labels::LabelSite;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ pub fn file_text(path: &Path, open: &[OpenFile]) -> Option<(String, String)> {
     Some(match open.iter().find(|(p, ..)| p == path) {
         Some((_, uri, text)) => (uri.to_string(), text.to_string()),
         None => (
-            format!("file://{}", path.display()),
+            FileUri::from_path(path),
             std::fs::read_to_string(path).ok()?,
         ),
     })

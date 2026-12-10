@@ -10,6 +10,7 @@ mod root;
 // The proxy rewrites documents through `synth` in a later change.
 #[allow(dead_code)]
 mod synth;
+pub(crate) mod uri;
 
 use rheo_core::Result;
 use root::ProjectRoot;

@@ -5,6 +5,7 @@
 //! sources cannot be forwarded separately: each would erase the other.
 
 use super::proxy::ReferenceIndex;
+use super::uri::FileUri;
 use rheo_core::diagnostics::report::{DiagnosticReport, Severity, SourceFile};
 use rheo_core::label_cache::CacheKey;
 use rheo_core::labels::LabelIndex;
@@ -191,7 +192,7 @@ pub(crate) fn lsp_diagnostics_by_uri(
     let request = CheckRequest {
         buffers: Buffers::default(),
         uris: HashMap::new(),
-        trigger: format!("file://{}", root.join("rheo.toml").display()),
+        trigger: FileUri::from_path(&root.join("rheo.toml")),
     };
     RheoDiagnostics::new(root, &request).convert(report)
 }
@@ -284,7 +285,7 @@ impl<'a> RheoDiagnostics<'a> {
             .uris
             .get(&path)
             .cloned()
-            .unwrap_or_else(|| format!("file://{}", path.display()))
+            .unwrap_or_else(|| FileUri::from_path(&path))
     }
 
     fn lsp(severity: u8, message: String, (l0, c0, l1, c1): (u32, u32, u32, u32)) -> Value {

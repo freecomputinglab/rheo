@@ -1,5 +1,6 @@
 //! Decides whether a watched-file change requires the rheo project to be reloaded.
 
+use crate::lsp::uri::FileUri;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -47,19 +48,7 @@ impl<'a> WatchedChanges<'a> {
 
 /// The filesystem path of a `file://` URI, percent-decoded.
 pub(super) fn file_uri_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let mut bytes = Vec::with_capacity(rest.len());
-    let mut it = rest.bytes();
-    while let Some(b) = it.next() {
-        if b == b'%' {
-            let hi = (it.next()? as char).to_digit(16)?;
-            let lo = (it.next()? as char).to_digit(16)?;
-            bytes.push((hi * 16 + lo) as u8);
-        } else {
-            bytes.push(b);
-        }
-    }
-    Some(PathBuf::from(String::from_utf8(bytes).ok()?))
+    FileUri::to_path(uri)
 }
 
 #[cfg(test)]
