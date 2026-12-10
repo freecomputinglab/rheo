@@ -1,4 +1,4 @@
-version = "0.6.0"
+version = "0.6.4"
 content_dir = "pages"
 
 [[html.assets]]

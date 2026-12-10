@@ -7,7 +7,7 @@ echo "Timestamp: $(date)"
 
 # Setup paths
 REPO_DIR="$(pwd)"
-RHEO_VERSION="v0.6.3"
+RHEO_VERSION="v0.6.4"
 RHEO_CACHE="$REPO_DIR/.rheo-binary/$RHEO_VERSION"
 RHEO_BIN="$RHEO_CACHE/rheo"
 

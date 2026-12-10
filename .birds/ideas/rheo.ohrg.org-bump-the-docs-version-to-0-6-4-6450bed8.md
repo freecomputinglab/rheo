@@ -6,7 +6,8 @@ priority: 3
 labels:
 - docs-version-bump
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:53+01:00
 ---
 Touches: site/pages/index.typ, site/rheo.toml, site/build.sh
 
