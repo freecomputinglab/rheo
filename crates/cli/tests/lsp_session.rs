@@ -447,3 +447,58 @@ fn tinymist_resolves_a_repo_backed_package() {
     let status = client.shutdown();
     assert!(status.success(), "rheo exited with {status}");
 }
+
+/// The project's `[inputs]` reach tinymist, so a page reading `sys.inputs`
+/// compiles there as it does in a build.
+#[test]
+fn tinymist_receives_project_inputs() {
+    if Command::new("tinymist").arg("--version").output().is_err() {
+        eprintln!("skipping: `tinymist` is not on PATH");
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("project");
+    std::fs::create_dir_all(root.join("content")).expect("create content");
+    std::fs::write(
+        root.join("rheo.toml"),
+        format!(
+            "version = \"{}\"\n\n[inputs]\ngreeting = \"hi\"\n",
+            env!("CARGO_PKG_VERSION"),
+        ),
+    )
+    .expect("write rheo.toml");
+    let file = root.join("content/a.typ");
+    // Fires on purpose, so the diagnostic text proves the value arrived.
+    let text = "= A\n#assert(sys.inputs.at(\"greeting\", default: none) == \"nope\", message: \"greeting is \" + repr(sys.inputs.at(\"greeting\", default: none)))\n";
+    std::fs::write(&file, text).expect("write page");
+    let uri = file_uri(&file);
+
+    let mut client = Client::spawn(&root);
+    client.request(
+        "initialize",
+        json!({"processId": null, "rootUri": file_uri(&root), "capabilities": {}}),
+    );
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "typst", "version": 1, "text": text}}),
+    );
+
+    let tinymist = |ds: &[Value]| -> Vec<String> {
+        ds.iter()
+            .filter(|d| d["source"] == "typst")
+            .filter_map(|d| d["message"].as_str().map(str::to_string))
+            .collect()
+    };
+    client.await_diagnostics(&uri, |ds| {
+        tinymist(ds).iter().any(|m| m.contains("greeting is"))
+    });
+    let messages = tinymist(&client.diagnostics_for(&uri));
+    assert!(
+        messages.iter().any(|m| m.contains("greeting is \"hi\"")),
+        "tinymist did not receive the input: {messages:?}"
+    );
+
+    let status = client.shutdown();
+    assert!(status.success(), "rheo exited with {status}");
+}

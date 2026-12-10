@@ -1,4 +1,6 @@
 //! JSON-RPC transport between the editor and a `tinymist` subprocess.
+//!
+//! Known limitation: the project's `[inputs]` reach tinymist once, in its `initialize`, so an edit to `rheo.toml`'s `[inputs]` needs a restart.
 
 mod completion;
 mod cursor;
@@ -603,6 +605,7 @@ impl EditorSession {
             self.initialize_id = message.get("id").map(Value::to_string);
             let mut message = Self::utf16_initialize(message);
             Self::add_package_path(&mut message, &project.package_path());
+            Self::add_inputs(&mut message, &project.build().project().config.inputs);
             return Some(message);
         }
         let uri = Self::document_uri(message);
@@ -800,6 +803,36 @@ impl EditorSession {
             }
             _ => {
                 options.insert("typstExtraArgs".into(), Value::Array(ours.into()));
+            }
+        }
+    }
+
+    /// Appends one `--input KEY=VALUE` pair per entry of the project's
+    /// `[inputs]`, sorted by key, to `typstExtraArgs`, so pages that read
+    /// `sys.inputs` compile in tinymist as in a build.
+    fn add_inputs(message: &mut Value, inputs: &HashMap<String, String>) {
+        if inputs.is_empty() {
+            return;
+        }
+        let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let options = params.entry("initializationOptions").or_insert(Value::Null);
+        if !options.is_object() {
+            *options = json!({});
+        }
+        let Some(options) = options.as_object_mut() else {
+            return;
+        };
+        let mut keys: Vec<_> = inputs.keys().collect();
+        keys.sort();
+        let ours = keys
+            .into_iter()
+            .flat_map(|k| [json!("--input"), json!(format!("{k}={}", inputs[k]))]);
+        match options.get_mut("typstExtraArgs") {
+            Some(Value::Array(theirs)) => theirs.extend(ours),
+            _ => {
+                options.insert("typstExtraArgs".into(), Value::Array(ours.collect()));
             }
         }
     }
@@ -1533,6 +1566,36 @@ mod tests {
         expected.extend(version_args());
         assert_eq!(options["typstExtraArgs"], json!(expected));
         assert_eq!(request["params"]["rootUri"], Value::Null);
+    }
+
+    #[test]
+    fn add_inputs_appends_sorted_pairs_and_keeps_prior_args() {
+        let inputs: HashMap<String, String> = [("theme", "dark"), ("cycle", "26-27")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let mut bare = initialize(Value::Null);
+        EditorSession::add_inputs(&mut bare, &inputs);
+        assert_eq!(
+            bare["params"]["initializationOptions"]["typstExtraArgs"],
+            json!(["--input", "cycle=26-27", "--input", "theme=dark"])
+        );
+        let mut with = initialize(json!({"typstExtraArgs": ["--root", "/x"]}));
+        EditorSession::add_inputs(&mut with, &inputs);
+        assert_eq!(
+            with["params"]["initializationOptions"]["typstExtraArgs"],
+            json!([
+                "--root",
+                "/x",
+                "--input",
+                "cycle=26-27",
+                "--input",
+                "theme=dark"
+            ])
+        );
+        let mut empty = initialize(Value::Null);
+        EditorSession::add_inputs(&mut empty, &HashMap::new());
+        assert_eq!(empty, initialize(Value::Null));
     }
 
     fn watched(path: &Path, kind: u64) -> Value {
