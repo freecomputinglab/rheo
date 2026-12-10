@@ -47,11 +47,38 @@ The file remains reachable via its escape form.
 = Chapter Introduction <chapters:intro>  // user-authored; Rheo skips auto-injection
 
 // elsewhere
-#link(<chapters:intro>)[...]    // resolves to the user label
+#link(<chapters:intro>)[...]    // goes to the chapters/intro page
 #link(<chapters:intro.typ>)[...] // escape form also works
 ```
 
+In HTML and EPUB, a link to a label that names a page's handle always goes to that page.
+This holds even when an element elsewhere in the project carries a label with the same name.
+Before 0.6.0, whichever came first in the bundle won, which could silently produce broken links.
+If you want a label of your own with that name, rename it.
+
 If any source file defines a label that matches the escape form of another file (e.g. `<chapters:intro.typ>`), Rheo aborts the build with an error naming the offending file and label.
+
+== Linking to pages made in marrow
+
+A page minted from a `.marrow.typ` file with Typst's `document(...)` has no Typst label.
+Typst attaches labels syntactically, so `#link(label("ideas:" + slug))` fails with "label does not exist" before Rheo can act.
+To link to a page made in #link(<marrow>)[marrow], write the destination as a string with the reserved `rheo-page:` scheme:
+
+```typ
+#link("rheo-page:ideas:my-note")[My note]
+```
+
+Rheo rewrites the link to the correct relative href for whichever page it ends up on, as it does for `#link(<handle>)`.
+The rewrite happens per page, so one piece of content reused on pages at different depths still gets correct links everywhere.
+
+Rheo does not check that the target exists.
+A `rheo-page:` link to a page nothing mints silently produces a dead link.
+
+This applies to HTML and EPUB.
+Marrow does not run for the combined PDF, so there is nothing to link to there.
+
+A package that uses `rheo-page:` links should declare `[tool.rheo] min_version = "0.6.0"` in its `typst.toml`.
+An older Rheo passes the string through, and the page ships a literal `href="rheo-page:..."`.
 
 == Migrating from older Rheo versions
 
