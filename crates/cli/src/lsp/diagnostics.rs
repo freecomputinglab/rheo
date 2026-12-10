@@ -172,6 +172,20 @@ fn persist_labels(build: &Build, labels: &LabelIndex, buffers: &Buffers) {
     }
 }
 
+/// `report` as LSP diagnostics by `file://` URI, for a watch with no editor:
+/// a diagnostic without a position lands on `<root>/rheo.toml`.
+pub(crate) fn lsp_diagnostics_by_uri(
+    root: &Path,
+    report: &DiagnosticReport,
+) -> BTreeMap<String, Vec<Value>> {
+    let request = CheckRequest {
+        buffers: Buffers::default(),
+        uris: HashMap::new(),
+        trigger: format!("file://{}", root.join("rheo.toml").display()),
+    };
+    RheoDiagnostics::new(root, &request).convert(report)
+}
+
 /// A text whose byte offsets are read as LSP positions.
 pub struct Utf16Text<'a>(pub &'a str);
 
@@ -564,6 +578,25 @@ mod tests {
         assert_eq!(((uri, range), name), (top, None));
         assert_eq!(Utf16Text(&own.text).position(99), (1, 1));
         assert_eq!(Utf16Text("é\nb").position(1), (0, 0));
+    }
+
+    #[test]
+    fn a_report_is_keyed_by_file_uri() {
+        let tmp = project(&[("a.typ", "= A\n#nope\n")]);
+        let build = RheoProject::open(tmp.path()).unwrap().build().clone();
+        let (report, _) = build
+            .check_in(&mut CheckSession::default(), &Buffers::default())
+            .unwrap();
+        let root = tmp.path();
+        let by_uri = lsp_diagnostics_by_uri(root, &report);
+        let uri = format!("file://{}", root.join("content/a.typ").display());
+        assert_eq!(by_uri[&uri][0]["range"]["start"]["line"], 1, "{by_uri:?}");
+    }
+
+    #[test]
+    fn an_empty_report_has_no_diagnostics() {
+        let report = DiagnosticReport::default();
+        assert!(lsp_diagnostics_by_uri(Path::new("/p"), &report).is_empty());
     }
 
     fn publish(uri: &str, diagnostics: Value) -> Value {

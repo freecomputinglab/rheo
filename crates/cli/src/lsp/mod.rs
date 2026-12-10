@@ -2,7 +2,7 @@
 //! `tinymist lsp` child over stdio. stdout carries protocol messages only;
 //! logging goes to stderr.
 
-mod diagnostics;
+pub(crate) mod diagnostics;
 mod framing;
 mod proxy;
 mod root;

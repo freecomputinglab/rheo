@@ -10,6 +10,8 @@ use rheo_core::{FormatPlugin, ReloadKind, Result, RheoError, ServerHandle};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tracing::{debug, info, warn};
 
 // Re-export logging functionality
@@ -776,6 +778,104 @@ fn build_finished(initial: bool, kind: BuildKind, ms: u128, result: Result<()>) 
     }
 }
 
+/// Keeps a `watch.json` heartbeat beating for as long as it lives, so a
+/// language server can tell a live watch from a dead one. Dropping it stops
+/// the beat and removes the marker; a crash leaves a marker that goes stale.
+struct WatchHeartbeat {
+    dir: Arc<Mutex<Option<PathBuf>>>,
+    stop: Arc<AtomicBool>,
+    beat: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WatchHeartbeat {
+    fn start(dir: Option<PathBuf>) -> Self {
+        let dir = Arc::new(Mutex::new(dir));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (beat_dir, beat_stop) = (Arc::clone(&dir), Arc::clone(&stop));
+        let beat = std::thread::spawn(move || {
+            let slice = std::time::Duration::from_millis(100);
+            while !beat_stop.load(Ordering::Relaxed) {
+                let current = beat_dir.lock().ok().and_then(|d| d.clone());
+                if let Some(current) = current
+                    && let Err(err) = rheo_core::check_files::WatchMarker::write(&current)
+                {
+                    debug!(%err, "could not write the watch marker");
+                }
+                let mut waited = std::time::Duration::ZERO;
+                while waited < rheo_core::check_files::HEARTBEAT
+                    && !beat_stop.load(Ordering::Relaxed)
+                {
+                    std::thread::sleep(slice);
+                    waited += slice;
+                }
+            }
+        });
+        Self {
+            dir,
+            stop,
+            beat: Some(beat),
+        }
+    }
+
+    /// Moves the marker to `dir` (a config reload can change the build dir).
+    fn retarget(&self, dir: Option<PathBuf>) {
+        if let Ok(mut current) = self.dir.lock()
+            && *current != dir
+        {
+            if let Some(old) = current.as_ref() {
+                rheo_core::check_files::WatchMarker::remove(old);
+            }
+            *current = dir;
+        }
+    }
+}
+
+impl Drop for WatchHeartbeat {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(beat) = self.beat.take() {
+            let _ = beat.join();
+        }
+        if let Ok(current) = self.dir.lock()
+            && let Some(dir) = current.as_ref()
+        {
+            rheo_core::check_files::WatchMarker::remove(dir);
+        }
+    }
+}
+
+/// Checks the project the way the language server does and writes its labels
+/// and diagnostics under `.rheo-check/`, for the language server to load. A
+/// failure only warns: the watch never stops for it.
+fn write_check_results(build: &Build, session: &mut rheo_core::CheckSession) {
+    let started = std::time::Instant::now();
+    let Some(dir) = rheo_core::check_files::check_dir(build.project()) else {
+        return;
+    };
+    let buffers = rheo_core::Buffers::default();
+    let (report, labels) = match build.check_in(session, &buffers) {
+        Ok(checked) => checked,
+        Err(err) => {
+            warn!(%err, "could not check the project for the language server");
+            return;
+        }
+    };
+    if !report.has_errors()
+        && let Some(key) = rheo_core::label_cache::CacheKey::for_project(build.project(), &buffers)
+        && let Err(err) = key.write(&labels, &buffers)
+    {
+        warn!(%err, "could not write the label index");
+    }
+    let by_uri = lsp::diagnostics::lsp_diagnostics_by_uri(&build.project().root, &report);
+    if let Err(err) = rheo_core::check_files::write_diagnostics(&dir, &by_uri) {
+        warn!(%err, "could not write the check diagnostics");
+    }
+    info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "wrote check results for the language server"
+    );
+}
+
 fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()> {
     let args = BuildArgs::from_matches(sub, &plugins)?;
     let open = sub.get_flag(arg::OPEN);
@@ -808,6 +908,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
         warn!(error = %e, "initial compilation failed");
     }
     let mut initial_ms = initial_start.elapsed().as_millis();
+
+    let heartbeat = WatchHeartbeat::start(rheo_core::check_files::check_dir(build.project()));
+    let mut check_session = rheo_core::CheckSession::default();
 
     // Open outputs if --open requested; resolve at most one server handle for
     // live reload (only the HTML plugin ever returns OpenHandle::Server).
@@ -842,6 +945,7 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
         initial_ms,
         initial_result,
     ));
+    write_check_results(&build, &mut check_session);
 
     let build_dir_canonical = build
         .output_config()
@@ -850,6 +954,8 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
         .unwrap_or_else(|_| build.output_config().base.clone());
 
     let on_event = move |event| {
+        // Owned by the handler so it lives exactly as long as the watch.
+        let heartbeat = &heartbeat;
         let mut refreshed = None;
         match event {
             WatchEvent::FilesChanged { assets, paths } => {
@@ -902,10 +1008,12 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     start.elapsed().as_millis(),
                     result,
                 ));
+                write_check_results(&build, &mut check_session);
             }
             WatchEvent::ConfigChanged => {
                 info!("config changed, reloading");
                 let start = std::time::Instant::now();
+                let mut reloaded = false;
                 let result = match prepare_build(
                     &args.path,
                     args.config.as_deref(),
@@ -914,6 +1022,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                 ) {
                     Ok(new_build) => {
                         build = new_build;
+                        reloaded = true;
+                        heartbeat.retarget(rheo_core::check_files::check_dir(build.project()));
+                        check_session = rheo_core::CheckSession::default();
                         refreshed = Some(build.watch_asset_spec());
                         let result = compile_and_report(&build).map(|_| ());
                         if result.is_ok()
@@ -938,6 +1049,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     start.elapsed().as_millis(),
                     result,
                 ));
+                if reloaded {
+                    write_check_results(&build, &mut check_session);
+                }
             }
         }
         // AFTER the rebuild, not before, and for both arms — this is the
@@ -1025,6 +1139,27 @@ fn run_migrate(sub: &ArgMatches) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_check_results_leaves_labels_and_diagnostics_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "version = \"{}\"\ncontent_dir = \"content\"\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        fs::write(tmp.path().join("rheo.toml"), toml).unwrap();
+        fs::create_dir_all(tmp.path().join("content")).unwrap();
+        fs::write(tmp.path().join("content/a.typ"), "= A <top>\n").unwrap();
+        let options = BuildOptions {
+            formats: vec!["html".to_string()],
+            ..Default::default()
+        };
+        let build = prepare_build(tmp.path(), None, options, all_plugins()).unwrap();
+        write_check_results(&build, &mut rheo_core::CheckSession::default());
+        let dir = tmp.path().join("build/.rheo-check");
+        assert!(dir.join("labels.json").is_file());
+        assert!(dir.join("diagnostics.json").is_file());
+    }
 
     /// Builds just enough of a `Command` to exercise `parse_inputs` without
     /// the rest of `compile`/`watch`'s flag set.
