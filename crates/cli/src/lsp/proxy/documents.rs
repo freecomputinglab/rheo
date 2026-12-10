@@ -103,7 +103,6 @@ impl OpenDocuments {
     }
 
     /// The synthesized page last sent for `uri`.
-    #[cfg(test)]
     pub fn page(&self, uri: &str) -> Option<&SynthesizedPage> {
         self.open.get(uri).map(|doc| &doc.page)
     }

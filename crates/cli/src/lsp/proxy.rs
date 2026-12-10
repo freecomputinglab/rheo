@@ -7,6 +7,7 @@ mod documents;
 mod labels;
 mod positions;
 mod reload;
+mod semantic_tokens;
 
 use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
 use super::framing::{Frame, Framing};
@@ -181,6 +182,10 @@ struct EditorSession {
     /// `params.textDocument.uri` of each pending editor request, keyed by its
     /// serialized id: a response names no document of its own.
     requests: HashMap<String, String>,
+    /// Pending semantic-token requests, by serialized id: `true` for `full/delta`.
+    semantic_tokens: HashMap<String, bool>,
+    /// The serialized id of the editor's `initialize` request.
+    initialize_id: Option<String>,
     /// Pending completion requests on a label reference, by serialized id.
     completions: HashMap<String, LabelCompletion>,
     /// Checks the project on open and save; opened with `project`.
@@ -203,6 +208,8 @@ impl EditorSession {
             project: None,
             documents: OpenDocuments::default(),
             requests: HashMap::new(),
+            semantic_tokens: HashMap::new(),
+            initialize_id: None,
             completions: HashMap::new(),
             checker: None,
             dynamic_watch: false,
@@ -396,11 +403,20 @@ impl EditorSession {
         self.remember_label_completion(message, Self::document_uri(message));
         let project = self.project.as_deref()?;
         if message.get("method").and_then(Value::as_str) == Some("initialize") {
+            self.initialize_id = message.get("id").map(Value::to_string);
             return Some(Self::utf16_initialize(message));
         }
         let uri = Self::document_uri(message);
         if let (Some(id), Some(_), Some(uri)) = (message.get("id"), message.get("method"), uri) {
             self.requests.insert(id.to_string(), uri.to_string());
+            let delta = match message.get("method").and_then(Value::as_str) {
+                Some("textDocument/semanticTokens/full") => Some(false),
+                Some("textDocument/semanticTokens/full/delta") => Some(true),
+                _ => None,
+            };
+            if let Some(delta) = delta {
+                self.semantic_tokens.insert(id.to_string(), delta);
+            }
         }
         let rewritten = self.documents.rewrite(project, message).or_else(|| {
             let mut message = message.clone();
@@ -455,8 +471,28 @@ impl EditorSession {
         if message.get("method").is_none() {
             let id = message.get("id").map(Value::to_string);
             let uri = id.as_ref().and_then(|id| self.requests.remove(id));
+            let tokens = id.as_ref().and_then(|id| self.semantic_tokens.remove(id));
+            let is_initialize = id.is_some() && id == self.initialize_id;
             let completion = id.and_then(|id| self.completions.remove(&id));
             if let Some(result) = message.get_mut("result") {
+                if is_initialize {
+                    // Plain `full` tells the editor never to ask for deltas,
+                    // whose offsets would index the unmapped array.
+                    if let Some(full) = result
+                        .pointer_mut("/capabilities/semanticTokensProvider/full")
+                        .filter(|full| full.is_object())
+                    {
+                        *full = Value::Bool(true);
+                    }
+                }
+                match tokens {
+                    Some(true) => *result = Value::Null,
+                    Some(false) => self.semantic_tokens_to_author(result, uri.as_deref()),
+                    None => {}
+                }
+                if tokens.is_some() {
+                    return Some(message);
+                }
                 if self.documents.to_author(result, uri.as_deref()) == Translated::Unmappable {
                     *result = Value::Null;
                 }
@@ -501,6 +537,24 @@ impl EditorSession {
 
     /// `initialize` without the editor's offered position encodings, so
     /// tinymist settles on UTF-16, the encoding rheo applies edits in.
+    /// Moves `result.data` of a `semanticTokens/full` reply onto author lines.
+    fn semantic_tokens_to_author(&self, result: &mut Value, uri: Option<&str>) {
+        let Some(page) = uri.and_then(|uri| self.documents.page(uri)) else {
+            return;
+        };
+        let Some(data) = result.get_mut("data") else {
+            return;
+        };
+        let Some(tokens) = data
+            .as_array()
+            .and_then(|a| a.iter().map(Value::as_u64).collect::<Option<Vec<_>>>())
+        else {
+            return;
+        };
+        let moved = semantic_tokens::to_author(&tokens, |l| page.synth_line_to_author(l));
+        *data = json!(moved);
+    }
+
     fn utf16_initialize(message: &Value) -> Value {
         let mut message = message.clone();
         if let Some(general) = message
@@ -938,6 +992,38 @@ mod tests {
         let out = session.editor_message(reply).unwrap();
         assert_eq!(out["result"]["range"], diagnostic(0)["range"]);
         assert!(session.requests.is_empty());
+    }
+
+    #[test]
+    fn semantic_tokens_come_back_on_author_lines_without_injected_ones() {
+        let (_tmp, mut session, uri, delta) = open_page();
+        let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "= A\nb\nc\nd"}]}});
+        session.page_message(&change);
+        let request = json!({"jsonrpc": "2.0", "id": 9, "method": "textDocument/semanticTokens/full",
+            "params": {"textDocument": {"uri": uri}}});
+        session.page_message(&request).unwrap();
+        // One token on an injected line, one two lines into the body.
+        let reply = json!({"jsonrpc": "2.0", "id": 9, "result": {"resultId": "r",
+            "data": [delta - 1, 1, 2, 3, 0, 3, 4, 5, 6, 0]}});
+        let out = session.editor_message(reply).unwrap();
+        assert_eq!(out["result"]["data"], json!([2, 4, 5, 6, 0]));
+        assert_eq!(out["result"]["resultId"], "r");
+        assert!(session.semantic_tokens.is_empty());
+    }
+
+    #[test]
+    fn initialize_offers_plain_full_semantic_tokens() {
+        let (_tmp, mut session, _uri, _delta) = open_page();
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}});
+        session.page_message(&init).unwrap();
+        let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {
+            "semanticTokensProvider": {"full": {"delta": true}, "legend": {}}}}});
+        let out = session.editor_message(reply).unwrap();
+        let provider = &out["result"]["capabilities"]["semanticTokensProvider"];
+        assert_eq!(provider["full"], true);
+        assert_eq!(provider["legend"], json!({}));
     }
 
     #[test]
