@@ -7,11 +7,10 @@ priority: 2
 labels:
 - tangled-migration-pages-deploy-check
 - human
-deps: []
+deps:
+- blocked-by:rheo.ohrg.org-bump-the-docs-version-to-0-6-4-6450bed8
 closed: false
 ---
-> Moved from the tangled_migration tracker (`/home/lox/box/tangled_migration`) on 2026-12-10.
-
 **Human bird.** Needs the Cloudflare dashboard.
 
 ## Problem
@@ -24,8 +23,9 @@ site is identical whichever repo built it, so it proves nothing.
 
 ## Method
 
-1. Land a real `site/` change. Ready-made: rheo's own bird 64 "Bump the docs version to 0.6.4" (run `bd` from
-   `/home/lox/code/_tangled/rheo`), which changes the `version = "0.4.0"` the home page tells readers to write.
+1. Land a real `site/` change. Ready-made: the bird "Bump the docs version to 0.6.4"
+   (`rheo.ohrg.org-bump-the-docs-version-to-0-6-4-6450bed8`, in this same tracker and a blocker of this bird, so it
+   has landed before you start), which changes the `version = "0.4.0"` the home page tells readers to write.
 2. Push rheo's `main`. Check the mirror ran (`mirror.yml` green) and GitHub's `main` carries the change.
 3. Cloudflare → Workers & Pages → `rheo-ohrg-org` → Deployments: a new production deployment from
    `freecomputinglab/rheo`, root `site`, for that commit.

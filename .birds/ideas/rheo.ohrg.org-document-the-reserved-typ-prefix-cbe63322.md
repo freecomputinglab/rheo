@@ -8,28 +8,30 @@ labels:
 deps: []
 closed: false
 ---
-Filed in the old rheo.ohrg.org repo; its paths are now under `site/` in rheo.
-
-Touches: pages/rheotoml.typ, pages/head-control.typ
+Touches: site/pages/rheotoml.typ, site/pages/head-control.typ
 
 The site documents rheo's reserved OUTPUT prefix and says nothing about its
 reserved INPUT prefix, which silently shadows a project's own files.
 
 ## What you are working in
 
-`/home/lox/code/_fcl/rheo.ohrg.org` is the user-facing documentation site for
-`rheo`, a Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in
-Typst and built with rheo. Pages live in `pages/` (`content_dir = "pages"`).
+The docs site lives at `site/` in the rheo repository, and the flight root is
+the rheo repository. It is the user-facing documentation site for `rheo`, a
+Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in Typst and built
+with rheo. Pages live in `site/pages/` (`content_dir = "pages"`).
 
-Build from the repo root with a locally-built rheo from the sibling checkout
-`/home/lox/code/_fcl/rheo`:
+Every `pages/...`, `rheo.toml` and `build/...` path in this bird is relative to
+`site/`, and so is every `rg` command, so run them from `site/`. Paths starting
+`crates/`, `docs/` or `changelog.md` are at the repo root.
 
-    rheo compile .
+Build with the engine from this same repo:
 
-Output lands in `build/html/`. **Do NOT run `build.sh`** — CI only, pinned
-release binary, does not reflect local engine changes. No Justfile, no test or
-lint step; the whole "when done" criterion is that `rheo compile .` builds
-clean.
+    cd site && cargo run -q --manifest-path ../Cargo.toml -- compile .
+
+Output lands in `site/build/html/`. **Do NOT run `site/build.sh`** -- it is the
+CI build only (a pinned release binary), and does not reflect local engine
+changes. There is no test or lint step; the "when done" criterion is that the
+compile above exits 0 with no new errors.
 
 Every page opens with a two-line header (`#import "index.typ": ...` then
 `#show: sidebar-site.with(current: "<id>")`). Leave those lines alone on both
@@ -119,8 +121,7 @@ project-layout fact with no connection to head control. A reader looking for
 
 ## NON-GOALS
 
-- Do NOT edit anything in `/home/lox/code/_fcl/rheo` or
-  `/home/lox/code/_fcl/rheo-tests`.
+- Do NOT edit anything outside `site/`.
 - Do NOT propose or document a `rheo.toml` key to relocate either reserved
   path. None exists, and inventing one in the docs would be a promise the
   engine does not keep.
@@ -139,14 +140,13 @@ project-layout fact with no connection to head control. A reader looking for
 
 ## VERIFY, all five
 
-1. `rheo compile .` from the repo root completes with no error and no new
-   warning.
+1. The compile command above exits 0 with no error and no new warning.
 2. `rg -n 'typ/rheo\.typ|typ/metadata\.typ' pages/rheotoml.typ` shows both
    paths named.
 3. `rg -n 'reserved' pages/rheotoml.typ pages/head-control.typ` shows the new
    section and the extended sentence on the Head control page.
-4. Open `build/html/rheotoml.html` and confirm the new section renders last on
+4. Open `site/build/html/rheotoml.html` and confirm the new section renders last on
    the page, and that its link to the Head control page resolves rather than
    rendering as a dead anchor.
-5. Open `build/html/head-control.html` and confirm the added sentence renders
+5. Open `site/build/html/head-control.html` and confirm the added sentence renders
    inside the existing Control assets paragraph, with its link resolving.

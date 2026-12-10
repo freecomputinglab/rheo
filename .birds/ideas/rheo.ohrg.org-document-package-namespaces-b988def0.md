@@ -5,39 +5,41 @@ title: Document package namespaces
 priority: 4
 labels:
 - doc-package-namespaces
-deps:
-- blocked-by:rheo.ohrg.org-fix-wrong-html-asset-keys-2cd7b0ea
-- blocked-by:rheo.ohrg.org-bump-the-docs-version-to-0-6-4-6450bed8
+deps: []
 closed: false
 ---
-Filed in the old rheo.ohrg.org repo; its paths are now under `site/` in rheo.
-
-Touches: pages/package-namespaces.typ, pages/packages.typ, pages/index.typ, rheo.toml
+Touches: site/pages/package-namespaces.typ, site/pages/packages.typ, site/pages/index.typ, site/rheo.toml
 
 `[packages.<namespace>]` — rheo's way to say where a package namespace is
 fetched from (a releases host, a git repository at a ref, or a directory on
 disk) — shipped across 0.6.1–0.6.4 and is documented nowhere on the site.
 The Packages page also still describes package resolution as it worked before.
+
 ## What you are working in
 
-`/home/lox/code/_fcl/rheo.ohrg.org` is the user-facing documentation site for
-`rheo`, a Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in
-Typst and built with rheo. Pages live in `pages/` (`content_dir = "pages"`).
+The docs site lives at `site/` in the rheo repository, and the flight root is
+the rheo repository. It is the user-facing documentation site for `rheo`, a
+Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in Typst and built
+with rheo. Pages live in `site/pages/` (`content_dir = "pages"`).
 
-Build from the repo root with the locally-built rheo in the sibling checkout:
+Every `pages/...`, `rheo.toml` and `build/...` path in this bird is relative to
+`site/`, and so is every `rg` command, so run them from `site/`. Paths starting
+`crates/`, `docs/` or `changelog.md` are at the repo root.
 
-    cargo run -q --manifest-path /home/lox/code/_fcl/rheo/Cargo.toml -- compile .
+Build with the engine from this same repo:
 
-Output lands in `build/html/`. **Do NOT run `build.sh`** — CI only, pinned
-release binary. There is no test or lint step; the "when done" criterion is
-that the compile above exits 0 with no new errors.
+    cd site && cargo run -q --manifest-path ../Cargo.toml -- compile .
+
+Output lands in `site/build/html/`. **Do NOT run `site/build.sh`** -- it is the
+CI build only (a pinned release binary), and does not reflect local engine
+changes. There is no test or lint step; the "when done" criterion is that the
+compile above exits 0 with no new errors.
 
 Every page opens with a two-line header (`#import "index.typ": ...` then
 `#show: sidebar-site.with(current: "<id>")`). Leave those lines alone.
 
-The site documents the RELEASED rheo, 0.6.4. The sibling checkout is ahead of
-that release; do not document anything from rheo's `changelog.md` section
-headed `# Unreleased` (ligaments, `[watch]`, `rheo-spine`, `image_assets`,
+The site documents the RELEASED rheo, 0.6.4. The engine source in this repo is ahead of that release; do not document
+anything from rheo's `changelog.md` section headed `# Unreleased` (ligaments, `[watch]`, `rheo-spine`, `image_assets`,
 `--timings`, `--iterations`, `--events`, `--trigger`, a `packages = [...]`
 list inside `[packages.<ns>]`).
 
@@ -126,6 +128,10 @@ path = "../pkgs"
    date. Replace it with: `@rheo` packages are fetched from rheo's own
    releases on first use, and any namespace's source can be changed with
    `[packages.<namespace>]` — linking with `#link(<package-namespaces>)[...]`.
+   The sentence currently links the words "existing packages" to the GitHub
+   `rheo-packages` repository. Operator decision: keep that link, but point it
+   at `https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages` (the `@rheo`
+   packages now live in the rheo repository's `packages/` directory).
 4. In the same file, the sentence found by
    `rg -n 'local Typst package cache' pages` (line 55) says package asset paths
    resolve "against the package's location in the local Typst package cache".
@@ -138,7 +144,8 @@ path = "../pkgs"
   exists in the sibling checkout but is unreleased.
 - Do not touch `css_stylesheet(s)`, `auto_detect_packages` or the tooltip
   links in `packages.typ` — another bird (`Fix wrong HTML asset keys`) owns
-  those and lands first.
+  those and may fly at the same time, so keep your `packages.typ` edits to
+  the two sentences named in steps 3 and 4.
 - Do not add any other `site-nav` entry.
 
 ## VERIFY

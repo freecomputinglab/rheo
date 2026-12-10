@@ -10,8 +10,6 @@ labels:
 deps: []
 closed: false
 ---
-> Moved from the tangled_migration tracker (`/home/lox/box/tangled_migration`) on 2026-12-10.
-
 **Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
 **rheo 0.7.0 only** (rookery releases through its own birds once it moves).
 
@@ -63,17 +61,17 @@ hand during a transition window, or tell users to upgrade.
 ## Verify
 
 - `cargo binstall rheo` on a clean machine installs 0.7.0 without compiling.
-- `bd ready` in `/home/lox/box/tangled_migration` lists "rheo.ohrg.org: Tangled links and download".
+- `bd ready` in `/home/lox/code/_tangled/rheo` (this same tracker) lists the bird "rheo.ohrg.org: Tangled links and
+  download" (`rh-rheo-ohrg-org-tangled-links-and-download-a21c14e2`), which is blocked by this bird, once its other
+  blockers have landed. If it is not listed, run `bd show rh-rheo-ohrg-org-tangled-links-and-download-a21c14e2` and
+  confirm that this bird is retired and that its remaining blockers are the only ones left.
 
 ## Context (shared by every bird in this project)
 
 The rheo project family is moving from GitHub (`github.com/freecomputinglab/*`) to Tangled
 (tangled.org), under the org handle `fcl.ohrg.org`. Repos are cloned at `https://tangled.org/fcl.ohrg.org/<repo>`.
-Local checkouts live side by side under `/home/lox/code/_fcl/` (`rheo`, `rheo-tests`,
-`rookery`, `rheo.ohrg.org`, `rheoify`) until their repo has moved: **a moved repo's checkout lives
-under `/home/lox/code/_tangled/` instead**, so the folder says whether it has moved. Already there:
-`rheo-author`, `rheo-packages` and `rheo` (moved). A path in a bird under `_fcl/` whose folder is
-gone has moved: look under `_tangled/`.
+rheo's checkout is `/home/lox/code/_tangled/rheo`. The org's repo register and the release-site design are in
+the infra repo: `/home/lox/code/_tangled/infra/docs/tangled.md` and `/home/lox/code/_tangled/infra/docs/releases.md`.
 
 **rheo becomes a monorepo.** rheo-tests, rheo.ohrg.org and the rheo-author skill do not move as repos of
 their own: snapshot copies (no history) become `tests/`, `site/` and `skills/rheo-author/` inside `rheo`
@@ -89,7 +87,7 @@ served directly at `https://releases.ohrg.org/` through the bucket's custom doma
 its URL path, so the object `tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip`
 is `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip`.
 There is no redirect, no server, no git branch and no Tangled artifact anywhere in this design.
-(Tangled Sites was tried first and serves no file below a site's root; see `repos.md`.) Keys:
+(Tangled Sites was tried first and serves no file below a site's root; see `/home/lox/code/_tangled/infra/docs/releases.md`.) Keys:
 
 | Object key | What |
 |---|---|

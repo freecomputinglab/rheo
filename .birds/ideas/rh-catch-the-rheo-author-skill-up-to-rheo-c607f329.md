@@ -41,24 +41,25 @@ introduced, and gotchas called out. Do not restructure existing sections.
 
 ## Step 0: re-apply `feat/0.6.3`
 
-The old `rheo-author` repo has an unmerged branch `feat/0.6.3` whose `SKILL.md` documents `[spine] auto_index`
-and `rheo-index()` (+43 lines in `## Spines` and nearby). Its checkout is `/home/lox/code/_tangled/rheo-author`;
-the branch is also on GitHub at `https://github.com/freecomputinglab/rheo-author` (branch `feat/0.6.3`; the
-Tangled copy was deleted on 2026-12-10). Read it,
-never edit it.
+The old `rheo-author` repo (GitHub `https://github.com/freecomputinglab/rheo-author`, archived) has an unmerged
+branch `feat/0.6.3` whose `SKILL.md` documents `[spine] auto_index` and `rheo-index()` (+43 lines in `## Spines`
+and nearby). The local checkout `/home/lox/code/_tangled/rheo-author` no longer exists, so fetch both versions from
+GitHub's raw URLs (verified 2026-12-10: both branches exist and the raw URLs answer 200). Needs network. Read
+them, never edit the archived repo.
 
 1. Check `SKILL.md` is still exactly the old repo's `main` (it should be, unless someone already edited it):
    ```sh
-   jj -R /home/lox/code/_tangled/rheo-author --ignore-working-copy file show -r main 'root:"SKILL.md"' | cmp - SKILL.md
+   curl -fsSL https://raw.githubusercontent.com/freecomputinglab/rheo-author/main/SKILL.md | cmp - SKILL.md
    ```
-   The `root:"..."` form is required: without it jj resolves the path against the current directory and fails.
 2. If `cmp` printed nothing, replace the file with the branch's version:
    ```sh
-   jj -R /home/lox/code/_tangled/rheo-author --ignore-working-copy file show -r feat/0.6.3 'root:"SKILL.md"' > SKILL.md.new && mv SKILL.md.new SKILL.md
+   curl -fsSL https://raw.githubusercontent.com/freecomputinglab/rheo-author/feat/0.6.3/SKILL.md -o SKILL.md
    ```
-   If `cmp` reported a difference, instead apply the branch's diff on top
-   (`jj -R /home/lox/code/_tangled/rheo-author --ignore-working-copy diff --git --from main --to feat/0.6.3 'root:"SKILL.md"'`),
-   by hand if it does not apply cleanly, and say so in the bank message.
+   If `cmp` reported a difference, instead apply the branch's diff on top: fetch both versions into a scratch
+   directory (`d=$(mktemp -d)`; `curl -fsSL .../main/SKILL.md -o "$d/main.md"` and
+   `curl -fsSL .../feat/0.6.3/SKILL.md -o "$d/feat.md"`, same URLs as above), then
+   `diff -u "$d/main.md" "$d/feat.md" | patch SKILL.md`, by hand if it does not apply cleanly, and say so in the
+   bank message. If `curl` fails (no network, non-200), stop and report that rather than guessing the content.
 3. Bank this step on its own before steps 1–7.
 
 ## Changes to make, by section

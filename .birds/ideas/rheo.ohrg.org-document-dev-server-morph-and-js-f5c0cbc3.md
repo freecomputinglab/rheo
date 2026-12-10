@@ -5,38 +5,40 @@ title: Document dev-server morph and js_rehydrate
 priority: 2
 labels:
 - doc-rehydrate
-deps:
-- blocked-by:rheo.ohrg.org-fix-wrong-html-asset-keys-2cd7b0ea
-- blocked-by:rheo.ohrg.org-document-package-namespaces-b988def0
+deps: []
 closed: false
 ---
-Filed in the old rheo.ohrg.org repo; its paths are now under `site/` in rheo.
-
-Touches: pages/format-html.typ, pages/packages.typ
+Touches: site/pages/format-html.typ, site/pages/packages.typ
 
 Since 0.6.4, `rheo watch` patches the open page in place after a content edit
 instead of reloading it, and a package shipping JavaScript has to opt in or
 its pages keep reloading. Neither half is on the site.
+
 ## What you are working in
 
-`/home/lox/code/_fcl/rheo.ohrg.org` is the user-facing documentation site for
-`rheo`, a Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in
-Typst and built with rheo. Pages live in `pages/` (`content_dir = "pages"`).
+The docs site lives at `site/` in the rheo repository, and the flight root is
+the rheo repository. It is the user-facing documentation site for `rheo`, a
+Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in Typst and built
+with rheo. Pages live in `site/pages/` (`content_dir = "pages"`).
 
-Build from the repo root with the locally-built rheo in the sibling checkout:
+Every `pages/...`, `rheo.toml` and `build/...` path in this bird is relative to
+`site/`, and so is every `rg` command, so run them from `site/`. Paths starting
+`crates/`, `docs/` or `changelog.md` are at the repo root.
 
-    cargo run -q --manifest-path /home/lox/code/_fcl/rheo/Cargo.toml -- compile .
+Build with the engine from this same repo:
 
-Output lands in `build/html/`. **Do NOT run `build.sh`** — CI only, pinned
-release binary. There is no test or lint step; the "when done" criterion is
-that the compile above exits 0 with no new errors.
+    cd site && cargo run -q --manifest-path ../Cargo.toml -- compile .
+
+Output lands in `site/build/html/`. **Do NOT run `site/build.sh`** -- it is the
+CI build only (a pinned release binary), and does not reflect local engine
+changes. There is no test or lint step; the "when done" criterion is that the
+compile above exits 0 with no new errors.
 
 Every page opens with a two-line header (`#import "index.typ": ...` then
 `#show: sidebar-site.with(current: "<id>")`). Leave those lines alone.
 
-The site documents the RELEASED rheo, 0.6.4. The sibling checkout is ahead of
-that release; do not document anything from rheo's `changelog.md` section
-headed `# Unreleased` (ligaments, `[watch]`, `rheo-spine`, `image_assets`,
+The site documents the RELEASED rheo, 0.6.4. The engine source in this repo is ahead of that release; do not document
+anything from rheo's `changelog.md` section headed `# Unreleased` (ligaments, `[watch]`, `rheo-spine`, `image_assets`,
 `--timings`, `--iterations`, `--events`, `--trigger`, a `packages = [...]`
 list inside `[packages.<ns>]`).
 
@@ -93,7 +95,8 @@ neighbouring paragraphs.
 
 - Do not touch `css_stylesheet`/`auto_detect_packages`/tooltip text or the
   "prewarm"/"package cache" sentences; other birds (`Fix wrong HTML asset
-  keys`, `Document package namespaces`) own them and land first.
+  keys`, `Document package namespaces`) own them and may fly at the same time, so keep your edits to the two
+  places named in the steps.
 - Do not document any `rheo watch` flag or `[watch]` key — those are
   unreleased.
 

@@ -9,8 +9,6 @@ labels:
 deps: []
 closed: false
 ---
-> Moved from the tangled_migration tracker (`/home/lox/box/tangled_migration`) on 2026-12-10.
-
 Touches: .tangled/workflows/packages-check.yml
 
 Repo: `/home/lox/code/_tangled/rheo` (work in the flight). Paths below are relative to it.

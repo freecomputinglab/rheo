@@ -8,29 +8,31 @@ labels:
 deps: []
 closed: false
 ---
-Filed in the old rheo.ohrg.org repo; its paths are now under `site/` in rheo.
-
-Touches: pages/rheo-context.typ
+Touches: site/pages/rheo-context.typ
 
 The `rheo-context` field table says `spine` nodes have four fields and
-`spine-flat` entries three. Both are about to gain one, and the new one is
-there to stop packages crashing.
+`spine-flat` entries three. Both gained one field in rheo 0.6.3 (shipped with
+`[spine] auto_index`), and the new one is there to stop packages crashing.
 
 ## What you are working in
 
-`/home/lox/code/_fcl/rheo.ohrg.org` is the user-facing documentation site for
-`rheo`, a Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in
-Typst and built with rheo. Pages live in `pages/`.
+The docs site lives at `site/` in the rheo repository, and the flight root is
+the rheo repository. It is the user-facing documentation site for `rheo`, a
+Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in Typst and built
+with rheo. Pages live in `site/pages/` (`content_dir = "pages"`).
 
-Build from the repo root with a locally-built rheo from the sibling checkout
-`/home/lox/code/_fcl/rheo`:
+Every `pages/...`, `rheo.toml` and `build/...` path in this bird is relative to
+`site/`, and so is every `rg` command, so run them from `site/`. Paths starting
+`crates/`, `docs/` or `changelog.md` are at the repo root.
 
-    rheo compile .
+Build with the engine from this same repo:
 
-Output lands in `build/html/`. **Do NOT run `build.sh`** — CI only, pinned
-release binary, does not reflect local engine changes. No Justfile, no test or
-lint step; the whole "when done" criterion is that `rheo compile .` builds
-clean.
+    cd site && cargo run -q --manifest-path ../Cargo.toml -- compile .
+
+Output lands in `site/build/html/`. **Do NOT run `site/build.sh`** -- it is the
+CI build only (a pinned release binary), and does not reflect local engine
+changes. There is no test or lint step; the "when done" criterion is that the
+compile above exits 0 with no new errors.
 
 `pages/rheo-context.typ:1-2` is the standard two-line page header
 (`#import "index.typ": ...` then `#show: sidebar-site.with(current: ...)`).
@@ -58,7 +60,7 @@ Other entries in the same table, for reference on house style: `handle`
 `rheo-version` `:73-80`, `reset-footnotes` `:82-87`. The `target` entry at
 `:59-64` is a good representative two-cell unit to copy the shape of.
 
-Neither `synthesized` nor `rheo-index` appears anywhere in this repo today.
+Neither `synthesized` nor `rheo-index` appears anywhere under `site/` today.
 
 ## What rheo now adds, and why it exists
 
@@ -124,8 +126,7 @@ in roughly those terms.
 
 ## NON-GOALS
 
-- Do NOT edit anything in `/home/lox/code/_fcl/rheo` or
-  `/home/lox/code/_fcl/rheo-tests`.
+- Do NOT edit anything outside `site/`.
 - Do NOT document `rheo-index()` here. It is not a `rheo-context()` field —
   it is a separately injected per-vertebra binding — and it is documented on
   the Spines page beside `[spine] auto_index` by a separate bird. Adding it to
@@ -141,13 +142,12 @@ in roughly those terms.
 
 ## VERIFY, all four
 
-1. `rheo compile .` from the repo root completes with no error and no new
-   warning.
+1. The compile command above exits 0 with no error and no new warning.
 2. `rg -n 'synthesized' pages/rheo-context.typ` shows hits in BOTH the `spine`
    and the `spine-flat` entries.
 3. `rg -n 'four fields|five fields|three fields' pages/rheo-context.typ` shows
    "five fields" in the `spine` entry and "four fields" in the `spine-flat`
    entry, and no surviving "three fields".
-4. Open `build/html/rheo-context.html` and confirm the table still renders as
+4. Open `site/build/html/rheo-context.html` and confirm the table still renders as
    two columns with the new bullet and the new inline field in place, and that
    the cross-reference link resolves rather than rendering as a dead anchor.

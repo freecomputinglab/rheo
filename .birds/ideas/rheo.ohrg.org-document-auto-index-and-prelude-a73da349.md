@@ -8,30 +8,30 @@ labels:
 deps: []
 closed: false
 ---
-Filed in the old rheo.ohrg.org repo; its paths are now under `site/` in rheo.
+Touches: site/pages/spines.typ
 
-Touches: pages/spines.typ
-
-One sentence on this page becomes false on the next rheo release, and the two
-`[spine]` keys that make it false are undocumented.
+One sentence on this page has been false since rheo 0.6.3, and the two
+`[spine]` keys that make it false (shipped in 0.6.3) are undocumented.
 
 ## What you are working in
 
-`/home/lox/code/_fcl/rheo.ohrg.org` is the user-facing documentation site for
-`rheo`, a Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in
-Typst and built with rheo. Pages live in `pages/` (`content_dir = "pages"` in
-`rheo.toml`).
+The docs site lives at `site/` in the rheo repository, and the flight root is
+the rheo repository. It is the user-facing documentation site for `rheo`, a
+Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in Typst and built
+with rheo. Pages live in `site/pages/` (`content_dir = "pages"`).
 
-Build it from the repo root with a locally-built rheo from the sibling
-checkout `/home/lox/code/_fcl/rheo`, so the docs are validated against
-current engine behaviour:
+Every `pages/...`, `rheo.toml` and `build/...` path in this bird is relative to
+`site/`, and so is every `rg` command, so run them from `site/`. Paths starting
+`crates/`, `docs/` or `changelog.md` are at the repo root.
 
-    rheo compile .
+Build with the engine from this same repo:
 
-Output lands in `build/html/`. **Do NOT run `build.sh`** — it is the CI build
-only, downloading a pinned release binary, and does not reflect local engine
-changes. There is no Justfile and no test or lint step; the project's whole
-"when done" criterion is that `rheo compile .` builds clean.
+    cd site && cargo run -q --manifest-path ../Cargo.toml -- compile .
+
+Output lands in `site/build/html/`. **Do NOT run `site/build.sh`** -- it is the
+CI build only (a pinned release binary), and does not reflect local engine
+changes. There is no test or lint step; the "when done" criterion is that the
+compile above exits 0 with no new errors.
 
 Every page opens with the same two-line header — `pages/spines.typ:1-2` is
 `#import "index.typ": sidebar-site` then
@@ -52,7 +52,7 @@ a fenced ```toml block. The existing sections are:
   time
 
 Neither `auto_index` nor `prelude` appears anywhere on this page, or anywhere
-else in the repo.
+else under `site/`.
 
 ## What rheo now does
 
@@ -154,8 +154,7 @@ neither a partial pulled in by `#include` nor the library file it imports.
 
 ## NON-GOALS
 
-- Do NOT edit anything in `/home/lox/code/_fcl/rheo` or
-  `/home/lox/code/_fcl/rheo-tests`. This bird is documentation for the site
+- Do NOT edit anything outside `site/`. This bird is documentation for the site
   only.
 - Do NOT add a new page, and do NOT touch `pages/index.typ`. Both keys belong
   on the existing Spines page, so the `site-nav` array at
@@ -165,22 +164,24 @@ neither a partial pulled in by `#include` nor the library file it imports.
   `rheo-context` field table on `pages/rheo-context.typ` and is a separate
   bird; mentioning it here would duplicate it.
 - Do NOT document the reserved `typ/` project-root prefix. Separate bird.
-- Do NOT bump `version` in `rheo.toml`. A `rheo.toml` version that does not
-  match the running engine only warns, never fails, and the version shown in
-  the docs is interpolated from the engine at build time by
-  `code-with-version` (`pages/index.typ:4-8`), not hardcoded.
+- Do NOT bump `version` in `rheo.toml`, and do NOT edit
+  `#let rheo-version` in `pages/index.typ`. A `rheo.toml` version that does not
+  match the running engine only warns, never fails. The version shown in the
+  docs is a HARDCODED string: `pages/index.typ` has
+  `#let rheo-version = "0.4.0"` and `code-with-version`
+  (`pages/index.typ:4-8`) substitutes that string, it is not read from the
+  engine. Another bird, "Bump the docs version to 0.6.4", owns that change.
 - Do NOT run `build.sh`.
 
 ## VERIFY, all four
 
-1. `rheo compile .` from the repo root completes with no error and no new
-   warning. This is the project's whole "when done" check.
+1. The compile command above exits 0 with no error and no new warning. This is the project's whole "when done" check.
 2. `rg -n 'auto_index|\[spine\] prelude|rheo-index' pages/spines.typ` shows the
    two new headings and the `rheo-index()` prose.
 3. `pages/spines.typ:15`'s replacement no longer claims that a landing-file-less
    subdirectory gets no page of its own:
    `rg -n 'no page or handle of its own' pages/spines.typ` returns no hits.
-4. Open `build/html/spines.html` and confirm both new sections render, in the
+4. Open `site/build/html/spines.html` and confirm both new sections render, in the
    intended order (auto_index directly after the directory-scan default,
    prelude directly before the per-format overrides), with their ```toml blocks
    formatted like the page's existing ones.

@@ -10,8 +10,6 @@ labels:
 deps: []
 closed: false
 ---
-> Moved from the tangled_migration tracker (`/home/lox/box/tangled_migration`) on 2026-12-10.
-
 **Human bird.** A judgement call about CI speed against risk, then a trial only the hosted spindle can measure.
 
 ## Problem

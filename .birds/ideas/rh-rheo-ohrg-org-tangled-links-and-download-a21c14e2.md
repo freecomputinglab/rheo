@@ -8,10 +8,10 @@ labels:
 - tangled-migration
 deps:
 - blocked-by:rh-cut-over-release-rheo-0-7-0-from-tangled-863f2143
+- blocked-by:rheo.ohrg.org-fix-wrong-html-asset-keys-2cd7b0ea
+- blocked-by:rheo.ohrg.org-bump-the-docs-version-to-0-6-4-6450bed8
 closed: false
 ---
-> Moved from the tangled_migration tracker (`/home/lox/box/tangled_migration`) on 2026-12-10.
-
 > **Operator decisions.** If this bird ends with an `## Operator decisions` section (written by the operator while moving the repo by hand), that section overrides the steps here wherever they disagree. Read it first.
 
 Touches: site/build.sh, site/pages/
@@ -29,13 +29,15 @@ rheo repo, under `site/`.
 
 - `site/build.sh`: `rg -n -F 'releases/download/${RHEO_VERSION}' site/build.sh` (one hit, ~L18) curls
   `https://github.com/freecomputinglab/rheo/releases/download/${RHEO_VERSION}/rheo-x86_64-unknown-linux-gnu.zip`.
-  `RHEO_VERSION="v…"` is set near L10.
+  `RHEO_VERSION="v…"` is set near L10; it will already read `v0.6.4` when this bird starts, because the blocker
+  "Bump the docs version to 0.6.4" changes it from `v0.6.3` (step 1 below still replaces it).
 - `site/pages/index.typ`: `rg -n -F '#let rheo-source-url = ' site/pages` (one hit) and `#let rheo-docs-source-url` (the next line).
 - Other GitHub links (`rg -n 'github.com/freecomputinglab' site/pages`):
   - `faq.typ`: a "[GitHub]" link text, and a link to `freecomputinglab.ohrg.org`'s build.sh;
   - `why-is-rheo.typ`;
   - `packages.typ` and `core.typ`, which link rheo-packages;
-  - `format-html.typ`, which links `rheo/tree/main/examples/tooltip_html`;
+  - `format-html.typ`, whose two tooltip links the blocker "Fix wrong HTML asset keys" already repoints to
+    `https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages/tooltip`;
   - `404.typ`, which links `rheo.ohrg.org/issues`.
 
 ## Steps
@@ -54,8 +56,10 @@ rheo repo, under `site/`.
    Change the link *text* "GitHub" to "Tangled". The old repos rheo-tests and rheo.ohrg.org are now directories
    of rheo: link `https://tangled.org/fcl.ohrg.org/rheo/tree/main/tests/...` and `.../tree/main/site/...`. The
    site's issues link goes to rheo's issues. rheo-packages is now rheo's `packages/` directory: link `https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages`.
-   - `format-html.typ`'s `examples/tooltip_html` link: the examples now live in `tests/examples/`. Check with
-     `ls tests/examples` and point the link wherever the example is.
+   - `format-html.typ`'s tooltip links: operator decision, the target is the Tangled `packages/` URL
+     `https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages/tooltip` (not `tests/examples/`). The blocker
+     "Fix wrong HTML asset keys" has already pointed both links there; check with
+     `rg -n 'packages/tooltip' site/pages/format-html.typ` (two hits) and leave them as they are.
    - Leave links to sites that are not part of this migration, e.g. `freecomputinglab.ohrg.org`'s repo.
 
 ## Not this bird
@@ -83,11 +87,8 @@ starting step 1.
 
 The rheo project family is moving from GitHub (`github.com/freecomputinglab/*`) to Tangled
 (tangled.org), under the org handle `fcl.ohrg.org`. Repos are cloned at `https://tangled.org/fcl.ohrg.org/<repo>`.
-Local checkouts live side by side under `/home/lox/code/_fcl/` (`rheo`, `rheo-tests`,
-`rookery`, `rheo.ohrg.org`, `rheoify`) until their repo has moved: **a moved repo's checkout lives
-under `/home/lox/code/_tangled/` instead**, so the folder says whether it has moved. Already there:
-`rheo-author`, `rheo-packages` and `rheo` (moved). A path in a bird under `_fcl/` whose folder is
-gone has moved: look under `_tangled/`.
+rheo's checkout is `/home/lox/code/_tangled/rheo`. The org's repo register and the release-site design are in
+the infra repo: `/home/lox/code/_tangled/infra/docs/tangled.md` and `/home/lox/code/_tangled/infra/docs/releases.md`.
 
 **rheo becomes a monorepo.** rheo-tests, rheo.ohrg.org and the rheo-author skill do not move as repos of
 their own: snapshot copies (no history) become `tests/`, `site/` and `skills/rheo-author/` inside `rheo`
@@ -103,7 +104,7 @@ served directly at `https://releases.ohrg.org/` through the bucket's custom doma
 its URL path, so the object `tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip`
 is `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip`.
 There is no redirect, no server, no git branch and no Tangled artifact anywhere in this design.
-(Tangled Sites was tried first and serves no file below a site's root; see `repos.md`.) Keys:
+(Tangled Sites was tried first and serves no file below a site's root; see `/home/lox/code/_tangled/infra/docs/releases.md`.) Keys:
 
 | Object key | What |
 |---|---|

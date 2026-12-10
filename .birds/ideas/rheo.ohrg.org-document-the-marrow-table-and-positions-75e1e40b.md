@@ -1,35 +1,45 @@
 ---
 id: rheo.ohrg.org-document-the-marrow-table-and-positions-75e1e40b
 short-id: '7'
-title: Document the marrow table and positions
+title: Document the marrow table, positions and metadata helpers
 priority: 4
 labels:
 - doc-marrow-table
-deps: []
+deps:
+- blocked-by:rheo.ohrg.org-add-synthesized-to-the-context-table-0cd932e7
 closed: false
 ---
-Filed in the old rheo.ohrg.org repo; its paths are now under `site/` in rheo.
+Touches: site/pages/marrow.typ, site/pages/rheo-context.typ
 
-Touches: pages/marrow.typ
+The Marrow page documents a `rheo.toml` key that rheo 0.6.3 retired, and knows
+nothing about marrow's two positions. Separately, inside a `.marrow.typ` rheo
+provides `rheo-metadata(handle)` and `rheo-metadata-all()` for reading every
+page's `#set document(...)` values (which is how feeds and index pages are
+built), and the site mentions them only in a commented-out line on the
+`rheo-context` page. This bird fixes all three.
 
-The Marrow page documents a `rheo.toml` key that is being retired, and knows
-nothing about marrow's two positions.
+This bird waits on the bird "Add synthesized to the context table", because both
+edit `site/pages/rheo-context.typ` and that bird owns the field table there.
 
 ## What you are working in
 
-`/home/lox/code/_fcl/rheo.ohrg.org` is the user-facing documentation site for
-`rheo`, a Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in
-Typst and built with rheo. Pages live in `pages/`.
+The docs site lives at `site/` in the rheo repository, and the flight root is
+the rheo repository. It is the user-facing documentation site for `rheo`, a
+Typst-to-PDF/HTML/EPUB compiler. The site is itself authored in Typst and built
+with rheo. Pages live in `site/pages/` (`content_dir = "pages"`).
 
-Build from the repo root with a locally-built rheo from the sibling checkout
-`/home/lox/code/_fcl/rheo`:
+Every `pages/...`, `rheo.toml` and `build/...` path in this bird is relative to
+`site/`, and so is every `rg` command, so run them from `site/`. Paths starting
+`crates/`, `docs/` or `changelog.md` are at the repo root.
 
-    rheo compile .
+Build with the engine from this same repo:
 
-Output lands in `build/html/`. **Do NOT run `build.sh`** — CI only, pinned
-release binary, does not reflect local engine changes. No Justfile, no test or
-lint step; the whole "when done" criterion is that `rheo compile .` builds
-clean.
+    cd site && cargo run -q --manifest-path ../Cargo.toml -- compile .
+
+Output lands in `site/build/html/`. **Do NOT run `site/build.sh`** -- it is the
+CI build only (a pinned release binary), and does not reflect local engine
+changes. There is no test or lint step; the "when done" criterion is that the
+compile above exits 0 with no new errors.
 
 `pages/marrow.typ:1-2` is the standard two-line page header. Leave it alone.
 
@@ -53,7 +63,7 @@ clean.
 The page describes exactly ONE marrow file per project. There is no
 prologue/epilogue pair, no outranking rule, and no position key anywhere on
 it — confirmed by search: `prelude`, `prologue`, `epilogue` and
-`dot_marrow_is_epilogue` have zero hits anywhere in this repo.
+`dot_marrow_is_epilogue` have zero hits anywhere under `site/`.
 
 ## What rheo now does
 
@@ -85,12 +95,28 @@ business relocating a dependency's splice. A package shipping its own marrow
 is a real case on this site (`@rheo/feeds` mints Atom feeds that way), so that
 rule earns its sentence.
 
-Two keys are retired by this: the top-level `marrow = "..."` becomes
+Two keys were retired by this in 0.6.3: the top-level `marrow = "..."` becomes
 `[marrow] file`, and a boolean named `dot_marrow_is_epilogue` becomes
 `[marrow] position`. The boolean was never documented on this site, so you
 only have to rewrite the `file` half — but a reader upgrading may have it in
 their `rheo.toml`, which is why the migration is documented on the Migrate
 page by a separate bird.
+
+## The metadata helpers (rheo `docs/contract.md`, "Metadata helpers")
+
+- `rheo-metadata(handle)` returns a dictionary of whichever of `title`,
+  `author`, `description`, `keywords` and `date` that page set via
+  `#set document(...)` (absent keys omitted). It is the same function as
+  `rheo-context().metadata-of`, and is in scope both in every page and at the
+  marrow root.
+- `rheo-metadata-all()` is in scope at the marrow root ONLY. It returns one
+  dictionary per clickable page in spine order, each
+  `(handle: ..., path: ..., ..that page's metadata)`.
+- Both need `#context`, since they query the compiled bundle.
+- Both return nothing for the combined PDF (it has no per-page metadata, and
+  marrow does not run there anyway).
+- `title`/`description` come back as Typst content, `author`/`keywords` as
+  arrays, `date` as a `datetime`.
 
 ## Steps
 
@@ -132,11 +158,45 @@ page by a separate bird.
    instructions, one idea per sentence, `---` for em dashes, no "simply" or
    "just". Read `:12-21` and `:30-37` before writing.
 
+5. Metadata helpers: first test the example. Make a scratch project OUTSIDE
+   this repo, e.g. `/tmp/marrow-meta/`, with `a.typ` containing
+   `#set document(title: [A], date: datetime(year: 2026, month: 1, day: 2))`
+   and some text, and a `.marrow.typ` containing your example. Compile it from
+   `site/` with
+   `cargo run -q --manifest-path ../Cargo.toml -- compile /tmp/marrow-meta --html`
+   and confirm the minted file appears under `/tmp/marrow-meta/build/html/`.
+   A suggested example (adjust until it compiles):
+
+   ```typ
+   #context document("archive.html", format: "html", title: [Archive])[
+     #for m in rheo-metadata-all().filter(m => "date" in m) [
+       - #m.at("title", default: m.handle) --- #m.date.display()
+     ]
+   ]
+   ```
+
+   If no variant compiles, report that instead of documenting it.
+
+6. In `pages/marrow.typ`, add a section `== Reading every page's metadata`
+   directly after the paragraph that begins `Typst has no facility for
+   enumerating` (anchor: `rg -n 'Typst has no facility for enumerating' pages`,
+   one hit at filing, line 56), covering the metadata facts above and the
+   tested example. Link `#link(<vertebra-metadata>)[metadata-of]` (a label on
+   the rheo-context page). Keep this section after the positions section from
+   step 2 and after everything else on the page.
+
+7. In `pages/rheo-context.typ`, the line found by
+   ``rg -n '// In addition to `metadata-of`' pages`` (one hit, line 115, under
+   `== Example: building a blog feed`) is an EXISTING commented-out sentence.
+   Uncomment it, that is, replace the leading `// ` so it becomes a visible
+   sentence saying that inside a `.marrow.typ`, `rheo-metadata-all()` returns
+   every page's metadata at once; it already links `#link(<marrow>)[...]`, so
+   keep that link. Do not write a new sentence unless the existing one is
+   wrong against the facts above.
+
 ## NON-GOALS
 
-- Do NOT edit anything in `/home/lox/code/_fcl/rheo` or
-  `/home/lox/code/_fcl/rheo-tests`. The engine rename is a separate bird in a
-  separate repo, and the test-suite rename another.
+- Do NOT edit anything outside `site/`.
 - Do NOT add the migration note for the retired keys to this page. The Migrate
   page (`pages/migrate.typ`) carries every migration in one table and a
   separate bird adds this row there.
@@ -147,20 +207,29 @@ page by a separate bird.
 - Do NOT document the reserved `.rheo/` output prefix here. It already lives on
   the Head control page (`pages/head-control.typ:27-35`) and duplicating it
   would split the reference.
-- Do NOT touch `== Reading across the spine` (`:38-58`). Nothing in it changes.
+- Do NOT touch the existing text of `== Reading across the spine` (`:38-58`).
+  The only change near it is step 6, which ADDS a new `==` section after its
+  last paragraph.
+- Do NOT edit the `rheo-context.typ` field table (the `#table(...)` of fields);
+  the bird "Add synthesized to the context table" owns it and lands first. Step
+  7 touches only the commented-out sentence further down the page.
+- Do not leave the scratch project from step 5 inside this repo.
 - Do NOT add a new page or edit `pages/index.typ`. Everything here fits the
   existing Marrow page, so the `site-nav` array needs no entry.
 - Do NOT run `build.sh`.
 
-## VERIFY, all four
+## VERIFY, all five
 
-1. `rheo compile .` from the repo root completes with no error and no new
-   warning.
+1. The compile command above exits 0 with no error and no new warning.
 2. `rg -n 'marrow' pages/marrow.typ` shows a `[marrow]` table with `file` and
-   `position`, and `rg -n '^marrow = ' pages/marrow.typ` returns no hits — the
+   `position`, and `rg -n '^marrow = ' pages/marrow.typ` returns no hits -- the
    retired top-level form is gone.
 3. `rg -n 'prologue|epilogue|outrank' pages/marrow.typ` shows both filenames
    and the outranking rule.
-4. Open `build/html/marrow.html` and confirm the new positions section renders
+4. `rg -n 'rheo-metadata-all' pages/marrow.typ pages/rheo-context.typ` prints at
+   least one hit in each file, and `rg -n '^// In addition' pages/rheo-context.typ`
+   prints nothing.
+5. Open `site/build/html/marrow.html` and confirm the positions section renders
    between the crafting section and "Reading across the spine", with its
-   ```toml block formatted like the page's existing ones.
+   ```toml block formatted like the page's existing ones, and that the
+   "Reading every page's metadata" section renders last.
