@@ -38,17 +38,18 @@ The shape of `rheo-context` is designed to be extensible.
 
   [`spine`],
   [
-    A tree (an array of top-level nodes) mirroring the project's directory and section structure. Each node is a dictionary with four fields:
+    A tree (an array of top-level nodes) mirroring the project's directory and section structure. Each node is a dictionary with five fields:
     - `title` --- the node's title, always #link(<vertebra-metadata>)[path-derived] (the file or directory name, prettified), regardless of any `#set document(title: ...)` the vertebra itself authors.
     - `handle` --- the vertebra's handle, or `none` for a group node (a directory or section with no landing file).
     - `path` --- the vertebra's path relative to the project root, or `none` for a group node.
     - `children` --- an array of child nodes, recursing to arbitrary depth (empty for a node with no descendants).
+    - `synthesized` --- a `bool`: whether Rheo minted this page itself, via #link(<spines>)[`[spine] auto_index`], rather than reading it from disk. When `true`, the node's `path` is notional --- no such file exists --- so you must never `read()` it. It is `false` for an ordinary vertebra and for a group node.
     You can use a `title` or `handle` to derive the link to a vertebra. Walk `children` to build nested navigation.
   ],
 
   [`spine-flat`],
   [
-    A flat list of every *clickable* vertebra in spine order (group nodes are omitted). Each entry is a dictionary with three fields: `handle`, `path`, and a `title` that is always path-derived. ],
+    A flat list of every *clickable* vertebra in spine order (group nodes are omitted). Each entry is a dictionary with four fields: `handle`, `path`, a `title` that is always path-derived, and `synthesized`, a `bool` that is `true` when Rheo minted the page itself. A synthesized entry's `path` is notional, so never `read()` it. ],
 
   [`metadata-of`],
   [
