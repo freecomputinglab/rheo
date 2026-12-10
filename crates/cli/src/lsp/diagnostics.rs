@@ -4,6 +4,7 @@
 //! LSP replaces a file's whole diagnostic list on every publish, so the two
 //! sources cannot be forwarded separately: each would erase the other.
 
+use super::proxy::ReferenceIndex;
 use rheo_core::diagnostics::report::{DiagnosticReport, Severity, SourceFile};
 use rheo_core::labels::LabelIndex;
 use rheo_core::{Buffers, Build, CheckSession};
@@ -291,6 +292,7 @@ pub struct ProjectView {
     stale: BTreeSet<String>,
     rheo: ByUri,
     labels: Arc<LabelIndex>,
+    references: Arc<ReferenceIndex>,
     indexed: bool,
     /// Whether a work-done progress for a project check is open in the editor.
     progress_open: bool,
@@ -388,6 +390,16 @@ impl ProjectView {
         if !self.indexed {
             self.labels = Arc::new(labels);
         }
+    }
+
+    /// Replaces the reference index, rebuilt from a scan of every page.
+    pub fn seed_references(&mut self, references: ReferenceIndex) {
+        self.references = Arc::new(references);
+    }
+
+    /// Every label site in every page, as of the latest scan.
+    pub fn references(&self) -> Arc<ReferenceIndex> {
+        self.references.clone()
     }
 
     /// The labels of the latest check that compiled.

@@ -254,6 +254,12 @@ impl Sites<'_> {
 /// A string or label literal whose value a label's name ends with, at a
 /// segment boundary — how a label minted from an author's string or label
 /// finds that literal.
+/// Whether label `name` ends in `value` at a segment boundary (`:`, `.`, `-`
+/// or `/`), with a non-empty `value`: `idea:x` ends in `x`, `idea:xx` does not.
+pub fn is_segment_suffix(name: &str, value: &str) -> bool {
+    AuthorString::is_suffix(name, value)
+}
+
 struct AuthorString;
 
 impl AuthorString {

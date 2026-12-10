@@ -6,6 +6,7 @@ mod definition;
 mod documents;
 mod labels;
 mod positions;
+mod references;
 mod reload;
 mod semantic_tokens;
 mod symbols;
@@ -18,6 +19,8 @@ use completion::LabelCompletion;
 use definition::LabelQuery;
 use documents::OpenDocuments;
 use positions::Translated;
+pub use references::ReferenceIndex;
+use references::ReferencesQuery;
 use reload::{WatchedChanges, file_uri_path};
 use rheo_core::buffers::Buffers;
 use rheo_core::labels::LabelIndex;
@@ -308,6 +311,12 @@ impl EditorSession {
                 "scanned the project's labels"
             );
             view.lock().seed(labels);
+            let references = ReferenceIndex::scan(
+                &root,
+                vertebrae.iter().map(|(page, _)| page.as_str()),
+                &buffers,
+            );
+            view.lock().seed_references(references);
         });
     }
 
@@ -517,7 +526,23 @@ impl EditorSession {
                 symbols::workspace_symbols(&labels, query.unwrap_or_default(), root, &open);
             return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
-        let query = LabelQuery::at(message, self.documents.text(Self::document_uri(message)?)?)?;
+        let text = self.documents.text(Self::document_uri(message)?)?;
+        if let Some(query) = ReferencesQuery::at(message, text) {
+            let (labels, index) = {
+                let view = self.view.lock();
+                (view.labels(), view.references())
+            };
+            let [name, trimmed] = query.names();
+            let canonical = [name, trimmed]
+                .into_iter()
+                .find_map(|n| labels.resolve(n).map(|l| l.name.clone()))
+                .unwrap_or_else(|| trimmed.to_string());
+            let open: Vec<_> = self.documents.texts().collect();
+            let root = &project.build().project().root;
+            let result = query.reply(&canonical, &index, root, &open);
+            return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        }
+        let query = LabelQuery::at(message, text)?;
         let labels = self.view.lock().labels();
         let open: Vec<_> = self.documents.texts().collect();
         let root = &project.build().project().root;
@@ -1168,6 +1193,50 @@ mod tests {
         assert!(
             session.answer(&definition(23)).is_none(),
             "no site: forwarded"
+        );
+    }
+
+    #[test]
+    fn references_on_a_label_are_answered_and_else_forwarded() {
+        let (_tmp, root) = project_dir();
+        std::fs::write(root.join("content/b.typ"), "= B <ns:bee>\n@ns:bee\n").unwrap();
+        std::fs::write(root.join("content/a.typ"), "#f(<bee>) and `x`.\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        let uri = format!("file://{}", root.join("content/a.typ").display());
+        let mut open = did_open(&uri);
+        open["params"]["textDocument"]["text"] = json!("#f(<bee>) and `x`.\n");
+        session.page_message(&open);
+        let start = Instant::now();
+        while session.view.lock().labels().get("ns:bee").is_none()
+            || session
+                .view
+                .lock()
+                .references()
+                .sites_matching("ns:bee")
+                .len()
+                < 3
+        {
+            assert!(start.elapsed() < Duration::from_secs(30), "no seed");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let b_uri = format!("file://{}", root.join("content/b.typ").display());
+        let references = |character, include| {
+            json!({"jsonrpc": "2.0", "id": 9, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": 0, "character": character},
+                "context": {"includeDeclaration": include}}})
+        };
+        let answer = session.answer(&references(5, true)).expect("answered");
+        let found = answer["result"].as_array().unwrap();
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().any(|l| l["uri"] == uri));
+        assert_eq!(found.iter().filter(|l| l["uri"] == b_uri).count(), 2);
+        let answer = session.answer(&references(5, false)).unwrap();
+        assert_eq!(answer["result"].as_array().unwrap().len(), 2);
+        assert!(
+            session.answer(&references(15, true)).is_none(),
+            "off a label: forwarded"
         );
     }
 
