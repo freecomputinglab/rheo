@@ -13,6 +13,7 @@ when:
   - event: [pull_request]
     branch: [main]
     paths: ["packages/**"]
+  - event: [manual]
 
 engine: microvm
 image: nixos
