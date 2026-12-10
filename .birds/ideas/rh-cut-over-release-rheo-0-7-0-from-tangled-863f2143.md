@@ -7,7 +7,8 @@ priority: 3
 labels:
 - tangled-migration
 - human
-deps: []
+deps:
+- blocked-by:rh-reserve-rheo-version-on-input-and-f36bac85
 closed: false
 ---
 **Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
