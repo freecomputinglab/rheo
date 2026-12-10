@@ -194,6 +194,15 @@ page by a separate bird.
    keep that link. Do not write a new sentence unless the existing one is
    wrong against the facts above.
 
+8. Also in `pages/rheo-context.typ` (operator decision, 2026-12-10): the
+   `synthesized` bullet links its `` `[spine] auto_index` `` text to the top
+   of the Spines page, `#link(<spines>)`, because the section anchor did not
+   exist when it was written. It does now: `pages/spines.typ` has
+   ``== `[spine] auto_index` <spine-auto-index>``. Find the bullet with
+   `rg -n 'synthesized. --- a .bool.' pages/rheo-context.typ` (one hit) and
+   change that one link target from `<spines>` to `<spine-auto-index>`. Leave
+   every other `<spines>` link alone.
+
 ## NON-GOALS
 
 - Do NOT edit anything outside `site/`.
