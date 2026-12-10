@@ -106,9 +106,9 @@ releases = "fcl.ohrg.org/rookery"      # <owner>/<repo>, or a URL template
                                        # carrying {name} and {version}
 
 [packages.rheo]                        # overrides the built-in @rheo
-repo = "https://tangled.org/fcl.ohrg.org/rheo-packages"  # any URL git accepts
-branch = "dev"                         # or tag = "...", or rev = "<sha>"
-subdir = ""                            # optional path prefix inside the repo
+repo = "https://tangled.org/fcl.ohrg.org/rheo"  # any URL git accepts
+branch = "main"                        # or tag = "...", or rev = "<sha>"
+subdir = "packages"                    # optional path prefix inside the repo
 packages = ["contents-panel"]          # only these; the rest of @rheo stays on releases
 
 [packages.demo]                        # resolves from a directory on disk
