@@ -2,7 +2,6 @@
 # Decides what a release workflow does, and prints one word on stdout:
 #
 #   publish  a pushed tag vX.Y.Z whose version is not published yet
-#   check    a pull request whose version is newer than the latest release
 #   build    a manual run: build, publish nothing
 #   skip     anything else (a tag already published, a push that is not a tag)
 #
@@ -48,21 +47,6 @@ zip_published() { # <target> <version>
   esac
 }
 
-# True when v<version> is newer than latest.txt; a missing latest.txt counts as newer.
-newer_than_latest() { # <version>
-  local body code latest
-  body=$(mktemp)
-  code=$(curl -sS -A rheo-release -o "$body" -w '%{http_code}' "$RELEASES_URL/latest.txt")
-  case "$code" in
-    200) latest=$(tr -d '[:space:]' <"$body") ;;
-    404) rm -f "$body"; return 0 ;;
-    *) rm -f "$body"; echo "latest.txt answered $code" >&2; exit 1 ;;
-  esac
-  rm -f "$body"
-  [ "v$1" != "$latest" ] &&
-    [ "$(printf '%s\n%s\n' "v$1" "$latest" | sort -V | tail -n 1)" = "v$1" ]
-}
-
 main() {
   local kind=${1:?usage: release-mode.sh version|zips <target>...|crates}
   shift || true
@@ -100,17 +84,6 @@ main() {
         echo publish
       else
         echo "v$v is already published: skip" >&2
-        echo skip
-      fi
-      ;;
-    pull_request)
-      if [ "${TANGLED_PR_TARGET_BRANCH:-}" != main ]; then
-        echo "pull request into ${TANGLED_PR_TARGET_BRANCH:-?}, not main: skip" >&2
-        echo skip
-      elif newer_than_latest "$v"; then
-        echo check
-      else
-        echo "v$v is not newer than the latest release: skip" >&2
         echo skip
       fi
       ;;

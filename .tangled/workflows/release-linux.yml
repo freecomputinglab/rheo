@@ -1,8 +1,7 @@
 # Builds the two Linux binaries and publishes them to releases.ohrg.org.
 # The mode (see .tangled/scripts/release-mode.sh) decides what runs:
 #   publish  pushed tag vX.Y.Z whose version is not on the release site yet
-#   check    pull request with a newer version: build and zip, publish nothing
-#   build    manual run: the same
+#   build    manual run: build and zip, publish nothing
 #   skip     everything else: exits at once
 # Release workflows run in parallel and cannot hand files to each other, so
 # this one uploads its own zips.
@@ -10,11 +9,10 @@
 # Plain cargo, no `nix develop` (see ci.yml). Nix's glibc must not end up in the
 # binary: cargo-zigbuild links against glibc 2.31 instead, so the result runs
 # on Debian and Fedora as well as NixOS.
+# Pull requests do not run it: a release starts only from a pushed tag (or by hand).
 when:
   - event: [push]
     tag: ["v*"]
-  - event: [pull_request]
-    branch: [main]
   - event: [manual]
 
 engine: microvm

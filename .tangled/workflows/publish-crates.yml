@@ -1,15 +1,13 @@
 # Publishes the workspace crates to crates.io when a tag vX.Y.Z is pushed.
 # Modes (see .tangled/scripts/release-mode.sh):
 #   publish  pushed tag vX.Y.Z and crates.io lacks the version
-#   check    pull request with a newer version: `cargo publish --dry-run`
-#   build    manual run: the same dry run, publishes nothing
+#   build    manual run: `cargo publish --dry-run`, publishes nothing
 #   skip     everything else: exits at once
 # Plain cargo, no `nix develop` (see ci.yml).
+# Pull requests do not run it: a release starts only from a pushed tag (or by hand).
 when:
   - event: [push]
     tag: ["v*"]
-  - event: [pull_request]
-    branch: [main]
   - event: [manual]
 
 engine: microvm
@@ -55,7 +53,7 @@ steps:
   - name: Dry run
     command: |
       mode=$(cat .ci/mode)
-      { [ "$mode" = check ] || [ "$mode" = build ]; } || exit 0
+      [ "$mode" = build ] || exit 0
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       cargo publish --workspace --dry-run --allow-dirty
 

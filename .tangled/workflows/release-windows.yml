@@ -2,11 +2,10 @@
 # Same modes as release-linux.yml (see .tangled/scripts/release-mode.sh).
 # There is no Windows runner: cargo-xwin cross-compiles from Linux, fetching
 # the MSVC CRT and Windows SDK itself. clang and lld stand in for MSVC's tools.
+# Pull requests do not run it: a release starts only from a pushed tag (or by hand).
 when:
   - event: [push]
     tag: ["v*"]
-  - event: [pull_request]
-    branch: [main]
   - event: [manual]
 
 engine: microvm

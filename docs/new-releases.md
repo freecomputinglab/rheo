@@ -7,7 +7,6 @@ and decide what to do (`.tangled/scripts/release-mode.sh`):
 
 | Event | Condition | Mode | Effect |
 |---|---|---|---|
-| pull request into `main` | `vX.Y.Z` is newer than `latest.txt` on the release site | `check` | builds everything, `cargo publish --workspace --dry-run`, publishes nothing |
 | push of tag `vX.Y.Z` | the tag matches `Cargo.toml` and the zips or the crate version are not published yet (a mismatched tag fails) | `publish` | builds and publishes |
 | manual run | any | `build` | builds and zips, publishes nothing |
 | anything else | including a push of an already published tag | `skip` | exits at once |
@@ -17,7 +16,8 @@ and decide what to do (`.tangled/scripts/release-mode.sh`):
 1. **Open a PR into `main`** that bumps `[workspace.package] version` in `Cargo.toml` (e.g. `0.7.0`) and
    retitles the changelog section to that version.
 
-2. **The PR runs the release check.** Three workflows run in parallel:
+2. **Dry-run the release on the PR's branch.** Pull requests do not run the release workflows, which start from a
+   pushed tag or by hand. From the Pipelines tab, run these three by hand on the PR's branch (mode `build`):
    - `release-linux`: `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, built with cargo-zigbuild
      against glibc 2.31 so the binaries run on Debian and Fedora.
    - `release-windows`: `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, cross-compiled with cargo-xwin.
@@ -25,7 +25,7 @@ and decide what to do (`.tangled/scripts/release-mode.sh`):
 
    The two Apple targets are not built yet: there is no macOS builder on the spindle.
 
-3. **Merge the PR** once the checks are green and the changes are reviewed. Nothing publishes on merge.
+3. **Merge the PR** once `ci` and the three dry runs are green and the changes are reviewed. Nothing publishes on merge.
 
 4. **Push the annotated tag** `vX.Y.Z` on the merge commit, its message the changelog section, to the Tangled
    remote. This is done by hand. The push runs the three workflows in `publish` mode, which:

@@ -47,7 +47,8 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
    releases.ohrg.org. Check `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz` is 200.
 4. **Release PR.** There is no 0.6.5 (GitHub #182 was closed unreleased): everything since 0.6.4 ships as 0.7.0.
    Open a PR on Tangled that bumps `[workspace.package] version` to 0.7.0 and retitles the changelog's Unreleased
-   section. Its pipelines run in `check` mode (every target built, crates dry-run, nothing published).
+   section. Only `ci` runs on it; run `release-linux`, `release-windows` and `publish-crates` by hand on its
+   branch (mode `build`: every target built, crates dry-run, nothing published).
 5. **Merge, then tag.** Merging publishes nothing (releases trigger on a pushed `v*` tag since 2026-12-10). Push
    the annotated tag on the merge commit (message = the changelog section): `git tag -a v0.7.0 -m "<notes>" &&
    git push tangled v0.7.0` (jj cannot push tags). That push runs the release pipelines in `publish` mode; a tag
