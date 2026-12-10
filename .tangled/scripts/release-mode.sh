@@ -7,7 +7,7 @@
 #   skip     anything else (every ordinary push to main after a release)
 #
 # Usage:
-#   release-mode.sh version                print the rheo version from Cargo.toml
+#   release-mode.sh version                print the rheo version from Cargo.toml (no cargo needed)
 #   release-mode.sh zips <target>...       "published" = every rheo-<target>.zip is on releases.ohrg.org
 #   release-mode.sh crates                 "published" = crates.io has the version
 #
@@ -19,8 +19,8 @@ RELEASES_URL="https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo"
 BUCKET_PREFIX="tangled/fcl.ohrg.org/rheo"
 
 version() {
-  cargo metadata --no-deps --format-version 1 |
-    jq -r '.packages[] | select(.name=="rheo") | .version'
+  # Read it from Cargo.toml directly: cargo is not installed yet when this runs.
+  awk -F'"' '/^\[workspace\.package\]/ {f=1; next} f && /^\[/ {exit} f && /^version[[:space:]]*=/ {print $2; exit}' Cargo.toml
 }
 
 # crates.io answers 200 (published) or 404 (not). Anything else is an error,

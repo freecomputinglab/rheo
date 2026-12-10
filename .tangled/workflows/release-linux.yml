@@ -48,18 +48,20 @@ cache:
 
 # Steps share the workspace but not their environment, so each one sets its own.
 steps:
-  - name: Install the pinned toolchain
-    command: |
-      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
-      rustup toolchain install
-      rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
-
   - name: Decide what to do
     command: |
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       set -o pipefail
+      mkdir -p .ci
       .tangled/scripts/release-mode.sh zips x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu | tee .ci/mode
       echo "mode: $(cat .ci/mode)"
+
+  - name: Install the pinned toolchain
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
 
   - name: Build x86_64-unknown-linux-gnu
     command: |

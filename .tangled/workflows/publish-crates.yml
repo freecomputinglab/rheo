@@ -36,17 +36,19 @@ cache:
     when: always
 
 steps:
-  - name: Install the pinned toolchain
-    command: |
-      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
-      rustup toolchain install
-
   - name: Decide what to do
     command: |
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       set -o pipefail
+      mkdir -p .ci
       .tangled/scripts/release-mode.sh crates | tee .ci/mode
       echo "mode: $(cat .ci/mode)"
+
+  - name: Install the pinned toolchain
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
 
   # --allow-dirty: .ci/ is untracked in the checkout, and cargo refuses to
   # publish a dirty tree otherwise. Nothing under .ci/ is packaged.

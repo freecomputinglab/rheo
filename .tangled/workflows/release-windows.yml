@@ -37,18 +37,20 @@ cache:
     when: always
 
 steps:
-  - name: Install the pinned toolchain
-    command: |
-      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
-      rustup toolchain install
-      rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
-
   - name: Decide what to do
     command: |
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       set -o pipefail
+      mkdir -p .ci
       .tangled/scripts/release-mode.sh zips x86_64-pc-windows-msvc aarch64-pc-windows-msvc | tee .ci/mode
       echo "mode: $(cat .ci/mode)"
+
+  - name: Install the pinned toolchain
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
 
   - name: Build x86_64-pc-windows-msvc
     command: |

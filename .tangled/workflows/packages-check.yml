@@ -1,4 +1,4 @@
-# These build and publish the @rheo Typst packages in packages/, and run only when it changes.
+# These check the @rheo Typst packages in packages/, and run only when it changes.
 # Tests and lints. Deliberately NOT folded into publish-packages.yml: a release
 # run must not be gated on a demo build, and a pull request needs these checks
 # before merge, where the publish workflow only runs on push to main.
@@ -8,7 +8,7 @@
 # needs no edit here.
 when:
   - event: [push]
-    branch: ["**"]
+    branch: [main]
     paths: ["packages/**"]
   - event: [pull_request]
     branch: [main]
