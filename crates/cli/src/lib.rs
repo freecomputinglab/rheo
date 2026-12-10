@@ -275,6 +275,15 @@ fn parse_inputs(sub: &ArgMatches) -> Result<HashMap<String, String>> {
                 ),
             });
         }
+        if key == rheo_core::config::RESERVED_VERSION_INPUT_KEY {
+            return Err(RheoError::ProjectConfig {
+                message: format!(
+                    "--input {key}=... is reserved: rheo owns the `{key}` key, which \
+                     carries the running rheo version that every package reads. Choose \
+                     another name, e.g. a package-prefixed one like `rookery-exclude`."
+                ),
+            });
+        }
         map.insert(key.to_string(), value.to_string());
     }
     Ok(map)
@@ -1214,6 +1223,21 @@ mod tests {
         let err = parse_inputs(&matches).expect_err("the reserved key must fail");
         assert!(
             err.to_string().contains("rheo-ligaments"),
+            "error should name the reserved key, got: {err}",
+        );
+    }
+
+    /// `--input rheo-version=...` is rejected like the other reserved keys,
+    /// rather than accepted and silently dropped later in `build_inputs`.
+    #[test]
+    fn test_parse_inputs_rejects_reserved_version_key() {
+        let cmd = input_only_command();
+        let matches = cmd
+            .try_get_matches_from(["test", "--input", "rheo-version=forged"])
+            .unwrap();
+        let err = parse_inputs(&matches).expect_err("the reserved key must fail");
+        assert!(
+            err.to_string().contains("rheo-version"),
             "error should name the reserved key, got: {err}",
         );
     }

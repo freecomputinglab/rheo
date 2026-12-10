@@ -1,5 +1,20 @@
 # Unreleased — user-visible changes
 
+## `rheo lsp` runs the language server, and `rheo watch --lsp` feeds it
+
+`rheo lsp` is a new language server for Typst projects. It runs tinymist
+itself, so an editor attaches `rheo lsp` in place of tinymist, and
+`rheo lsp root <path>` prints the project root containing a path. `rheo watch
+--lsp` also writes check results for a running `rheo lsp` to follow. A Neovim
+plugin that starts it lives in `editors/nvim`.
+
+Every world, `rheo lsp`'s included, now carries a top-level string
+`sys.inputs.rheo-version`. Detect a rheo build with `"rheo-version" in
+sys.inputs`, not `"rheo-context" in sys.inputs`: `rheo lsp` can pass tinymist
+only string inputs, so it omits `rheo-context`. `rheo-version` is reserved like
+`rheo-context`, `rheo-spine` and `rheo-ligaments`, and is rejected in both
+`[inputs]` and `--input`.
+
 ## Breaking: the spine moves from `sys.inputs.rheo-context` to `sys.inputs.rheo-spine`
 
 `spine` and `spine-flat` are no longer on `sys.inputs.rheo-context`. They sit

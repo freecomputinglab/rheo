@@ -7,7 +7,8 @@ priority: 2
 labels:
 - release-0-7-0
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T19:24:55+01:00
 ---
 Touches: crates/cli/src/lib.rs, docs/contract.md, changelog.md
 

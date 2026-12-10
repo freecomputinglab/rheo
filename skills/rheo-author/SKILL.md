@@ -51,9 +51,8 @@ Flags on both `compile` and `watch`:
 - `--input KEY=VALUE` — set a `sys.inputs` key for the compile. Repeatable; split
   on the FIRST `=` only (`--input a=x=y` sets `a` to `x=y`); values are always
   strings. Overrides the same key from `[inputs]` in `rheo.toml`, per key — keys
-  the flag doesn't name keep their table value. `rheo-context`, `rheo-spine`
-  and `rheo-ligaments` are reserved and rejected; `rheo-version` is not
-  rejected here but is ignored — rheo always sets it itself.
+  the flag doesn't name keep their table value. `rheo-context`, `rheo-spine`,
+  `rheo-ligaments` and `rheo-version` are reserved and rejected.
 
 `--open` is watch-only. So is `--lsp`: `rheo watch --lsp` also writes check
 results for a running `rheo lsp` to follow.
@@ -657,9 +656,8 @@ read `rheo-spine` first and fall back on an older rheo:
 }
 ```
 
-**Reserved `sys.inputs` keys** — rheo owns `rheo-context`, `rheo-spine` and
-`rheo-ligaments`, each rejected in `[inputs]` and `--input`, and
-`rheo-version`, rejected in `[inputs]` and ignored from `--input`.
+**Reserved `sys.inputs` keys** — rheo owns `rheo-context`, `rheo-spine`,
+`rheo-ligaments` and `rheo-version`, each rejected in `[inputs]` and `--input`.
 
 **Passing it to a package.** A package can't see a vertebra's local
 `rheo-context()` implicitly — Typst functions capture their definition scope,

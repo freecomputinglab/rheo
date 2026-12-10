@@ -121,7 +121,7 @@ Typst through `WorldSpec::user_inputs` → `build_inputs`
 | --- | --- | --- |
 | Value type | `str`, always. No coercion in either source: a non-string in `[inputs]` is a config error, and `--input` has nothing but strings to give. | Stable |
 | Key namespace | Flat and bundle-global, shared by every package in the project. | Stable |
-| Reserved keys | `rheo-context`, `rheo-spine`, `rheo-ligaments`. Rejected by both sources, and ignored a third time in `build_inputs` so a library caller constructing `WorldSpec` directly cannot get past it either. | Stable |
+| Reserved keys | `rheo-context`, `rheo-spine`, `rheo-ligaments`, `rheo-version`. Rejected by both sources, and ignored a third time in `build_inputs` so a library caller constructing `WorldSpec` directly cannot get past it either. | Stable |
 | Absent key | Not present in the dict — read with `sys.inputs.at("key", default: ..)`. There is no empty-string stand-in. | Stable |
 
 PREFIX A PACKAGE-READ KEY WITH THE PACKAGE NAME — `rookery-exclude`, not
