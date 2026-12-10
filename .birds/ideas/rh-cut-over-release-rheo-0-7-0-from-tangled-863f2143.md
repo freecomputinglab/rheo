@@ -1,0 +1,121 @@
+---
+id: rh-cut-over-release-rheo-0-7-0-from-tangled-863f2143
+short-id: '863'
+title: 'Cut over: release rheo 0.7.0 from Tangled'
+created-at: 2026-12-10T17:05:23+01:00
+priority: 3
+labels:
+- tangled-migration
+- human
+deps: []
+closed: false
+---
+> Moved from the tangled_migration tracker (`/home/lox/box/tangled_migration`) on 2026-12-10.
+
+**Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
+**rheo 0.7.0 only** (rookery releases through its own birds once it moves).
+
+## Goal
+
+rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on releases.ohrg.org, and
+`cargo binstall rheo` installs it without compiling.
+
+## Already done (2026-12-10, for orientation)
+
+- rheo is on Tangled as a monorepo (`tests/`, `site/`, `skills/rheo-author/`, `packages/`); GitHub workflows deleted.
+- `@rheo` packages publish from rheo's `packages-publish.yml` (first run green, all 19 already released).
+- Release workflows `release-linux.yml`, `release-windows.yml`, `publish-crates.yml` (mode chosen by
+  `.tangled/scripts/release-mode.sh`; see `docs/new-releases.md`). Secrets are in place.
+- GitHub: rheo is a live mirror with a README banner; rheo-tests, rheo-author, rheo-packages, rheo.ohrg.org are
+  archived. rheo.ohrg.org builds on Cloudflare Pages from `site/` of the GitHub mirror.
+
+## Steps
+
+1. **Dry runs.** Run `release-linux`, `release-windows` and `publish-crates` by hand from rheo's Pipelines tab:
+   each prints `mode: build` and goes green (re-run once if a cold build times out; the cache is kept). This is
+   the first build of the two aarch64 targets.
+2. **Skill birds.** In rheo's own tracker (`cd /home/lox/code/_tangled/rheo && bd list`), unpark and land the two
+   `release-0-7-0` birds ("Catch the rheo-author skill up to rheo 0.6.4", then "Teach the rheo-author skill rheo
+   0.7.0"), so `skills/rheo-author/SKILL.md` ships current.
+3. **Local package check.** Build rheo from `main`, clear the package cache (`cargo run -- clean <path> --packages`)
+   and compile a project that imports a `@rheo` package with `RUST_LOG=rheo=debug`: it must download from
+   releases.ohrg.org. Check `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz` is 200.
+4. **Release PR.** There is no 0.6.5 (GitHub #182 was closed unreleased): everything since 0.6.4 ships as 0.7.0.
+   Open a PR on Tangled that bumps `[workspace.package] version` to 0.7.0 and retitles the changelog's Unreleased
+   section. Its pipelines run in `check` mode (every target built, crates dry-run, nothing published).
+5. **Merge, then tag.** Merging publishes nothing (releases trigger on a pushed `v*` tag since 2026-12-10). Push
+   the annotated tag on the merge commit (message = the changelog section): `git tag -a v0.7.0 -m "<notes>" &&
+   git push tangled v0.7.0` (jj cannot push tags). That push runs the release pipelines in `publish` mode; a tag
+   that does not match `Cargo.toml` fails. When green:
+   `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip` is 200,
+   `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` says `v0.7.0`, and crates.io lists 0.7.0 for all
+   five crates. The mirror copies the tag to GitHub. No macOS targets unless the
+   bird "Set up macOS builders for spindle" has landed (operator decision, 2026-12-10).
+6. **End-to-end.** On a clean machine or container, `cargo binstall rheo` downloads the zip from releases.ohrg.org
+   rather than compiling.
+
+## Known gap, accepted
+
+rheo ≤0.6.4 has the GitHub package URL compiled in, so it will not see `@rheo` package versions published only to
+releases.ohrg.org. If that matters, publish new package versions to GitHub's (archived) rheo-packages releases by
+hand during a transition window, or tell users to upgrade.
+
+## Verify
+
+- `cargo binstall rheo` on a clean machine installs 0.7.0 without compiling.
+- `bd ready` in `/home/lox/box/tangled_migration` lists "rheo.ohrg.org: Tangled links and download".
+
+## Context (shared by every bird in this project)
+
+The rheo project family is moving from GitHub (`github.com/freecomputinglab/*`) to Tangled
+(tangled.org), under the org handle `fcl.ohrg.org`. Repos are cloned at `https://tangled.org/fcl.ohrg.org/<repo>`.
+Local checkouts live side by side under `/home/lox/code/_fcl/` (`rheo`, `rheo-tests`,
+`rookery`, `rheo.ohrg.org`, `rheoify`) until their repo has moved: **a moved repo's checkout lives
+under `/home/lox/code/_tangled/` instead**, so the folder says whether it has moved. Already there:
+`rheo-author`, `rheo-packages` and `rheo` (moved). A path in a bird under `_fcl/` whose folder is
+gone has moved: look under `_tangled/`.
+
+**rheo becomes a monorepo.** rheo-tests, rheo.ohrg.org and the rheo-author skill do not move as repos of
+their own: snapshot copies (no history) become `tests/`, `site/` and `skills/rheo-author/` inside `rheo`
+before rheo moves. Their GitHub repos are archived with a "merged into rheo" notice. Only rheo and rookery are mirrored (rheo-packages will fold into rheo as `packages/`, and its
+GitHub repo is then archived); rheoify stays a private GitHub repo and is not migrated. `tests/` is its own Cargo workspace, with path dependencies `../crates/*`.
+rheo.ohrg.org is built by Cloudflare Pages from the GitHub mirror of rheo, with root directory `site/`.
+
+Tangled CI runs on **spindles**: YAML files in `.tangled/workflows/*.yml` (docs:
+https://tangled.org/docs/spindles/workflows/ and https://tangled.org/docs/spindles/engines/).
+
+**Release files are objects in a Cloudflare R2 bucket.** The bucket is named `releases` and is
+served directly at `https://releases.ohrg.org/` through the bucket's custom domain: an object's key is
+its URL path, so the object `tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip`
+is `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip`.
+There is no redirect, no server, no git branch and no Tangled artifact anywhere in this design.
+(Tangled Sites was tried first and serves no file below a site's root; see `repos.md`.) Keys:
+
+| Object key | What |
+|---|---|
+| `tangled/fcl.ohrg.org/<repo>/<tag>/<file>` | one released file |
+| `tangled/fcl.ohrg.org/rheo/latest.txt` | the newest rheo tag, e.g. `v0.7.0`, one line |
+
+So `@rheo` packages are at `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/<name>-<version>/<name>-<version>.tar.gz`
+(the same layout GitHub releases used) and rheo binaries at
+`https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v<version>/rheo-<target>.zip`.
+Package versions are kept forever (they are small); only the **3 newest rheo versions** are kept
+(about 135 MiB each). Older rheo binaries stay on the GitHub releases.
+
+**Every release workflow publishes with the AWS CLI** (nixpkgs `awscli2`, command `aws`) against R2's
+S3 endpoint. There is no custom publishing tool. The spindle secrets `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` (an R2 API token scoped to the `releases` bucket) and `R2_ENDPOINT`
+(`https://<account-id>.r2.cloudflarestorage.com`) arrive as environment variables; a workflow also
+sets `AWS_DEFAULT_REGION=auto`. The calls:
+- upload: `aws s3 cp <file> "s3://releases/<key>" --endpoint-url "$R2_ENDPOINT"`;
+- exists: `aws s3api head-object --bucket releases --key <key> --endpoint-url "$R2_ENDPOINT"` (exit 0 = present);
+- list: `aws s3 ls "s3://releases/<prefix>" --endpoint-url "$R2_ENDPOINT"`;
+- delete a folder: `aws s3 rm "s3://releases/<prefix>" --recursive --endpoint-url "$R2_ENDPOINT"`.
+
+Uploads of different keys never conflict, so workflows running in parallel need no coordination.
+Only rheo prunes old versions and writes `latest.txt`, and both steps are idempotent.
+
+The old GitHub repos stay up, not archived, with their releases intact: every rheo already installed
+has GitHub URLs compiled in. Each mirrored repo becomes a read-only mirror: a spindle workflow in each mirrored repo
+pushes `main` and its tags to GitHub on every merge (it never deletes anything there), so the
+repos stay findable and keep their stars. Tangled is the only place changes are made.
