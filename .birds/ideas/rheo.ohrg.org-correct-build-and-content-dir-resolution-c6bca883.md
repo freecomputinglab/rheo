@@ -6,7 +6,8 @@ priority: 4
 labels:
 - fix-build-content-dir
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:54+01:00
 ---
 Touches: site/pages/build-dir.typ, site/pages/content-dir.typ
 

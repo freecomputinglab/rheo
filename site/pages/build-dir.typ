@@ -17,8 +17,9 @@ build/
     └── portable_epubs.pdf
 ```
 
-The build directory path is calculated _relative to the content directory_.
-This is important, as if you change the #link(<content-dir>)[content directory], then your build directory path will become relative to that directory.  
+A `build_dir` set in `rheo.toml` is relative to the project directory, the one that holds `rheo.toml`.
+A `--build-dir` flag is relative to wherever you run the command.
+Changing the #link(<content-dir>)[content directory] does not move the build directory.
 
 = Configuration 
 == CLI flag 
@@ -27,6 +28,8 @@ You can specify a build directory with either the `compile` or `watch` commands:
 ```bash
 rheo compile path/to/project --build-dir path/to/build
 ```
+
+The flag overrides any `build_dir` in `rheo.toml`.
 
 == `rheo.toml` 
 The build directory is specified at the top level of the `rheo.toml`:
