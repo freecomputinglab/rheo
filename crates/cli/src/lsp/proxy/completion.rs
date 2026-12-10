@@ -9,6 +9,9 @@ use std::collections::HashMap;
 /// LSP `CompletionItemKind.Reference`, the kind tinymist gives labels.
 const REFERENCE: u64 = 18;
 
+/// The most items a reply carries; the editor re-asks as the user types.
+const MAX_ITEMS: usize = 100;
+
 /// A pending completion request whose cursor sits on a label reference.
 #[derive(Debug)]
 pub struct LabelCompletion {
@@ -56,6 +59,7 @@ impl LabelCompletion {
         let names: Vec<&str> = items.keys().map(String::as_str).collect();
         let ranked: Vec<String> = LabelMatcher::rank(&names, &self.reference.typed)
             .into_iter()
+            .take(MAX_ITEMS)
             .map(String::from)
             .collect();
         let reference = &self.reference;
@@ -137,6 +141,16 @@ mod tests {
         let index = [(reserved.as_str(), None), ("zzz", None), ("abc", None)];
         let reply = completion("@ab", 3).reply(&json!([]), index);
         assert_eq!(labels(&reply), ["abc"]);
+    }
+
+    #[test]
+    fn replies_are_capped_best_first() {
+        let names: Vec<String> = (0..150).map(|i| format!("a{i:03}")).collect();
+        let index: Vec<(&str, Option<&str>)> = names.iter().map(|n| (n.as_str(), None)).collect();
+        let reply = completion("@a", 2).reply(&Value::Null, index);
+        let got = labels(&reply);
+        assert_eq!(got.len(), 100);
+        assert_eq!(reply["items"][0]["sortText"], "00000");
     }
 
     #[test]

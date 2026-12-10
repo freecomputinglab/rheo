@@ -25,6 +25,7 @@ use reload::{WatchedChanges, file_uri_path};
 use rheo_core::buffers::Buffers;
 use rheo_core::label_cache::CacheKey;
 use rheo_core::labels::LabelIndex;
+use rheo_core::parser::LabelSites;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -36,6 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
+use typst::syntax::Source;
 
 /// Failure policy: fail open to passthrough, never closed to silence. A
 /// project that cannot open proxies bare for the session with one
@@ -210,8 +212,6 @@ struct EditorSession {
     semantic_tokens: HashMap<String, bool>,
     /// The serialized id of the editor's `initialize` request.
     initialize_id: Option<String>,
-    /// Pending completion requests on a label reference, by serialized id.
-    completions: HashMap<String, LabelCompletion>,
     /// Checks the project on open and save; opened with `project`.
     checker: Option<ProjectChecker>,
     /// Whether the editor accepts `workspace/didChangeWatchedFiles`
@@ -236,7 +236,6 @@ impl EditorSession {
             requests: HashMap::new(),
             semantic_tokens: HashMap::new(),
             initialize_id: None,
-            completions: HashMap::new(),
             checker: None,
             dynamic_watch: false,
             work_done_progress: false,
@@ -489,7 +488,6 @@ impl EditorSession {
     /// The message the page child gets in place of `message`, or `None` to
     /// forward it unchanged — always `None` outside a rheo project.
     fn page_message(&mut self, message: &Value) -> Option<Value> {
-        self.remember_label_completion(message, Self::document_uri(message));
         let project = self.project.as_deref()?;
         if message.get("method").and_then(Value::as_str) == Some("initialize") {
             self.initialize_id = message.get("id").map(Value::to_string);
@@ -533,6 +531,30 @@ impl EditorSession {
             return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
         let text = self.documents.text(Self::document_uri(message)?)?;
+        if message.get("method").and_then(Value::as_str) == Some("textDocument/completion") {
+            let completion = LabelCompletion::at(text, message.pointer("/params/position")?)?;
+            let indexed = self.view.lock().labels();
+            let mut names: Vec<(String, Option<String>)> = indexed
+                .iter()
+                .map(|l| {
+                    (
+                        l.name.clone(),
+                        l.page.as_ref().map(|p| p.as_str().to_string()),
+                    )
+                })
+                .collect();
+            let sites = LabelSites::from_source(&Source::detached(text));
+            for site in sites.definitions {
+                if !names.iter().any(|(n, _)| *n == site.name) {
+                    names.push((site.name, None));
+                }
+            }
+            let result = completion.reply(
+                &Value::Null,
+                names.iter().map(|(n, p)| (n.as_str(), p.as_deref())),
+            );
+            return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        }
         if let Some(query) = ReferencesQuery::at(message, text) {
             let (labels, index) = {
                 let view = self.view.lock();
@@ -556,24 +578,6 @@ impl EditorSession {
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
 
-    /// Remembers a completion request on a label reference in the open page
-    /// `uri`, read before its position moves to synthesized lines.
-    fn remember_label_completion(&mut self, message: &Value, uri: Option<&str>) {
-        if message.get("method").and_then(Value::as_str) != Some("textDocument/completion") {
-            return;
-        }
-        let (Some(id), Some(text), Some(position)) = (
-            message.get("id"),
-            uri.and_then(|uri| self.documents.text(uri)),
-            message.pointer("/params/position"),
-        ) else {
-            return;
-        };
-        if let Some(completion) = LabelCompletion::at(text, position) {
-            self.completions.insert(id.to_string(), completion);
-        }
-    }
-
     /// The message the editor gets in place of the page child's `message`,
     /// its lines moved to the author's, or `None` to drop a notification or
     /// request whose position the author did not write. A response is always
@@ -587,7 +591,6 @@ impl EditorSession {
             let uri = id.as_ref().and_then(|id| self.requests.remove(id));
             let tokens = id.as_ref().and_then(|id| self.semantic_tokens.remove(id));
             let is_initialize = id.is_some() && id == self.initialize_id;
-            let completion = id.and_then(|id| self.completions.remove(&id));
             if let Some(result) = message.get_mut("result") {
                 if is_initialize {
                     // Plain `full` tells the editor never to ask for deltas,
@@ -609,15 +612,6 @@ impl EditorSession {
                 }
                 if self.documents.to_author(result, uri.as_deref()) == Translated::Unmappable {
                     *result = Value::Null;
-                }
-                if let Some(completion) = completion {
-                    let labels = self.view.lock().labels();
-                    *result = completion.reply(
-                        result,
-                        labels
-                            .iter()
-                            .map(|l| (l.name.as_str(), l.page.as_ref().map(|p| p.as_str()))),
-                    );
                 }
             }
             return Some(message);
@@ -1141,28 +1135,32 @@ mod tests {
     }
 
     #[test]
-    fn completion_on_a_label_answers_with_ranked_label_items() {
-        let (_tmp, mut session, uri, delta) = open_page();
+    fn completion_on_a_label_is_answered_with_buffer_labels() {
+        let (_tmp, mut session, uri, _delta) = open_page();
         let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
             "textDocument": {"uri": uri, "version": 2},
-            "contentChanges": [{"text": "= A\nSee @in"}]}});
+            "contentChanges": [{"text": "= A <fresh>\nSee @fr"}]}});
         session.page_message(&change);
         let request = json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion",
             "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 7}}});
-        session.page_message(&request);
-        let edit = |line| {
-            json!({"range": {"start": {"line": line, "character": 5},
-            "end": {"line": line, "character": 7}}, "newText": "intro"})
-        };
-        let reply = json!({"jsonrpc": "2.0", "id": 3, "result": {"isIncomplete": false,
-            "items": [{"label": "intro", "kind": 18, "textEdit": edit(delta + 1)},
-                {"label": "str", "kind": 15}]}});
-        let out = session.editor_message(reply).unwrap();
+        let out = session.answer(&request).expect("answered by the proxy");
+        assert_eq!(out["id"], 3);
         let items = out["result"]["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1, "{out}");
-        assert_eq!(items[0]["textEdit"], edit(1));
+        assert_eq!(items[0]["label"], "fresh", "{out}");
+        assert_eq!(items[0]["textEdit"]["newText"], "fresh");
         assert_eq!(out["result"]["isIncomplete"], true);
-        assert!(session.completions.is_empty());
+    }
+
+    #[test]
+    fn completion_off_a_label_is_forwarded() {
+        let (_tmp, mut session, uri, _delta) = open_page();
+        let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "= A\nplain"}]}});
+        session.page_message(&change);
+        let request = json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 3}}});
+        assert!(session.answer(&request).is_none());
     }
 
     #[test]
