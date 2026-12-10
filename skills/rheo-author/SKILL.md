@@ -24,6 +24,14 @@ delegate to the `typst-author` skill.
   `[packages.<ns>]` `repo` namespaces. Nothing prunes them during a build, and
   never run it while one is going.
 - `rheo migrate <path> [--apply]` — upgrade an older project; dry run without `--apply`.
+- `rheo lsp` — a language server on stdio that proxies `tinymist` (which must be
+  on `PATH`), so the editor sees rheo's injected context — `rheo-context()`,
+  prelude bindings, cross-file labels — instead of a wall of unknown-variable
+  errors. It starts only inside a project with a `rheo.toml` (an empty one is
+  enough), found by searching upward from the file. Use it **instead of**
+  attaching tinymist to the same buffers, never alongside it. `rheo lsp root
+  [path]` prints the project root containing `path` (default `.`). A Neovim
+  plugin lives in `editors/nvim` of the rheo repo.
 
 Flags on both `compile` and `watch`:
 
@@ -43,10 +51,12 @@ Flags on both `compile` and `watch`:
 - `--input KEY=VALUE` — set a `sys.inputs` key for the compile. Repeatable; split
   on the FIRST `=` only (`--input a=x=y` sets `a` to `x=y`); values are always
   strings. Overrides the same key from `[inputs]` in `rheo.toml`, per key — keys
-  the flag doesn't name keep their table value. `rheo-context` is reserved and
-  rejected.
+  the flag doesn't name keep their table value. `rheo-context`, `rheo-spine`
+  and `rheo-ligaments` are reserved and rejected; `rheo-version` is not
+  rejected here but is ignored — rheo always sets it itself.
 
-`--open` is watch-only.
+`--open` is watch-only. So is `--lsp`: `rheo watch --lsp` also writes check
+results for a running `rheo lsp` to follow.
 
 `rheo init` scaffolds:
 
@@ -67,7 +77,7 @@ my-project/
 Defaults (applied when keys are omitted):
 
 ```toml
-version = "0.6.4"
+version = "0.7.0"
 content_dir = "./"
 build_dir   = "build"
 formats     = ["pdf", "html", "epub"]
@@ -92,14 +102,46 @@ rookery-exclude = "private"
 
 One flat table of string-valued keys, seeded onto `sys.inputs` for every
 compile — the only channel by which a build parameterises Typst, which has no
-environment access. A non-string value is a config error; `rheo-context` is
-reserved and rejected. `--input KEY=VALUE` overrides a key per build, so the
-table is the ordinary build's baseline. Read with
+environment access. A non-string value is a config error; `rheo-version`,
+`rheo-context`, `rheo-spine` and `rheo-ligaments` are reserved and rejected.
+`--input KEY=VALUE` overrides a key per build, so the table is the ordinary
+build's baseline. Read with
 `sys.inputs.at("key", default: ..)` — an absent key is missing, not `""`. It
 needs no `#context`, so a package can branch on it structurally (emit an
 element or not), which is how `@rheo/rookery` reads `rookery-exclude`. The
 namespace is flat and shared by every package: a package-read key should carry
 the package's name as a prefix.
+
+### `[watch]`: narrowed rebuilds and the memo cache
+
+```toml
+[watch]
+narrow     = false   # false (default) | true | "auto"
+cache_size = 10      # default 10; 0 clears the memo cache every rebuild
+```
+
+- `narrow = true` — editing one spine vertebra under `rheo watch` recompiles
+  only that vertebra, plus any vertebra whose bound keys (see "Ligaments") the
+  change invalidated; the last compile's cached ligaments are fed back in so
+  cross-vertebra reads still resolve. A changed attach propagates to its
+  binders in further rounds until nothing new changes. A prelude, marrow,
+  `rheo.toml`, package code, a non-vertebra file, the session's first build, or
+  a dependent set past a quarter of the spine still rebuilds in full. Each
+  rebuild logs which path it took.
+- `narrow = "auto"` — narrows only where narrowing is likely to be faster: an
+  edit to a page whose attached keys other pages bind rebuilds in full until an
+  edit to that page has been seen to leave its attaches unchanged (a round with
+  a changed ligament feed runs cold). The history lasts one watch session.
+- **`narrow` (`true` or `"auto"`) is only safe once every package the project
+  uses reads cross-vertebra data through ligaments. Otherwise a package that
+  queries the live bundle sees only the narrowed subset, and a page silently
+  loses cross-vertebra content.** rheo cannot detect this; leave it off unless
+  you know.
+- `cache_size` — how many rebuilds an unused Typst memo-cache entry survives.
+  The default keeps a warm rebuild about three times faster than a cold one, at
+  the cost of RSS growing ~2 GB per rebuild until it levels off;
+  smaller values trade rebuild speed for memory, and `0` clears the cache after
+  every rebuild. One-shot `rheo compile` never evicts.
 
 ### Path resolution (load-bearing gotcha)
 
@@ -183,7 +225,11 @@ title = "My Book"
 
 PDF combines its spine into a single document by default, rewriting
 cross-`.typ` links as internal section references; HTML and EPUB always
-produce one output per vertebra. There is no `vertebrae` key any more — order
+produce one output per vertebra. The combined PDF is named after its spine
+title — `[pdf.spine] title`, else `[spine] title`, with `/` and `\` turned
+into `-` (`title = "Thesis/Draft 2"` builds
+`Thesis-Draft 2.pdf`) — and after the project only when no title is
+set. There is no `vertebrae` key any more — order
 comes from file/directory naming, `exclude`, and `[[spine.section]]`.
 
 ### `[spine] prelude`
@@ -239,6 +285,16 @@ copy = ["images/**"]
 ```
 
 Directory hierarchy is preserved in the output.
+
+**HTML images are published as files.** HTML output writes project images out
+as files and links them relative to each page, instead of inlining them as
+base64. PDF images, images from packages, and images made from bytes are still
+inlined. To restore full inlining:
+
+```toml
+[html]
+image_assets = false   # default true; HTML only, ignored for other formats
+```
 
 `copy` globs support brace alternation, e.g. `assets/*.{png,jpg}`; `*` does not
 cross `/`, `**` does. Since 0.6.3 the copy step and `rheo watch` share one glob
@@ -586,6 +642,25 @@ Fields:
 None of these need `#context` EXCEPT `metadata-of` — they read straight off
 `sys.inputs`.
 
+**Package code reading the spine off `sys.inputs`.** Since 0.7.0 `spine` and
+`spine-flat` are no longer on `sys.inputs.rheo-context`; they sit on the
+reserved `sys.inputs.rheo-spine`, an opaque store read with
+`.get("spine")`/`.get("spine-flat")`. `rheo-context()` still carries both, so
+project code — and any package taking `ctx: rheo-context()` — needs no change.
+A package reading `sys.inputs.rheo-context.spine`/`.spine-flat` directly must
+read `rheo-spine` first and fall back on an older rheo:
+
+```typst
+#let spine-flat() = {
+  let store = sys.inputs.at("rheo-spine", default: none)
+  if store != none { store.get("spine-flat") } else { sys.inputs.rheo-context.spine-flat }
+}
+```
+
+**Reserved `sys.inputs` keys** — rheo owns `rheo-context`, `rheo-spine` and
+`rheo-ligaments`, each rejected in `[inputs]` and `--input`, and
+`rheo-version`, rejected in `[inputs]` and ignored from `--input`.
+
 **Passing it to a package.** A package can't see a vertebra's local
 `rheo-context()` implicitly — Typst functions capture their definition scope,
 not the call site — so hand it in explicitly:
@@ -595,22 +670,29 @@ not the call site — so hand it in explicitly:
 #show: template.with(ctx: rheo-context())
 ```
 
-**Detecting a rheo build.** `sys.inputs.rheo-context` (a plain dict, not a
-function) is the file-independent half of the above — no `handle`, everything
-else. Use it to turn a native `typst compile` into a friendly error:
+**Detecting a rheo build.** Test for `"rheo-version" in sys.inputs`, a
+top-level string rheo seeds in every world — including `rheo lsp`, which can
+pass tinymist only string inputs and so omits `sys.inputs.rheo-context` (a
+plain dict, the file-independent half of the above). Detecting on
+`rheo-context` would misfire in the editor. Use it to turn a native
+`typst compile` into a friendly error:
 
 ```typst
-#let ctx = if "rheo-context" in sys.inputs { rheo-context() } else {
+#let ctx = if "rheo-version" in sys.inputs { rheo-context() } else {
   panic("Compile this with Rheo — https://rheo.ohrg.org")
 }
 ```
 
+A package reading data off `sys.inputs.rheo-context` directly should default
+it: under `rheo lsp` it is absent (degraded output in the editor, not an
+error).
+
 **Detecting rheo's version — three states, not two:**
-- `"rheo-context" not in sys.inputs` — no rheo at all, plain `typst compile`.
-  Not an error; this is a package's own feature-detect path.
-- `"rheo-context" in sys.inputs` but no `rheo-version` key — a rheo older
-  than the release that added the key.
 - `rheo-version` present — compare it and decide.
+- no `rheo-version`, but `"rheo-context" in sys.inputs` — a rheo older than
+  the release that added the key.
+- neither — no rheo at all, plain `typst compile`. Not an error; this is a
+  package's own feature-detect path.
 
 #### `metadata-of`: reading another vertebra's real metadata
 
@@ -931,7 +1013,8 @@ governs the project's own marrow only. A package wanting the prologue ships
 - Paths inside marrow resolve against the **project root**, not
   `content_dir`.
 - Typst can't list a directory — marrow finds things through `state`,
-  labels, or `sys.inputs.rheo-context`, never by scanning `content/`.
+  labels, or `sys.inputs` (the spine via `sys.inputs.rheo-spine.get(..)`, no
+  longer `sys.inputs.rheo-context`), never by scanning `content/`.
 - A `#show` rule inside an epilogue marrow affects only what marrow itself
   mints, not existing vertebrae; put it in a prologue to reach them.
 
@@ -1011,6 +1094,65 @@ not a build failure.
 Mints `feed.xml` with `notes/etal.html`'s compiled `<main>` spliced in, and
 adds an autodiscovery `<link>` to every page's `<head>`.
 
+### Ligaments
+
+Per-vertebra keys a page ATTACHES (each with an opaque Typst value) and keys it
+BINDS to. rheo harvests them after every bundle compile and never interprets a
+key — a package decides that `"tag:post"` means something; joining one page's
+binds against another's attaches is left to whoever minted the keys. Several
+vertebrae may attach the same key (tags, backlinks). They are what lets
+`[watch] narrow` recompile one vertebra and still answer cross-vertebra reads
+from the last compile's harvest.
+
+**Project code** (visible without an import in marrow; in a vertebra after
+`#import "/typ/rheo.typ": rheo-ligament-attach, rheo-ligament-bind, rheo-ligament-get`):
+
+```typst
+#rheo-ligament-attach("tag:post", (title: "Hello"))  // page: defaults to this vertebra
+#rheo-ligament-bind("tag:post")
+#let fed = rheo-ligament-get("tag:post")
+// none on a full build (no ligaments fed: fall back to a live query);
+// else an array of (page, value) pairs, possibly empty
+```
+
+- From marrow, pass `page:` explicitly — it runs outside any vertebra.
+- A bind key ending in `*` is a prefix bind (`rheo-ligament-bind("tag:*")`),
+  matching keys that did not exist at the page's last compile too.
+
+**Package code** can't import `/typ/rheo.typ`, so it emits the two
+fixed-shape labels itself (reading its page from `state("rheo-handle").get()`
+inside `context`) and reads the feed directly:
+
+```typst
+#metadata((page: page, key: "tag:post", value: v)) <rheo-ligament:attach>
+#metadata((page: page, key: "tag:post")) <rheo-ligament:bind>
+
+#let fed = {
+  let ls = sys.inputs.at("rheo-ligaments", default: none)
+  if ls == none { none } else { ls.get("tag:post") }
+}
+```
+
+`sys.inputs.rheo-ligaments` is an opaque value present on every compile, read
+only through `.get(key)` — not a dictionary: `.at("attaches")` no longer
+works. `.get` records a dependency on that one key, so a change to another key
+leaves Typst work that never read it cached.
+
+Gotchas:
+- The `rheo-ligament:` label prefix is reserved: authoring one in a
+  vertebra's own source is a hard build error, like `rheo-meta:`.
+- A narrowed round feeds the whole cached harvest, including the compiling
+  page's own entries, which may be stale. A package must prefer live data and
+  drop the compiling page's fed entries that it no longer produces.
+- `rheo-metadata(handle)` (and so `metadata-of`) falls back to a
+  `rheo-meta:<handle>` ligament — every vertebra attaches its own metadata
+  under that key — when the live beacon is missing from a narrower compile.
+  A page reading one handle's metadata can place `rheo-metadata-bind(handle)`
+  (imported from `/typ/rheo.typ` like the others);
+  one reading every handle's places `rheo-ligament-bind("rheo-meta:*")`.
+- A malformed attach/bind (missing or non-string `page`/`key`, or a `page`
+  not in the spine) is dropped with one warning per harvest, not an error.
+
 ## Slides (`@rheo/slides`)
 
 The `@rheo/slides` package compiles a single `.typ` file to both a RevealJS HTML presentation and a printable PDF script simultaneously.
@@ -1078,7 +1220,7 @@ if wanted:
 
 ```toml
 [pdf.spine]
-title = "My Presentation"
+title = "My Presentation"   # also names the file: My Presentation.pdf
 ```
 
 ### PDF output

@@ -8,7 +8,8 @@ labels:
 - release-0-7-0
 deps:
 - blocked-by:rh-catch-the-rheo-author-skill-up-to-rheo-c607f329
-closed: false
+closed: true
+closed-at: 2026-12-10T19:14:36+01:00
 ---
 Touches: skills/rheo-author/SKILL.md
 
