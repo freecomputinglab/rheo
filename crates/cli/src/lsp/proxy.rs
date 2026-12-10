@@ -8,6 +8,7 @@ mod labels;
 mod positions;
 mod reload;
 mod semantic_tokens;
+mod symbols;
 
 use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
 use super::framing::{Frame, Framing};
@@ -507,6 +508,15 @@ impl EditorSession {
     fn answer(&self, message: &Value) -> Option<Value> {
         let project = self.project.as_deref()?;
         let id = message.get("id")?;
+        if message.get("method").and_then(Value::as_str) == Some("workspace/symbol") {
+            let query = message.pointer("/params/query").and_then(Value::as_str);
+            let labels = self.view.lock().labels();
+            let open: Vec<_> = self.documents.texts().collect();
+            let root = &project.build().project().root;
+            let result =
+                symbols::workspace_symbols(&labels, query.unwrap_or_default(), root, &open);
+            return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        }
         let query = LabelQuery::at(message, self.documents.text(Self::document_uri(message)?)?)?;
         let labels = self.view.lock().labels();
         let open: Vec<_> = self.documents.texts().collect();
@@ -1158,6 +1168,31 @@ mod tests {
         assert!(
             session.answer(&definition(23)).is_none(),
             "no site: forwarded"
+        );
+    }
+
+    #[test]
+    fn workspace_symbol_is_answered_by_the_proxy() {
+        let (_tmp, root) = project_dir();
+        std::fs::write(root.join("content/b.typ"), "= B <bee>\n").unwrap();
+        let mut session = EditorSession::new(None);
+        let checked = session.checked.take().unwrap();
+        let init = json!({"rootUri": format!("file://{}", root.display())});
+        session.initialize(Some(&init)).unwrap();
+        let uri = format!("file://{}", root.join("content/a.typ").display());
+        session.page_message(&did_open(&uri));
+        let done = checked.recv_timeout(std::time::Duration::from_secs(60));
+        session.view.lock().checked(done.expect("a check"));
+        let request = json!({"jsonrpc": "2.0", "id": 4, "method": "workspace/symbol",
+            "params": {"query": "bee"}});
+        let answer = session.answer(&request).expect("answered by the proxy");
+        assert_eq!(answer["id"], 4);
+        assert!(
+            answer["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "bee")
         );
     }
 

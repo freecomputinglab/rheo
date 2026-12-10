@@ -17,6 +17,26 @@ pub struct LabelQuery {
 /// A file a site may point into: its absolute path, URI and text.
 pub type OpenFile<'a> = (PathBuf, &'a str, &'a str);
 
+/// The URI and text of the file at `path`: the open buffer when it is open,
+/// else the file read from disk.
+pub fn file_text(path: &Path, open: &[OpenFile]) -> Option<(String, String)> {
+    Some(match open.iter().find(|(p, ..)| p == path) {
+        Some((_, uri, text)) => (uri.to_string(), text.to_string()),
+        None => (
+            format!("file://{}", path.display()),
+            std::fs::read_to_string(path).ok()?,
+        ),
+    })
+}
+
+/// The UTF-16 `(line, character)` start and end of `site` in `text`.
+pub fn site_range(text: &Utf16Text, site: &LabelSite) -> ((u32, u32), (u32, u32)) {
+    (
+        text.position(site.range.start),
+        text.position(site.range.end),
+    )
+}
+
 impl LabelQuery {
     /// The query `message` makes on `text`, its document's author text, when
     /// it asks for a definition or hover on a label.
@@ -50,19 +70,9 @@ impl LabelQuery {
         // ride along on the name.
         let trimmed = self.name.trim_end_matches(['.', ':']);
         let site = site_of(&self.name).or_else(|| site_of(trimmed))?;
-        let path = root.join(&site.file);
-        let (uri, text) = match open.iter().find(|(p, ..)| *p == path) {
-            Some((_, uri, text)) => (uri.to_string(), text.to_string()),
-            None => (
-                format!("file://{}", path.display()),
-                std::fs::read_to_string(&path).ok()?,
-            ),
-        };
+        let (uri, text) = file_text(&root.join(&site.file), open)?;
         let text = Utf16Text(&text);
-        let (start, end) = (
-            text.position(site.range.start),
-            text.position(site.range.end),
-        );
+        let (start, end) = site_range(&text, &site);
         if self.hover {
             let line = text.0.lines().nth(start.0 as usize).unwrap_or_default();
             let value = format!(
