@@ -33,9 +33,8 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
 1. **Dry runs.** Run `release-linux`, `release-windows` and `publish-crates` by hand from rheo's Pipelines tab:
    each prints `mode: build` and goes green (re-run once if a cold build times out; the cache is kept). This is
    the first build of the two aarch64 targets.
-2. **Skill birds.** In rheo's own tracker (`cd /home/lox/code/_tangled/rheo && bd list`), unpark and land the two
-   `release-0-7-0` birds ("Catch the rheo-author skill up to rheo 0.6.4", then "Teach the rheo-author skill rheo
-   0.7.0"), so `skills/rheo-author/SKILL.md` ships current.
+2. **Skill birds.** Done 2026-12-10: both `release-0-7-0` skill birds landed, so `skills/rheo-author/SKILL.md`
+   describes 0.7.0.
 3. **Local package check.** Build rheo from `main`, clear the package cache (`cargo run -- clean <path> --packages`)
    and compile a project that imports a `@rheo` package with `RUST_LOG=rheo=debug`: it must download from
    releases.ohrg.org. Check `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz` is 200.
