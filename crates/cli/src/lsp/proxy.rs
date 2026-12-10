@@ -93,7 +93,9 @@ impl TinymistProxy {
                     page_input.send_raw(&body)?;
                     continue;
                 };
-                if EditorSession::is_watch_registration_response(&message) {
+                if EditorSession::is_watch_registration_response(&message)
+                    || EditorSession::is_progress_create_response(&message)
+                {
                     continue;
                 }
                 if message.get("method").and_then(Value::as_str) == Some("initialize") {
@@ -107,11 +109,20 @@ impl TinymistProxy {
                     answers.send(&answer)?;
                     continue;
                 }
+                // Before the check is requested, so its end cannot beat the begin.
+                let begin = editor_session.lock().progress_begin(&message);
+                if let Some(begin) = begin {
+                    answers.send(&begin)?;
+                }
                 let rewritten = editor_session.lock().page_message(&message);
                 page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
                 let registration = editor_session.lock().watch_registration(&message);
                 if let Some(registration) = registration {
                     answers.send(&registration)?;
+                }
+                let create = editor_session.lock().progress_create(&message);
+                if let Some(create) = create {
+                    answers.send(&create)?;
                 }
                 let resent = {
                     let mut session = editor_session.lock();
@@ -166,6 +177,14 @@ impl TinymistProxy {
                         return;
                     }
                 }
+                if view.take_progress() {
+                    let end = json!({"jsonrpc": "2.0", "method": "$/progress",
+                        "params": {"token": EditorSession::PROGRESS_TOKEN,
+                            "value": {"kind": "end"}}});
+                    if editor_out.send(&end).is_err() {
+                        return;
+                    }
+                }
             }
         });
     }
@@ -193,6 +212,8 @@ struct EditorSession {
     /// Whether the editor accepts `workspace/didChangeWatchedFiles`
     /// registrations.
     dynamic_watch: bool,
+    /// Whether the editor accepts `window/workDoneProgress/create`.
+    work_done_progress: bool,
     done: Sender<Checked>,
     /// Taken by the proxy to publish finished checks.
     checked: Option<Receiver<Checked>>,
@@ -213,6 +234,7 @@ impl EditorSession {
             completions: HashMap::new(),
             checker: None,
             dynamic_watch: false,
+            work_done_progress: false,
             done,
             checked: Some(checked),
             view: Shared::new(ProjectView::default()),
@@ -232,6 +254,10 @@ impl EditorSession {
             .and_then(|p| {
                 p.pointer("/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration")
             })
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.work_done_progress = params
+            .and_then(|p| p.pointer("/capabilities/window/workDoneProgress"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let mut notice = None;
@@ -339,6 +365,53 @@ impl EditorSession {
     fn is_watch_registration_response(message: &Value) -> bool {
         message.get("method").is_none()
             && message.get("id") == Some(&json!(Self::WATCH_REGISTRATION_ID))
+    }
+
+    /// The id of the proxy's own `window/workDoneProgress/create` request.
+    const PROGRESS_CREATE_ID: &'static str = "rheo-progress-create";
+    /// The token of the progress reporting a project check.
+    const PROGRESS_TOKEN: &'static str = "rheo-check";
+
+    /// The request creating the check progress, to send the editor once it is
+    /// `initialized`; `None` when it does not support work-done progress.
+    fn progress_create(&self, message: &Value) -> Option<Value> {
+        if !self.work_done_progress
+            || self.project.is_none()
+            || message.get("method").and_then(Value::as_str) != Some("initialized")
+        {
+            return None;
+        }
+        Some(json!({"jsonrpc": "2.0", "id": Self::PROGRESS_CREATE_ID,
+            "method": "window/workDoneProgress/create",
+            "params": {"token": Self::PROGRESS_TOKEN}}))
+    }
+
+    /// Whether `message` answers [`Self::progress_create`]'s request, which
+    /// the page child never sent and must not see.
+    fn is_progress_create_response(message: &Value) -> bool {
+        message.get("method").is_none()
+            && message.get("id") == Some(&json!(Self::PROGRESS_CREATE_ID))
+    }
+
+    /// The `$/progress` begin to send the editor when `message` makes the
+    /// session request a check and no progress is open; marks one open.
+    fn progress_begin(&self, message: &Value) -> Option<Value> {
+        let method = message.get("method").and_then(Value::as_str);
+        let uri = message.pointer("/params/textDocument/uri");
+        if !self.work_done_progress
+            || self.checker.is_none()
+            || uri.is_none()
+            || !matches!(
+                method,
+                Some("textDocument/didOpen" | "textDocument/didSave")
+            )
+            || !self.view.lock().open_progress()
+        {
+            return None;
+        }
+        Some(json!({"jsonrpc": "2.0", "method": "$/progress",
+            "params": {"token": Self::PROGRESS_TOKEN, "value": {
+                "kind": "begin", "title": "rheo", "message": "checking the project"}}}))
     }
 
     /// The `didChange` messages that re-send every open page to the page child
@@ -1280,6 +1353,51 @@ mod tests {
                 .text(resent[0]["params"]["textDocument"]["uri"].as_str().unwrap())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn progress_is_created_only_for_a_client_that_shows_it() {
+        let (_tmp, root) = project_dir();
+        let initialized = json!({"method": "initialized", "params": {}});
+        for (capable, sent) in [(true, true), (false, false)] {
+            let mut session = EditorSession::new(None);
+            let init = json!({"rootUri": format!("file://{}", root.display()),
+                "capabilities": {"window": {"workDoneProgress": capable}}});
+            session.initialize(Some(&init)).unwrap();
+            let create = session.progress_create(&initialized);
+            assert_eq!(create.is_some(), sent);
+            if let Some(create) = create {
+                assert_eq!(create["id"], "rheo-progress-create");
+                assert_eq!(create["params"]["token"], "rheo-check");
+            }
+        }
+    }
+
+    #[test]
+    fn progress_begins_once_per_check_in_flight() {
+        let (_tmp, root) = project_dir();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display()),
+            "capabilities": {"window": {"workDoneProgress": true}}});
+        session.initialize(Some(&init)).unwrap();
+        let open = json!({"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": format!("file://{}/content/a.typ", root.display()),
+            "languageId": "typst", "version": 1, "text": "= A\n"}}});
+        let begin = session.progress_begin(&open).unwrap();
+        assert_eq!(begin["params"]["value"]["kind"], "begin");
+        assert!(session.progress_begin(&open).is_none());
+        assert!(session.view.lock().take_progress());
+        assert!(session.progress_begin(&open).is_some());
+    }
+
+    #[test]
+    fn the_progress_create_response_is_recognised() {
+        assert!(EditorSession::is_progress_create_response(
+            &json!({"jsonrpc": "2.0", "id": "rheo-progress-create", "result": null})
+        ));
+        assert!(!EditorSession::is_progress_create_response(
+            &json!({"jsonrpc": "2.0", "id": 1, "result": null})
+        ));
     }
 
     #[test]

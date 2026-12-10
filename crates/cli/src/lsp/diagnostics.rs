@@ -292,9 +292,21 @@ pub struct ProjectView {
     rheo: ByUri,
     labels: Arc<LabelIndex>,
     indexed: bool,
+    /// Whether a work-done progress for a project check is open in the editor.
+    progress_open: bool,
 }
 
 impl ProjectView {
+    /// Marks a check progress open; `false` when one already is.
+    pub fn open_progress(&mut self) -> bool {
+        !std::mem::replace(&mut self.progress_open, true)
+    }
+
+    /// Marks the check progress closed; `true` when it was open.
+    pub fn take_progress(&mut self) -> bool {
+        std::mem::take(&mut self.progress_open)
+    }
+
     /// Records tinymist's `textDocument/publishDiagnostics` and gives it back
     /// carrying the union with rheo's.
     pub fn page_published(&mut self, mut message: Value) -> Value {
