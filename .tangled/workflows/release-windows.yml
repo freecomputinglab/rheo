@@ -1,0 +1,77 @@
+# Builds the two Windows binaries and publishes them to releases.ohrg.org.
+# Same modes as release-linux.yml (see .tangled/scripts/release-mode.sh).
+# There is no Windows runner: cargo-xwin cross-compiles from Linux, fetching
+# the MSVC CRT and Windows SDK itself. clang and lld stand in for MSVC's tools.
+when:
+  - event: [push]
+    branch: [main]
+  - event: [pull_request]
+    branch: [main]
+  - event: [manual]
+
+engine: microvm
+image: nixos
+
+# Windows uses schannel, so no openssl. gcc: build scripts run on the host.
+# jq/curl/awscli2: release-mode.sh and publish-zips.sh.
+dependencies:
+  - rustup
+  - gcc
+  - cargo-xwin
+  - clang
+  - lld
+  - llvm
+  - zip
+  - jq
+  - curl
+  - awscli2
+
+# Same reason as ci.yml: the hosted spindle stops a workflow at 15 minutes, and
+# two cold builds plus the Windows SDK download can take longer. `when: always`
+# saves the cache after a timeout so the next run resumes. Own key.
+cache:
+  - key: release-windows
+    hash: [Cargo.lock, rust-toolchain.toml]
+    fallback: true
+    paths: [target, .ci/rustup, .ci/cargo, .ci/xwin]
+    when: always
+
+steps:
+  - name: Install the pinned toolchain
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+
+  - name: Decide what to do
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      set -o pipefail
+      .tangled/scripts/release-mode.sh zips x86_64-pc-windows-msvc aarch64-pc-windows-msvc | tee .ci/mode
+      echo "mode: $(cat .ci/mode)"
+
+  - name: Build x86_64-pc-windows-msvc
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo" XWIN_CACHE_DIR="$PWD/.ci/xwin"
+      cargo xwin build --locked --release --bin rheo --target x86_64-pc-windows-msvc
+
+  - name: Build aarch64-pc-windows-msvc
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo" XWIN_CACHE_DIR="$PWD/.ci/xwin"
+      cargo xwin build --locked --release --bin rheo --target aarch64-pc-windows-msvc
+
+  - name: Zip
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      mkdir -p "$PWD/.ci/dist"
+      for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+        (cd "target/$t/release" && zip -9 "$OLDPWD/.ci/dist/rheo-$t.zip" rheo.exe)
+      done
+
+  - name: Publish to releases.ohrg.org
+    command: |
+      [ "$(cat .ci/mode)" = publish ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      .tangled/scripts/publish-zips.sh .ci/dist/rheo-*.zip

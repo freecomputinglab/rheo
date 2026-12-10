@@ -1,0 +1,92 @@
+# Builds the two Linux binaries and publishes them to releases.ohrg.org.
+# The mode (see .tangled/scripts/release-mode.sh) decides what runs:
+#   publish  push to main with a version that is not on the release site yet
+#   check    pull request with a newer version: build and zip, publish nothing
+#   build    manual run: the same
+#   skip     everything else: exits at once
+# Release workflows run in parallel and cannot hand files to each other, so
+# this one uploads its own zips.
+#
+# Plain cargo, no `nix develop` (see ci.yml). Nix's glibc must not end up in the
+# binary: cargo-zigbuild links against glibc 2.31 instead, so the result runs
+# on Debian and Fedora as well as NixOS.
+when:
+  - event: [push]
+    branch: [main]
+  - event: [pull_request]
+    branch: [main]
+  - event: [manual]
+
+engine: microvm
+image: nixos
+
+# openssl is built from source (typst-kit/vendor-openssl, below) with zig as the C
+# compiler, hence perl and make: Nix's own libssl would pull Nix's glibc back in.
+# jq/curl/awscli2: release-mode.sh and publish-zips.sh. file: checks the loader.
+dependencies:
+  - rustup
+  - gcc
+  - perl
+  - gnumake
+  - cargo-zigbuild
+  - zig
+  - zip
+  - jq
+  - curl
+  - file
+  - awscli2
+
+# Same reason as ci.yml: the hosted spindle stops a workflow at 15 minutes, and
+# two cold release builds can take longer. `when: always` saves the cache after
+# a timeout so the next run resumes. Own key: ci.yml's target dir is a debug build.
+cache:
+  - key: release-linux
+    hash: [Cargo.lock, rust-toolchain.toml]
+    fallback: true
+    paths: [target, .ci/rustup, .ci/cargo, .ci/zig]
+    when: always
+
+# Steps share the workspace but not their environment, so each one sets its own.
+steps:
+  - name: Install the pinned toolchain
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+
+  - name: Decide what to do
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      set -o pipefail
+      .tangled/scripts/release-mode.sh zips x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu | tee .ci/mode
+      echo "mode: $(cat .ci/mode)"
+
+  - name: Build x86_64-unknown-linux-gnu
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      export ZIG_GLOBAL_CACHE_DIR="$PWD/.ci/zig" CARGO_ZIGBUILD_CACHE_DIR="$PWD/.ci/zig"
+      cargo zigbuild --locked --release -p rheo -p rheo-core --features typst-kit/vendor-openssl --target x86_64-unknown-linux-gnu.2.31
+      file target/x86_64-unknown-linux-gnu/release/rheo | tee /dev/stderr | grep -q '/lib64/ld-linux-x86-64.so.2'
+
+  - name: Build aarch64-unknown-linux-gnu
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      export ZIG_GLOBAL_CACHE_DIR="$PWD/.ci/zig" CARGO_ZIGBUILD_CACHE_DIR="$PWD/.ci/zig"
+      cargo zigbuild --locked --release -p rheo -p rheo-core --features typst-kit/vendor-openssl --target aarch64-unknown-linux-gnu.2.31
+      file target/aarch64-unknown-linux-gnu/release/rheo | tee /dev/stderr | grep -q '/lib/ld-linux-aarch64.so.1'
+
+  - name: Zip
+    command: |
+      [ "$(cat .ci/mode)" != skip ] || exit 0
+      mkdir -p "$PWD/.ci/dist"
+      for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+        (cd "target/$t/release" && zip -9 "$OLDPWD/.ci/dist/rheo-$t.zip" rheo)
+      done
+
+  - name: Publish to releases.ohrg.org
+    command: |
+      [ "$(cat .ci/mode)" = publish ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      .tangled/scripts/publish-zips.sh .ci/dist/rheo-*.zip

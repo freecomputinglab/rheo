@@ -1,0 +1,76 @@
+# Publishes the workspace crates to crates.io when a version bump lands on main.
+# Modes (see .tangled/scripts/release-mode.sh):
+#   publish  push to main and crates.io lacks the version
+#   check    pull request with a newer version: `cargo publish --dry-run`
+#   build    manual run: the same dry run, publishes nothing
+#   skip     everything else: exits at once
+# Plain cargo, no `nix develop` (see ci.yml).
+when:
+  - event: [push]
+    branch: [main]
+  - event: [pull_request]
+    branch: [main]
+  - event: [manual]
+
+engine: microvm
+image: nixos
+
+# pkg-config + openssl: openssl-sys (via typst-kit's native-tls), needed to
+# compile the crates during verification. jq/curl: release-mode.sh.
+dependencies:
+  - rustup
+  - gcc
+  - pkg-config
+  - openssl
+  - jq
+  - curl
+
+# Same reason as ci.yml: the hosted spindle stops a workflow at 15 minutes.
+# `when: always` saves the cache after a timeout so the next run resumes.
+# Own key.
+cache:
+  - key: publish-crates
+    hash: [Cargo.lock, rust-toolchain.toml]
+    fallback: true
+    paths: [target, .ci/rustup, .ci/cargo]
+    when: always
+
+steps:
+  - name: Install the pinned toolchain
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+
+  - name: Decide what to do
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      set -o pipefail
+      .tangled/scripts/release-mode.sh crates | tee .ci/mode
+      echo "mode: $(cat .ci/mode)"
+
+  # --allow-dirty: .ci/ is untracked in the checkout, and cargo refuses to
+  # publish a dirty tree otherwise. Nothing under .ci/ is packaged.
+  - name: Dry run
+    command: |
+      mode=$(cat .ci/mode)
+      { [ "$mode" = check ] || [ "$mode" = build ]; } || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cargo publish --workspace --dry-run --allow-dirty
+
+  # A crate whose version is already on crates.io is skipped, so a re-run after
+  # a partial failure finishes the job instead of failing on the first crate.
+  - name: Publish
+    command: |
+      [ "$(cat .ci/mode)" = publish ] || exit 0
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      export CARGO_REGISTRY_TOKEN="$CRATES_IO_TOKEN"
+      version=$(.tangled/scripts/release-mode.sh version)
+      for crate in rheo-core rheo-html rheo-pdf rheo-epub rheo; do
+        code=$(curl -sS -A rheo-release -o /dev/null -w '%{http_code}' "https://crates.io/api/v1/crates/$crate/$version")
+        case "$code" in
+          200) echo "$crate $version is already on crates.io: skipping"; continue ;;
+          404) ;;
+          *) echo "crates.io answered $code for $crate" >&2; exit 1 ;;
+        esac
+        cargo publish --locked --allow-dirty -p "$crate"
+      done
