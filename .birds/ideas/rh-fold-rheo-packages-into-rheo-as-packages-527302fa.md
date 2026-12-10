@@ -7,7 +7,8 @@ priority: 2
 labels:
 - fold-rheo-packages
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T14:47:43+01:00
 ---
 > **Orchestrator, before slipping:** parked until the operator chooses to fold rheo-packages (decided
 > 2026-12-10: "eventually"). Check `/home/lox/code/_tangled/rheo-packages` has no unpushed work first
@@ -97,6 +98,6 @@ From the flight root:
 2. Push rheo; then run `packages-publish` by hand once: every package is already in the bucket, so it should
    skip all 19 and go green. Run `packages-check` by hand too.
 3. Point the dev symlink at the monorepo, if this machine uses one (`packages/CLAUDE.md` says how).
-4. Then the bird "infra: archive rheo-packages on GitHub" can fly. Decide separately whether to delete the
+4. Then archive rheo-packages on GitHub by hand (tracker bird "GitHub: label mirrors and archive merged repos by hand"). Decide separately whether to delete the
    Tangled `fcl.ohrg.org/rheo-packages` repo: anything that names it in a `[packages.<ns>] repo = ...` table
    (for example rheo's own docs and tests) would need repointing first.

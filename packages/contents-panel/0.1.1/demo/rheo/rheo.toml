@@ -1,0 +1,11 @@
+version = "0.6.0"
+title = "@rheo/contents-panel demo"
+
+[spine]
+exclude = []
+auto_index = false
+
+# Resolve `@rheo/*` from this checkout (`<root>/<name>/<version>`) rather than
+# the downloaded copy in the typst package cache, so the demo builds the edits.
+[packages.rheo]
+path = "../../../.."

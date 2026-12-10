@@ -1,0 +1,159 @@
+# These build and publish the @rheo Typst packages in packages/, and run only when it changes.
+# Tests and lints. Deliberately NOT folded into publish-packages.yml: a release
+# run must not be gated on a demo build, and a pull request needs these checks
+# before merge, where the publish workflow only runs on push to main.
+#
+# No package version is written in this file: each step tests the NEWEST
+# version directory of its package, found from the tree, so a version bump
+# needs no edit here.
+when:
+  - event: [push]
+    branch: ["**"]
+    paths: ["packages/**"]
+  - event: [pull_request]
+    branch: [main]
+    paths: ["packages/**"]
+
+engine: microvm
+image: nixos
+
+# microvm takes a flat list, looked up in the image's nixpkgs. curl, xz and unzip are for the pinned
+# Typst and rheo downloads below; chromium is for contents-panel's runtime checks.
+dependencies:
+  - chromium
+  - curl
+  - xz
+  - unzip
+
+steps:
+  # Pinned to the version this repo is developed against, and the one
+  # every manifest here declares as its `compiler` floor (0.15.0). Installed
+  # from the release tarball: one pinned URL is easier to audit than a
+  # moving package set. Later steps put it on PATH ahead of the devShell.
+  - name: Install Typst 0.15.1
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+      curl -fsSL -o typst.tar.xz \
+        https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+      tar -xJf typst.tar.xz
+      '
+
+  # Pinned to the HIGHEST `[tool.rheo] min_version` any manifest here
+  # declares, which is also the latest rheo release: `rehydrate` 0.1.0
+  # declares 0.6.4, above `feeds`' 0.6.0. rheo itself refuses a package whose
+  # floor is above the running rheo; this pin is what makes CI build every
+  # package against that floor rather than an older one. A package whose
+  # declared floor is LOWER than this pin is not tested at its floor; raise
+  # the pin together with the manifest that needs it.
+  #
+  # Pinned URL AND pinned digest, for the same auditability reason the Typst
+  # step gives: a re-uploaded asset fails this step rather than silently
+  # changing what CI tested.
+  - name: Install rheo 0.6.4 (the highest declared min_version)
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+      # Digest of the v0.6.4 rheo-x86_64-unknown-linux-gnu.zip asset, published
+      # 2026-09-19. Read back with:
+      #   gh release view v0.6.4 --repo freecomputinglab/rheo --json assets
+      # BUMP THIS IN THE SAME EDIT AS THE URL BELOW: the `sha256sum -c` is what
+      # makes a re-uploaded or wrong-version asset fail here rather than silently
+      # changing what CI tested.
+      sha256="ed4f45a47a449aacad7755a93ad391ce4e29886d6c179c1318d468a3057e4e20"
+      curl -fsSL -o rheo.zip \
+        https://github.com/freecomputinglab/rheo/releases/download/v0.6.4/rheo-x86_64-unknown-linux-gnu.zip
+      echo "$sha256  rheo.zip" | sha256sum -c -
+      unzip -q rheo.zip -d rheo-bin
+      chmod +x rheo-bin/rheo
+      # The release binary is built for generic Linux: it asks for
+      # /lib64/ld-linux-x86-64.so.2, which NixOS does not have, and links
+      # libssl, libcrypto and libgcc_s. Point it at nix store copies instead.
+      out() { nix build --no-link --print-out-paths "nixpkgs#$1"; }
+      glibc=$(out glibc.out); ssl=$(out openssl.out); gcc=$(out stdenv.cc.cc.lib)
+      nix run nixpkgs#patchelf -- \
+        --set-interpreter "$glibc/lib/ld-linux-x86-64.so.2" \
+        --set-rpath "$glibc/lib:$ssl/lib:$gcc/lib" \
+        rheo-bin/rheo
+      rheo-bin/rheo --version   # must print: rheo 0.6.4
+      '
+
+  # First, because it is the cheapest failure in the repo and the one that
+  # silently ships a broken release: a version directory cut by copying and
+  # bumping only the manifest leaves `.marrow.typ` importing its predecessor.
+  - name: Package specs agree with their manifests
+    command: cd packages && nix develop --command just check-versions
+
+  # `@rheo` IS A CUSTOM NAMESPACE, NOT A TYPST-UNIVERSE ONE, so there is no
+  # registry to download it from: it resolves only where the package cache
+  # already holds it. The demos of `sidebar` and `feeds` import their package
+  # BY SPEC (`@rheo/sidebar:<version>`, `@rheo/feeds:<version>`) rather than
+  # by relative path, so without this step they die with
+  # `error: package not found`.
+  #
+  # THE WHOLE NAMESPACE, not one package, and this is the same one-line setup
+  # CLAUDE.md prescribes for a developer's machine. Linking a single package in
+  # is the documented mistake: under a namespace link the target resolves back
+  # into the repo, where `<pkg>/` already exists, and `ln -sfn TARGET DIR` then
+  # writes the link INSIDE it, leaving a self-referential `<pkg>/<pkg>`.
+  - name: Resolve the @rheo namespace from this checkout
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
+      cache="${XDG_CACHE_HOME:-$HOME/.cache}/typst/packages"
+      mkdir -p "$cache"
+      ln -s "$PWD" "$cache/rheo"
+      # Fail HERE with something legible rather than inside a typst error later.
+      test -f "$cache/rheo/$(latest feeds)/typst.toml"
+      '
+
+  - name: feeds unit fixture, demo assertions and verify matrix
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+      export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
+      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
+      cd "$(latest feeds)" && just test && just check && just verify
+      '
+
+  # @rheo/sidebar's rheo demo. The nav and the active page are DERIVED from the
+  # spine and the per-page handle, the demo's template passes neither, and a
+  # regression in either derivation compiles clean and ships a site whose
+  # navigation is empty or whose every link 404s one directory down.
+  #
+  # `just check` builds `dist/` first (gitignored) and then the demo.
+  # AFTER the namespace-symlink step above.
+  - name: sidebar builds and its rheo demo asserts
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+      export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
+      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
+      cd "$(latest sidebar)" && just check
+      '
+
+  # contents-panel's demo runtime checks drive headless Chromium by name:
+  # `check.sh` runs them only if `command -v chromium` succeeds, and FAILS
+  # rather than skips when it does not. The `chromium` dependency above puts
+  # it on PATH under that name.
+  - name: chromium is available
+    command: cd packages && chromium --version
+
+  # Only the newest version; older ones are released and frozen. `just check` builds
+  # `dist/`, compiles the rheo demo, asserts on the built HTML, and runs the
+  # headless-Chromium runtime checks.
+  - name: contents-panel builds and its rheo demo asserts
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+      export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
+      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
+      cd "$(latest contents-panel)" && just check
+      '

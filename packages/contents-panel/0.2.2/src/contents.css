@@ -1,0 +1,1536 @@
+/* ============================================
+   @rheo/contents-panel
+
+   A contents box pinned beside the article, each row filling left-to-right as
+   the reader moves through the section it names.
+
+   THREE OBJECTS, THREE PREFIXES. `.rheo-stack-*` is the STACK: the one
+   placed box (`aside.rheo-stack`) and the element inside it that scrolls
+   (`nav.rheo-stack-scroll`). `.rheo-panel-*` and `--rheo-panel-*` are the
+   FRAME of each panel in it: the closed box, the hat, the title,
+   the arrow — everything a project gets by calling `frame` around something
+   else. `.rheo-contents-*` and `--rheo-contents-*` are the LIST: the rows,
+   the numbers, the thread down the left of a group, the two progress fills.
+   (Placement classes the script and `side:` add to the stack — `-seated`,
+   `-pinned`, `-stuck`, `-side-left`, `-rookery` — keep their 0.1.1
+   `rheo-panel-` names.)
+
+   THE MARKUP INSIDE THE SCROLLER IS FLAT: hat, body, hat, body, each pair
+   sharing a `data-panel` index, with no element per panel. A hat is going to
+   be pinned to the scroller's edges with `position: sticky`, which only works
+   for a DIRECT CHILD of the scroller. See `src/lib.typ`'s `stack`.
+
+   Where the list has to restyle a part of the frame — the page's own hat is
+   also the page-progress track — it does it through a class of its own
+   (`.rheo-contents-hat`, `.rheo-contents-box`), so a bare frame is left
+   alone.
+
+   EVERYTHING TUNABLE IS A CUSTOM PROPERTY, and every one of them is declared
+   on `:root` with a two-step fallback: the project's own
+   variable if it has one, then a literal that reads acceptably in a project
+   that defines nothing at all. So `--color-link: rebeccapurple` in a project's
+   `:root` recolours the active rows and the numbers with no knowledge of this
+   package, and `--rheo-panel-accent: rebeccapurple` overrides just this
+   package without touching anything else.
+
+   Declared on `:root`, and every RULE that paints something scoped to a
+   `.rheo-panel-*` or `.rheo-contents-*` class. That split is the point of this
+   repo's CLAUDE.md rule: rheo injects a package's stylesheet into every page of
+   a project that imports it anywhere, so a rule that restyles a page which
+   never renders the box would be a bug. A custom property DECLARATION restyles
+   nothing on its own — no element selects on it — so it is safe on `:root` and
+   the rules below stay scoped.
+
+   These were on `body:has(.rheo-contents-aside)` first, which was worse for
+   the reason it exists to serve: a project overriding a variable in its own
+   `body { .. }` rule LOST, because `body:has(..)` is the more specific
+   selector. On `:root` the project always wins, whether it overrides on
+   `:root`, on `body`, or inside a media query of its own.
+
+   TWO RULES ARE NOT HERE — the breakpoint below which the box is not drawn,
+   and the padding that keeps the article clear of it. Both are emitted per
+   page by `src/lib.typ`, because both are keyed to a breakpoint and A CUSTOM
+   PROPERTY CANNOT BE USED IN AN `@media` QUERY. See `lib.typ`'s `breakpoint:`
+   comment.
+   ============================================ */
+
+
+:root {
+  /* ---- The frame -------------------------------------------------------- */
+
+  /* Geometry */
+  --rheo-panel-width: 18rem;
+  --rheo-panel-gap: 2.5rem;
+  --rheo-panel-top: 2rem;
+  /* Distance from the edge of the viewport the panel is anchored to. ONE OF
+     THESE IS LIVE AT A TIME, chosen by `side:` — the default `side: right`
+     reads `--rheo-panel-right` and leaves `left: auto`, and `side: left`
+     does the reverse. Setting the one that is not live has no effect, which
+     is the intended failure: a project that moves the panel states the side
+     once, in Typst, rather than having two half-applied offsets. */
+  --rheo-panel-right: 2rem;
+  --rheo-panel-left: 2rem;
+  /* ONE SIZE FOR THE WHOLE STACK. Set on `.rheo-stack-scroll` so every hat,
+     number and label inherits it — there is no second place to keep in step. */
+  --rheo-panel-font-size: 0.75rem;
+  /* Clearance between the project's sticky header and the top of the hat,
+     applied ONLY while the panel is pinned. At rest the panel is aligned to
+     the first section instead, and adding this there would push it out of
+     that alignment. */
+  --rheo-panel-top-gap: 0.75rem;
+  /* Above and below the title INSIDE the hat, between its 1px rules and the
+     line of text. The page-progress track is the hat's own background, so
+     without this the fill starts flush against the top of the letterforms. */
+  --rheo-panel-hat-pad-top: 0.3rem;
+  --rheo-panel-hat-pad-bottom: 0.3rem;
+  /* THE HAT'S EXACT `border-box` HEIGHT. Exact rather than whatever the
+     content comes to, because a stack places hats by summing their heights.
+     One line of title, both pads and the hat's own top and bottom 1px
+     borders, resolved where it is used, so the `em` is the panel's own font
+     size. Anything added to the hat's padding or borders belongs in here. */
+  --rheo-panel-hat-height: calc(1em + var(--rheo-panel-hat-pad-top) + var(--rheo-panel-hat-pad-bottom) + 2px);
+  /* A STRIP'S EXACT HEIGHT: the hat of a panel more than `compress:` panels
+     from the current one. Exact for the same reason the hat's is. */
+  --rheo-panel-strip-height: 6px;
+  /* A SLIVER'S EXACT HEIGHT: an inactive row collapsed by `stack(fit: true)`
+     to fit a short window. */
+  --rheo-contents-sliver-height: 4px;
+  /* The box's accent edge: its thickness, and the padding the hat and the
+     body keep off both sides. */
+  --rheo-panel-rule-width: 2px;
+  --rheo-panel-pad: 0.5rem;
+  /* The title's face. Monospace by default — the title is a label on a rule,
+     not prose, and it reads as one. */
+  --rheo-panel-title-font: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+
+  /* Colour. Each one defers to a project variable before its own literal. */
+  --rheo-panel-accent: var(--color-link, #2563eb);
+  --rheo-panel-title-fg: var(--color-muted, #9ca3af);
+  /* The box's 1px border on its other three sides: a hairline, with the
+     accent kept for the one edge facing away from the prose. */
+  --rheo-panel-rule: color-mix(in srgb, currentColor 14%, transparent);
+  /* The body's background, a faint wash over the page. */
+  --rheo-panel-surface: color-mix(in srgb, currentColor 3%, transparent);
+  /* The hat's background for unread and folded hats. Opaque (mixed onto the
+     page colour), because hats are sticky and rows scroll under them. */
+  --rheo-panel-hat-surface: color-mix(in srgb, currentColor 5%, var(--rheo-panel-page-bg));
+  /* The page's own background, which the box paints itself with. Wrong here
+     and the box reads as a pale rectangle over the article. */
+  --rheo-panel-page-bg: var(--color-bg, #ffffff);
+
+  /* ---- The stack ------------------------------------------------------- */
+
+  /* Between one panel's body and the next panel's hat. */
+  --rheo-stack-gap: 1.5rem;
+  /* The stack's optional top bar (`stack(bar:)`): its text size, a fraction of
+     the panel's, and its exact height, which a scrolling stack subtracts from
+     its budget. Line, both pads (.3rem) and the two 1px borders, then the gap
+     before the first panel. */
+  --rheo-stack-bar-font-size: calc(var(--rheo-panel-font-size) * 0.96);
+  --rheo-stack-bar-height: calc(var(--rheo-stack-bar-font-size) * 1.5 + 0.6rem + 2px);
+  /* How long an item's children take to open or close. */
+  --rheo-contents-fold-time: 0.25s;
+  /* Kept clear below a pinned stack. The scroller's height budget is the
+     viewport less `--rheo-panel-top` and this. */
+  --rheo-stack-bottom: 2rem;
+
+  /* ---- The list -------------------------------------------------------- */
+
+  --rheo-contents-radius: 3px;
+  /* Between a row's number and its label. */
+  --rheo-contents-num-gap: 0.35em;
+  /* The row face. `inherit` by default, so the rows read as part of whatever
+     the page is set in; the rookery block below points it at rookery's own
+     label font. */
+  --rheo-contents-font: inherit;
+  /* WHICH WAY A PROGRESS BAR GROWS, and it follows the TEXT, not the side of
+     the page the panel is pinned to: a fill tracks how far through a section
+     the reader is, and "further through" is whichever way that reader's script
+     runs. A left-hand rail on an LTR site still fills left-to-right.
+     A custom property rather than a logical gradient keyword, because there is
+     no usable one — `linear-gradient(to inline-end, ..)` is specified but not
+     implemented anywhere. The `:dir(rtl)` block at the foot of the list section
+     flips this, and the two gradients below read it. */
+  --rheo-contents-fill-dir: right;
+
+  --rheo-contents-fg: var(--color-secondary, #6b7280);
+  /* The rows' own accent. The frame's by default, so a project setting one
+     colour gets a box that agrees with itself. */
+  --rheo-contents-accent: var(--rheo-panel-accent);
+  --rheo-contents-num-fg: var(--color-muted, #9ca3af);
+  --rheo-contents-rule: var(--color-muted, #9ca3af);
+  /* The progress fill. Derived from the accent so that setting the accent
+     alone is enough, and overridable on its own when it is not. */
+  --rheo-contents-fill: color-mix(in srgb, var(--rheo-contents-accent) 14%, transparent);
+  /* The page-progress wash behind the title. A touch darker than a row's
+     fill: the row fill sits under small type in a narrow band and the title
+     is the larger, more open target, so the same value reads lighter there.
+     9% was tried first and is not legible as a bar at all. */
+  --rheo-contents-page-fill: color-mix(in srgb, var(--rheo-contents-accent) 20%, transparent);
+}
+
+/* `fixed`, not a sticky child of a flex column, because there is no column:
+   see the header comment and `lib.typ`. The practical difference from the
+   reference design is that the box is pinned from the first pixel of scroll
+   rather than travelling with the page until it reaches the top — which for a
+   box whose whole job is to report where the reader is in the page is arguably
+   the better behaviour anyway.
+
+   Anchored to an edge of the VIEWPORT — the right by default — until the
+   script seats it beside the column (`.rheo-panel-seated` below). This is the
+   fallback: before the script runs, under `reserve: none`, and wherever the
+   column cannot be measured. `lib.typ`'s `reserve:` padding guarantees the
+   room either way.
+
+   THE STACK IS THE ONLY PLACED ELEMENT, however many panels it holds. */
+.rheo-stack {
+  position: fixed;
+  top: var(--rheo-panel-top);
+  right: var(--rheo-panel-right);
+  width: var(--rheo-panel-width);
+  z-index: 20;
+}
+
+/* THE STACK'S HEIGHT IS THE BUDGET. Its scroller takes what the viewport has
+   below `--rheo-panel-top`, less a margin at the foot, and scrolls past it.
+   `overscroll-behavior: contain` keeps a wheel at either end of the stack from
+   scrolling the page. Below the breakpoint, when wrapped, and in a window,
+   the stack is in the flow and this cap is lifted. */
+.rheo-stack-scroll {
+  display: block;
+  font-size: var(--rheo-panel-font-size);
+  max-height: calc(100vh - var(--rheo-panel-top) - var(--rheo-stack-bottom) - var(--rheo-stack-bar-space, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* NO SCROLLBAR: the bar covered the rows' fold arrows. The stack still
+     scrolls by wheel, touch and keyboard. */
+  scrollbar-width: none;
+}
+
+.rheo-stack-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* THE FADE UNDER A PINNED BOX. Once the box has pinned (`contents.js` adds
+   `rheo-panel-stuck`), the page's text would slide up under its bottom rule;
+   a short gradient to the page colour softens that cut, as in the reference.
+   Drawn on the stack below it, never over it, and it takes no pointer.
+   Only on a stack that is itself `position: fixed`: the script adds
+   `rheo-panel-pinned` there and nowhere else, so a panel in the flow (a phone,
+   a window) or handed to a `wrap:` container has no fade at all. */
+.rheo-panel-pinned::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 3rem;
+  background: linear-gradient(var(--rheo-panel-page-bg), transparent);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}
+
+.rheo-panel-stuck::after {
+  opacity: 1;
+}
+
+/* ---- `side: left` -------------------------------------------------------
+   WHICH SIDE OF THE PAGE, WHICH IS NOT WHICH WAY THE TEXT RUNS. These are two
+   different axes and this package keeps them apart:
+
+     - THE FRAME is side-axis. Its accent edge sits on the side FACING AWAY
+       FROM the prose, so it mirrors when the panel moves and stays put when
+       the text direction changes. That is this block.
+     - THE LIST is text-axis. The subsection thread, the indent, the numbers'
+       alignment and the fill direction all follow the reader's script, so they
+       are written as logical properties further down and mirror under
+       `:dir(rtl)` at either side of the page.
+
+   `direction: rtl` on the aside was the first design and is wrong for exactly
+   this reason: it would have flipped the frame and the text together, so a
+   left-hand rail on an LTR site came out with its labels reversed.
+
+   ONE CLASS, DELIBERATELY, not `.rheo-stack.rheo-panel-side-left`. Each
+   rule here undoes a default above it in this same file and beats it on source
+   order, which leaves the whole block at the same weight (0,1,0) the defaults
+   already sit at. Two classes would have been more robust WITHIN the package
+   and worse outside it: a project overriding the panel's position writes
+   something like `body .rheo-stack` (0,1,1) — waterline does — and that
+   must keep winning. A package rule that outweighs the project's own is the
+   failure mode to avoid here, not a package rule that is easy to override. */
+.rheo-panel-side-left {
+  right: auto;
+  left: var(--rheo-panel-left);
+}
+
+/* SEATED BESIDE ITS COLUMN. `contents.js` measures the element `reserve:`
+   padded and publishes where the box goes as `--rheo-panel-x`, its `left` edge
+   either side, then marks the stack. After both anchors, at the same weight, so it beats them — and a project rule with a
+   selector of its own (`body .rheo-stack`) still beats this, since the
+   script stands down where the box's offset is not the one stated here. */
+.rheo-panel-seated {
+  left: var(--rheo-panel-x);
+  right: auto;
+}
+
+/* The frame's chrome, mirrored. Kept HERE, beside the anchor it belongs with,
+   rather than beside each default it undoes further down: the whole of what
+   `side: left` does should be readable in one place, and each of these is a
+   descendant selector (0,2,0) against a bare-class default (0,1,0), so it wins
+   on specificity and its position in the file does not matter. The accent
+   edge moves to the right, and the hairline takes the left. */
+.rheo-panel-side-left .rheo-panel-body,
+.rheo-panel-side-left .rheo-panel-header {
+  border-left: 1px solid var(--rheo-panel-rule);
+  border-right: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+}
+
+/* ---- Adopting the rookery's theme --------------------------------------
+   Applied with `frame(rookery: true)` — which `contents` passes under
+   `separator: idea` — where `stack` adds `.rheo-panel-rookery` to the stack
+   holding that panel.
+
+   `@rookery/core` publishes its palette as inline custom properties on the
+   `.idea-box` it wraps each idea in — `--idea-date-color`, `--idea-link-color`
+   and the rest — and in that mode this package's stack is emitted INSIDE that
+   box, so the values are already inherited and simply need mapping onto the
+   names the rules below read. Nothing is imported and nothing is hardcoded but
+   rookery's published variable names.
+
+   Every mapping keeps the package's own default as its fallback, so a rookery
+   that leaves one of these unset still gets a readable box rather than an
+   unresolved `var()`.
+
+   `--idea-link-color` for the progress fill is not an approximation: it is
+   rookery's own hover fill, a translucent wash of the accent, which is exactly
+   what the fill wants to be. */
+.rheo-panel-rookery {
+  --rheo-panel-accent: var(--idea-date-color, var(--color-link, #2563eb));
+  --rheo-panel-rule: var(--idea-border-color, var(--color-border, #e5e7eb));
+  --rheo-panel-title-fg: var(--idea-date-color, var(--color-muted, #9ca3af));
+  --rheo-contents-rule: var(--idea-border-color, var(--color-muted, #9ca3af));
+  --rheo-contents-fill: var(--idea-link-color, color-mix(in srgb, var(--rheo-contents-accent) 14%, transparent));
+  /* Mixed from rookery's accent rather than taken from one of its washes:
+     `--idea-fold-color` (its faintest) does not read as a bar at all, and
+     `--idea-link-color` — a row's fill — reads light behind the larger title.
+     Same 20% as the default above, so the two agree.
+
+     Mixed HERE rather than inherited from the `:root` default, because a
+     custom property substitutes its `var()`s where it is DECLARED: that
+     default is a mix of `--rheo-contents-accent` and had already resolved to
+     the package's blue before this block changed the accent. MEASURED: the
+     track came out blue on a green site. Declaring it on this element, where
+     `--idea-date-color` is in scope, is what makes the mix come out green.
+
+     `--rheo-contents-accent` is redeclared here for the same reason: it
+     defaults to the frame's accent, and that default had already resolved
+     before this block reached it. */
+  --rheo-contents-accent: var(--idea-date-color, var(--color-link, #2563eb));
+  --rheo-contents-page-fill: color-mix(
+    in srgb,
+    var(--idea-date-color, var(--rheo-panel-accent)) 20%,
+    transparent
+  );
+  /* A row names a section, and a rookery renders that section's own heading in
+     the label face — so the row wears it too, or the panel and the sections it
+     points at read as two different kinds of object. */
+  --rheo-contents-font: var(--idea-label-font, inherit);
+  --rheo-panel-title-font: var(--idea-label-font, monospace);
+  /* The panel is sized as an idea's hat is, so the two read as one system. */
+  --rheo-panel-font-size: var(--idea-label-size, 0.75rem);
+  --rheo-panel-rule-width: var(--idea-rule-width, 2px);
+  --rheo-panel-pad: var(--idea-pad, 0.5em);
+}
+
+/* ---- Replayed inside something narrower than a page ---------------------
+   A rookery re-renders an idea's stored body in places that are not the page
+   it was written on: `@rookery/search`'s preview pane, and `#window`, which
+   transcludes one note into another. In rookery mode the panel is emitted
+   inside the idea it lists, so it travels with the body into both.
+
+   It cannot be a pinned rail there. `position: fixed` escapes any ancestor
+   and floats the panel over the whole viewport rather than over the pane —
+   which is what it did, and why an earlier version of this block hid it in a
+   preview outright. Hiding was the wrong answer: the contents of a week are
+   as useful in a preview of that week as anywhere else, and the package
+   already has a form that fits a narrow container, the one a phone gets.
+
+   So these containers get that form: in the flow, full width, no hat. The hat
+   is dropped for the same reason it is on a phone — it names the thing the
+   panel belongs to, and in a preview or a window that name is already
+   directly above it — and the page-progress fill goes with it, being drawn
+   behind the title and meaningless for a block that is not tracking a scroll.
+
+   Two classes deep, so this beats a project's own `body .rheo-stack`
+   rule pinning the stack at wide viewports: a container is not a width, and
+   the viewport is still wide when the pane is not. */
+.rookery-search-preview .rheo-stack,
+[data-rookery="window"] .rheo-stack {
+  position: static;
+  width: auto;
+  max-width: none;
+  margin: 0 0 1.5rem;
+  left: auto;
+  right: auto;
+}
+
+.rookery-search-preview .rheo-panel-header,
+[data-rookery="window"] .rheo-panel-header {
+  display: none;
+}
+
+.rookery-search-preview .rheo-stack-bar,
+[data-rookery="window"] .rheo-stack-bar {
+  display: none;
+}
+
+.rookery-search-preview .rheo-stack-scroll,
+[data-rookery="window"] .rheo-stack-scroll {
+  max-height: none;
+  overflow: visible;
+}
+
+/* INSIDE A WINDOW THE FIGURE AND GROUND SWAP. A window paints itself with
+   `--idea-fold-color` whenever it is hovered or folded — rookery's
+   `[data-rookery="window"]:not([data-rookery-no-bg]):hover` — so the ground
+   the panel sits on is already the wash its own fills are made of. Left
+   alone, the panel is a white block on a washed field and its two progress
+   fills, being washes of the same accent, have nothing to read against.
+
+   So the panel takes the wash as its ground and fills with the page colour
+   instead: light bars on a tinted panel rather than tinted bars on a light
+   one. The ground is set unconditionally rather than only on hover, so the
+   panel does not change colour under the pointer while the window around it
+   does.
+
+   Only windows. A search preview has its own ground and is not tinted, so
+   the page-side colours are still the right way round there. */
+[data-rookery="window"] .rheo-stack {
+  --rheo-panel-surface: var(--idea-fold-color, var(--rheo-panel-page-bg));
+  --rheo-contents-fill: var(--rheo-panel-page-bg);
+  --rheo-contents-page-fill: var(--rheo-panel-page-bg);
+}
+
+/* `wrap:` hands the stack to a container of the caller's own choosing, so the
+   container places it and this package must not: the stack drops out of
+   `position: fixed` and back into the flow it is now part of, with no height
+   cap. `contents.js`'s `setTop` only positions a stack that is still fixed, so
+   it needs no change here — it simply finds nothing to do. */
+.rheo-stack[data-rheo-panel-wrapped] {
+  position: static;
+  width: auto;
+  top: auto;
+  right: auto;
+}
+
+.rheo-stack[data-rheo-panel-wrapped] .rheo-stack-scroll {
+  max-height: none;
+  overflow: visible;
+}
+
+/* A wrapped stack has no scroller of its own for its hats to pile against, so
+   they are not sticky: a sticky hat in the flow would stick to the viewport. */
+.rheo-stack[data-rheo-panel-wrapped] .rheo-panel-header {
+  position: relative;
+  top: auto;
+  bottom: auto;
+}
+
+/* `scroll: false`: THE STACK DOES NOT SCROLL. No scroll container, so a wheel
+   or touch over it scrolls the page, and there is nothing for hats to stick
+   in. The stack itself stays placed (fixed or seated) as before. */
+/* A bar takes room from the scroller's budget. A variable rather than a
+   second `max-height`, so every rule that lifts the cap still wins. */
+.rheo-stack[data-bar] {
+  --rheo-stack-bar-space: calc(var(--rheo-stack-bar-height) + var(--rheo-stack-gap));
+}
+
+.rheo-stack[data-scroll="false"] .rheo-stack-scroll {
+  overflow: visible;
+  max-height: none;
+  overscroll-behavior: auto;
+}
+
+.rheo-stack[data-scroll="false"] .rheo-panel-header {
+  position: relative;
+  top: auto;
+  bottom: auto;
+}
+
+/* THE FIT FALLBACK (`stack(fit: true)`): a stack that does not fit even with
+   every inactive row a sliver, because the reader unfolded something or the
+   book is simply long, scrolls within the budget `contents.js` measured.
+   After the `scroll: false` rule and as specific, so it wins over it. */
+.rheo-stack[data-fit-scroll="true"] .rheo-stack-scroll {
+  max-height: var(--rheo-fit-budget);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The anchor `lib.typ` stamps before each tracked heading. It must occupy no
+   space at all — it sits between the previous section's last paragraph and the
+   next heading, where any height would read as a stray gap. `scroll-margin-top`
+   is for arriving by fragment link from outside the page, where the script's
+   own offsetting does not run. */
+.rheo-contents-anchor {
+  display: block;
+  height: 0;
+  scroll-margin-top: calc(var(--rheo-panel-top) + 1rem);
+}
+
+/* A CLOSED BOX, drawn by the hat and the body together. A hairline on all
+   four sides and the accent on the edge facing away from the prose, rounded
+   at the corners. The hat carries the top and the top of the sides, the body
+   the rest of the sides and the bottom, so the two sit flush and read as one
+   box. The body is the hat's SIBLING, not its parent: the markup is flat so
+   that the hat can be sticky.
+
+   Painted over the page's own background, with the wash on top: a project
+   that opts out of `reserve:` has its article running underneath the box, and
+   text showing through the gaps between rows is unreadable. */
+.rheo-panel-body {
+  background-color: var(--rheo-panel-page-bg);
+  background-image: linear-gradient(var(--rheo-panel-surface), var(--rheo-panel-surface));
+  /* Its own block formatting context, so nothing inside collapses a margin
+     out through the top of the frame. */
+  display: flow-root;
+  border: 1px solid var(--rheo-panel-rule);
+  border-top: 0;
+  border-left: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+  border-radius: 0 0 3px 3px;
+  padding: 0.35rem var(--rheo-panel-pad);
+}
+
+/* ONE PANEL'S BODY, THEN A GAP, THEN THE NEXT PANEL'S HAT (or body, for a
+   panel with no hat). */
+.rheo-panel-body + * {
+  margin-top: var(--rheo-stack-gap);
+}
+
+/* THE HAT is the top of the box: a header band with its own background and a
+   rule under it, the title at the start and the way back to the top at the
+   end. Its border-bottom is the rule between the band and the rows; folded or
+   body-less, it is the whole box and is closed and rounded all round (below).
+
+   An EXACT height, so a stack can place hats by summing them: see
+   `--rheo-panel-hat-height`. */
+.rheo-panel-header {
+  /* Positioned, so it paints above the body that follows it. */
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  line-height: 1;
+  box-sizing: border-box;
+  height: var(--rheo-panel-hat-height);
+  padding: var(--rheo-panel-hat-pad-top) var(--rheo-panel-pad) var(--rheo-panel-hat-pad-bottom);
+  border: 1px solid var(--rheo-panel-rule);
+  border-left: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+  border-radius: 3px 3px 0 0;
+  color: var(--rheo-panel-title-fg);
+  background-color: var(--rheo-panel-hat-surface);
+}
+
+/* A hat with no open body under it is the whole box: all four corners. Its
+   bottom border is already there. */
+.rheo-panel-header.rheo-panel-folded,
+.rheo-panel-header:not(:has(+ .rheo-panel-body)) {
+  border-radius: 3px;
+}
+
+/* THE TITLE STARTS ON THE ROWS' NUMBER COLUMN. The body keeps a quarter rem
+   of list padding and a row keeps 0.3rem of its own off the box's edge, so
+   the title is indented by the same, and only above a list. */
+.rheo-panel-header:has(+ .rheo-panel-body .rheo-contents-list) .rheo-panel-title {
+  margin-inline-start: calc(0.25rem + 0.3rem);
+}
+
+/* STICKY AT BOTH ENDS. Inside the scroller a hat sticks to whichever edge it
+   would leave by: its `top` is the summed height of the hats before it, its
+   `bottom` of those after, so the hats of earlier pages pile at the top and
+   later ones at the bottom while the current panel's rows scroll between.
+   `lib.typ`'s `stack` writes the four counts inline on each hat, and they are
+   multiplied out here against the two exact heights, so nothing is measured.
+
+   Above the rows (`z-index`), and painted with the page's own colour, since
+   rows scroll underneath. A child selector, so the flow rules — a phone, a
+   `wrap:` — can turn it back into an ordinary block. */
+.rheo-stack-scroll > .rheo-panel-header {
+  position: sticky;
+  top: calc(
+    var(--rheo-panel-hats-before, 0) * var(--rheo-panel-hat-height)
+      + var(--rheo-panel-strips-before, 0) * var(--rheo-panel-strip-height)
+  );
+  bottom: calc(
+    var(--rheo-panel-hats-after, 0) * var(--rheo-panel-hat-height)
+      + var(--rheo-panel-strips-after, 0) * var(--rheo-panel-strip-height)
+  );
+  z-index: 2;
+}
+
+/* A hat title with `href:` is a link, and must still read as the title: the
+   browser's blue underline was what it got. Underlined on hover only. */
+.rheo-panel-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* THE WHOLE HAT IS THE LINK, strips included: the title link's `::after`
+   stretches over the positioned header. The top arrow stays above it. */
+.rheo-panel-title a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.rheo-panel-title a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* ---- States ---------------------------------------------------------------
+   `data-state` on a hat and its body, from `panel(state: ..)`: where the panel
+   sits in the reader's progress through a book.
+
+   READ: the hat is filled with the accent and every row is drawn passed. */
+.rheo-panel-header[data-state="read"] {
+  background-color: var(--rheo-panel-accent);
+  color: var(--rheo-panel-page-bg);
+}
+
+.rheo-panel-body[data-state="read"] .rheo-contents-link,
+.rheo-panel-body[data-state="read"] .rheo-contents-num {
+  color: var(--rheo-contents-accent);
+}
+
+/* CURRENT: filled with the accent, the operator chose a filled current hat
+   over the outline it had, and the title in the page colour as on a read hat.
+   Only in a stack of several, where it tells the current page from the
+   others: `contents` makes every page's own panel current, and a stack of one
+   has nothing to tell it from, so it keeps the plain hat it had in 0.1.1. */
+.rheo-stack-scroll > .rheo-panel-header[data-state="current"]:not(:first-child:nth-last-child(2)) {
+  background-color: var(--rheo-panel-accent);
+  color: var(--rheo-panel-page-bg);
+}
+
+/* On a filled hat the page-progress wash is a wash of the PAGE colour, since a
+   wash of the accent on the accent is invisible; and the way back to the top
+   takes the hat's colour. */
+.rheo-panel-header[data-state="read"],
+.rheo-stack-scroll > .rheo-panel-header[data-state="current"]:not(:first-child:nth-last-child(2)) {
+  --rheo-contents-page-fill: color-mix(in srgb, var(--rheo-panel-page-bg) 25%, transparent);
+}
+
+.rheo-panel-header[data-state="read"] .rheo-panel-top,
+.rheo-stack-scroll > .rheo-panel-header[data-state="current"]:not(:first-child:nth-last-child(2)) .rheo-panel-top {
+  color: inherit;
+}
+
+/* UNREAD: faint. */
+.rheo-panel-header[data-state="unread"] > .rheo-panel-title {
+  opacity: 0.55;
+}
+
+/* FOLDED: the hat alone, closed as a box of its own (see `.rheo-panel-header`).
+   The body leaves the stack, and with it the gap that would separate it from
+   the next panel, so folded hats sit hat on hat. */
+.rheo-panel-body.rheo-panel-folded {
+  display: none;
+}
+
+.rheo-panel-body.rheo-panel-folded + * {
+  margin-top: 0;
+}
+
+/* ---- Strips ---------------------------------------------------------------
+   A hat more than `stack(compress: n)` panels from the current one shrinks to
+   a strip: `--rheo-panel-strip-height` tall, its title hidden. Every strip is
+   the same grey whether its panel is read or still to come: only the current
+   panel stands out. The title comes back on hover as `::after`, from
+   `data-label`, anchored to the strip's TOP so it covers the strip and hangs
+   DOWN from it, whichever side of the current panel the strip is on, and above
+   its neighbours.
+
+   A strip pinned at the scroller's bottom edge has its label clipped by the
+   scroller (`overflow-y: auto`), and it is left clipped rather than popped up.
+   MEASURED in headless Chromium: `padding-bottom` on the scroller of one hat
+   less one strip (18px) does give the label room, but a bottom-sticky hat then
+   pins 18px higher than its `bottom` (book-2's third hat sat 24px from the
+   edge, not the 6px its strip count gives), because sticky positions against
+   the scroller's padding box less its padding. That breaks `check.sh` block
+   14's hat-offset assertions, so no padding is used. In a `scroll: false`
+   stack nothing clips, and every label hangs down in full. */
+.rheo-stack-scroll > .rheo-panel-strip {
+  height: var(--rheo-panel-strip-height);
+  padding: 0;
+  margin-bottom: 0;
+  background-color: color-mix(in srgb, var(--rheo-panel-title-fg) 35%, var(--rheo-panel-page-bg));
+  /* A bar, not a box: none of the hat's border or corners. A hairline of page
+     between neighbouring strips, inside the exact height. */
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--rheo-panel-page-bg);
+}
+
+.rheo-panel-strip > * {
+  display: none;
+}
+
+.rheo-panel-strip::after {
+  content: attr(data-label);
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: var(--rheo-panel-hat-height);
+  line-height: var(--rheo-panel-hat-height);
+  padding-inline: calc(var(--rheo-panel-pad) + 0.55rem) var(--rheo-panel-pad);
+  font-family: var(--rheo-panel-title-font);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--rheo-panel-title-fg);
+  background: var(--rheo-panel-page-bg);
+  border-bottom: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
+.rheo-panel-strip::after {
+  top: 0;
+}
+
+.rheo-stack-scroll > .rheo-panel-strip:hover {
+  z-index: 3;
+}
+
+.rheo-panel-strip:hover::after {
+  display: block;
+}
+
+/* ---- Row strips (`stack(strips: "row")`) -----------------------------------
+   A slim row instead of the grey bar: the title span stays (the top arrow
+   does not), one line with an ellipsis, in the muted unread colour, still a
+   link. The row takes the hat's grey, so the inactive panels are grey and
+   the open panel's body is white (the page background), as the operator
+   chose on review. Hover only darkens the row with a light accent wash: no
+   label, no change of height. The height is the variable, so sticky offsets
+   keep summing correctly.
+
+   A ROW IS EXACTLY AS TALL AS A HAT, so a title keeps its height as its
+   panel opens and closes. Written from the panel's font size rather than
+   `--rheo-panel-hat-height`'s `1em`, because a row sets its own smaller type. */
+.rheo-stack[data-strips="row"] {
+  --rheo-panel-strip-height: calc(var(--rheo-panel-font-size) + var(--rheo-panel-hat-pad-top) + var(--rheo-panel-hat-pad-bottom) + 2px);
+}
+
+.rheo-stack[data-strips="row"] .rheo-stack-scroll > .rheo-panel-strip {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--rheo-panel-pad) 0 calc(var(--rheo-panel-pad) + 0.55rem);
+  font-size: calc(var(--rheo-panel-font-size) * 0.92);
+  line-height: 1;
+  color: var(--rheo-panel-title-fg);
+  background-color: var(--rheo-panel-hat-surface);
+  border-bottom: 1px solid var(--rheo-panel-rule);
+}
+
+.rheo-stack[data-strips="row"] .rheo-stack-scroll > .rheo-panel-strip:hover {
+  background-color: color-mix(in srgb, var(--rheo-panel-accent) 12%, var(--rheo-panel-hat-surface));
+}
+
+/* The open body is the page's white, not the faint wash: in a row stack the
+   grey rows are the closed panels and the open one stands out. */
+.rheo-stack[data-strips="row"] .rheo-panel-body:not(.rheo-panel-folded) {
+  background-color: var(--rheo-panel-page-bg);
+  background-image: none;
+}
+
+.rheo-stack[data-strips="row"] .rheo-panel-strip > .rheo-panel-title {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  opacity: 1;
+  font-family: var(--rheo-panel-title-font);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A row strip keeps its fold arrow at its right, after the title's ellipsis,
+   inside the row's own height. */
+.rheo-stack[data-strips="row"] .rheo-panel-strip > .rheo-panel-toggle {
+  display: inline-flex;
+  height: 100%;
+  margin-inline-start: 0.25rem;
+}
+
+.rheo-stack[data-strips="row"] .rheo-panel-strip::after,
+.rheo-stack[data-strips="row"] .rheo-panel-strip:hover::after {
+  display: none;
+}
+
+/* FIT LEVEL 1 PUTS THE BAR BACK (`stack(fit: true)`). On a window too short
+   for the stack, a row stack's strips go back to the grey bar: the root's
+   strip height, no title, no arrow, and the title as a label on hover, as
+   under `strips: "bar"`. `inherit` takes the height from above the stack,
+   so a project's own `--rheo-panel-strip-height` still holds. */
+.rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) {
+  --rheo-panel-strip-height: inherit;
+}
+
+.rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) .rheo-stack-scroll > .rheo-panel-strip {
+  display: block;
+  padding: 0;
+  font-size: inherit;
+  background-color: color-mix(in srgb, var(--rheo-panel-title-fg) 35%, var(--rheo-panel-page-bg));
+  border-bottom: 1px solid var(--rheo-panel-page-bg);
+}
+
+.rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) .rheo-panel-strip > * {
+  display: none;
+}
+
+.rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) .rheo-panel-strip:hover::after {
+  display: block;
+}
+
+/* THE HAT IS ALSO THE PAGE-PROGRESS TRACK, and only on a contents box — how
+   far through the document the reader is, as against a row's fill, which is
+   how far through one section. `--rheo-contents-page-progress` is set by the
+   script. A gradient rather than a child element, so nothing is added to the
+   markup and the title sits over it with no stacking to arrange.
+
+   Scoped to `.rheo-contents-hat`, which only the PAGE'S OWN panel's hat
+   carries (`panel(page: true)`, set by `contents`): a frame, or a panel of
+   another page, tracks no scroll through this page, and a gradient stuck at
+   0% is a rule that paints nothing and still has to be read by anyone
+   debugging one. */
+.rheo-contents-hat {
+  background-image: linear-gradient(
+    to var(--rheo-contents-fill-dir),
+    var(--rheo-contents-page-fill) 0 var(--rheo-contents-page-progress, 0%),
+    transparent var(--rheo-contents-page-progress, 0%)
+  );
+  /* Over the whole hat, border box to border box. */
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: 100% 100%;
+}
+
+.rheo-panel-title {
+  font-family: var(--rheo-panel-title-font);
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.rheo-panel-top {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  display: inline-flex;
+  /* Half again the panel's text size. At the same size as the rows it read as
+     another row rather than as a control, and it is the one thing in the hat
+     meant to be clicked. */
+  font-size: 1.5em;
+  line-height: 1;
+  /* Centred on the hat rather than sharing the title's baseline. The hat is
+     also the page-progress track, and a glyph this much taller than the line
+     would otherwise stand proud of the top of the track and stay uncovered
+     when the bar reaches the end of the page. Centred on the content box, its
+     overhang falls inside the hat's own padding, so the fill covers it
+     completely at 100%. */
+  align-self: center;
+  text-decoration: none;
+  color: var(--rheo-panel-title-fg);
+  transition: color 0.15s ease;
+}
+
+.rheo-panel-top:hover {
+  color: var(--rheo-panel-accent);
+}
+
+/* THE CHAPTER FOLD ARROW: `.rheo-contents-toggle`'s glyph, size and turn, on
+   the hat of every panel with rows. Rotated when the hat is open. The hat's
+   last child, so it sits at the right end, after the top arrow when there is
+   one: it takes the `margin-inline-start: auto` itself only when nothing
+   before it already has. As tall as a line, so the hat keeps its exact
+   height. Coloured as the hat's text, so it reads on a filled hat too. */
+.rheo-panel-toggle {
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.5em;
+  height: 1em;
+  margin: 0;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+}
+
+.rheo-panel-top + .rheo-panel-toggle {
+  margin-inline-start: 0;
+}
+
+.rheo-panel-toggle::before {
+  content: "\25B8";
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.rheo-panel-toggle:dir(rtl)::before {
+  content: "\25C2";
+}
+
+.rheo-panel-header:not(.rheo-panel-folded) > .rheo-panel-toggle::before {
+  transform: rotate(90deg);
+}
+
+.rheo-panel-header:not(.rheo-panel-folded) > .rheo-panel-toggle:dir(rtl)::before {
+  transform: rotate(-90deg);
+}
+
+.rheo-panel-toggle:hover,
+.rheo-panel-toggle:focus-visible {
+  color: var(--rheo-panel-accent);
+}
+
+/* On a filled hat the accent is the background, so hover dims instead. */
+.rheo-panel-header[data-state="read"] > .rheo-panel-toggle:hover,
+.rheo-stack-scroll > .rheo-panel-header[data-state="current"]:not(:first-child:nth-last-child(2)) > .rheo-panel-toggle:hover {
+  color: inherit;
+  opacity: 0.7;
+}
+
+/* THE STACK'S BAR (`stack(bar:)`): icon, label, and a link to the top. Outside
+   the scroller, above every panel, drawn from the box's own properties so it
+   matches. The accent edge faces away from the prose, as a panel's does. */
+.rheo-stack-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem 0.5rem;
+  margin-bottom: var(--rheo-stack-gap);
+  font-family: var(--rheo-panel-title-font);
+  font-size: var(--rheo-stack-bar-font-size);
+  line-height: 1.5;
+  background: var(--rheo-panel-hat-surface);
+  border: 1px solid var(--rheo-panel-rule);
+  border-left: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+
+.rheo-panel-side-left .rheo-stack-bar {
+  border-left: 1px solid var(--rheo-panel-rule);
+  border-right: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+}
+
+.rheo-stack-bar-icon {
+  color: var(--rheo-panel-accent);
+  font-weight: 600;
+}
+
+.rheo-stack-bar-label {
+  color: var(--rheo-panel-title-fg);
+}
+
+.rheo-stack-bar-top {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  margin-right: 0.4rem;
+  display: inline-flex;
+  text-decoration: none;
+  color: var(--rheo-panel-title-fg);
+  transition: color 0.15s ease;
+}
+
+.rheo-stack-bar-top:hover {
+  color: var(--rheo-panel-accent);
+}
+
+/* THE FOLD TOGGLE, rightmost in the bar. Its `::after` stretches over the
+   whole bar, so the bar is the button; the top link sits above it. The glyph
+   is the rows' disclosure arrow: right when folded, down when open. */
+.rheo-stack-bar-fold {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  line-height: 1;
+  color: var(--rheo-panel-title-fg);
+  cursor: pointer;
+}
+
+.rheo-stack-bar-fold::before {
+  content: "\25B8";
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.rheo-stack-bar-fold[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+.rheo-stack-bar-fold::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.rheo-stack-bar-fold:hover,
+.rheo-stack-bar-fold:focus-visible {
+  color: var(--rheo-panel-accent);
+}
+
+.rheo-contents-list,
+.rheo-contents-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rheo-contents-list {
+  /* The reference's inner list padding, in from the body's own. No height cap:
+     the stack's scroller is the budget. */
+  padding: 0.25rem;
+}
+
+.rheo-contents-item {
+  position: relative;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---- Folding rows ---------------------------------------------------------
+   An item with children is `.rheo-contents-open` or `.rheo-contents-closed`.
+   `lib.typ` writes the base state for `fold:` into the HTML, so the page is
+   right before any script runs, and `contents.js` opens the active row's
+   ancestors and follows the reader's own toggles.
+
+   The children sit in `.rheo-contents-kids`, whose HEIGHT animates:
+   `interpolate-size: allow-keywords` lets `height` transition to and from
+   `auto`. Where that is not supported, the `@supports not` block below does it
+   with `grid-template-rows: 0fr` -> `1fr` instead, which needs the wrapper to
+   be the grid and the list inside it to be allowed to shrink. Both were
+   measured in `docs/spikes/contents-stack/`. Padding stays on the list inside
+   the wrapper, never on the wrapper, or every closed list leaks it.
+
+   A closed list is also `visibility: hidden`, so its links leave the tab
+   order; on closing that waits for the height to finish, on opening it does
+   not. Transitions are only on once the script marks the stack ready, after
+   its first frame, so nothing animates in on load. */
+.rheo-stack-scroll {
+  interpolate-size: allow-keywords;
+  height: auto;
+}
+
+/* THE STACK FOLDED TO ITS BAR (`rheo-stack-folded`, from the bar's fold
+   button or `data-autofold`). Height 0 and clipped rather than `display:
+   none`, so a script can still read the expanded height off `scrollHeight`.
+   Placed after the `scroll: false` rule and at the same specificity or
+   higher, so it wins over that rule's `overflow: visible`. */
+.rheo-stack.rheo-stack-folded .rheo-stack-scroll {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.rheo-stack-ready .rheo-stack-scroll {
+  transition:
+    height var(--rheo-contents-fold-time) ease,
+    visibility 0s;
+}
+
+.rheo-stack-ready.rheo-stack-folded .rheo-stack-scroll {
+  transition:
+    height var(--rheo-contents-fold-time) ease,
+    visibility 0s var(--rheo-contents-fold-time);
+}
+
+.rheo-stack.rheo-stack-folding .rheo-stack-scroll {
+  overflow: clip;
+}
+
+/* A folded stack is just its bar: no fade, and the bar closes into a box. */
+.rheo-stack.rheo-stack-folded::after {
+  display: none;
+}
+
+.rheo-stack.rheo-stack-folded .rheo-stack-bar,
+.rheo-stack[data-joined="true"].rheo-stack-folded .rheo-stack-bar {
+  border-radius: 3px;
+}
+
+.rheo-contents-kids {
+  overflow: hidden;
+}
+
+.rheo-contents-open > .rheo-contents-kids {
+  height: auto;
+  visibility: visible;
+}
+
+.rheo-contents-closed > .rheo-contents-kids {
+  height: 0;
+  visibility: hidden;
+}
+
+.rheo-stack-ready .rheo-contents-kids {
+  transition:
+    height var(--rheo-contents-fold-time) ease,
+    visibility 0s var(--rheo-contents-fold-time);
+}
+
+.rheo-stack-ready .rheo-contents-open > .rheo-contents-kids {
+  transition:
+    height var(--rheo-contents-fold-time) ease,
+    visibility 0s;
+}
+
+@supports not (interpolate-size: allow-keywords) {
+  .rheo-contents-kids {
+    display: grid;
+    grid-template-rows: 1fr;
+  }
+
+  .rheo-contents-open > .rheo-contents-kids,
+  .rheo-contents-closed > .rheo-contents-kids {
+    height: auto;
+  }
+
+  .rheo-contents-closed > .rheo-contents-kids {
+    grid-template-rows: 0fr;
+  }
+
+  .rheo-contents-kids > .rheo-contents-children {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .rheo-stack-ready .rheo-contents-kids {
+    transition:
+      grid-template-rows var(--rheo-contents-fold-time) ease,
+      visibility 0s var(--rheo-contents-fold-time);
+  }
+
+  .rheo-stack-ready .rheo-contents-open > .rheo-contents-kids {
+    transition:
+      grid-template-rows var(--rheo-contents-fold-time) ease,
+      visibility 0s;
+  }
+}
+
+/* ---- Slivers (`stack(fit: true)`) -----------------------------------------
+   On a window too short for the stack, `contents.js` collapses inactive rows
+   to SLIVERS, a level at a time, until it fits. While it measures, the stack
+   carries `rheo-stack-measuring`: no transition runs, so every height it
+   reads is the final one rather than the first frame of an animation. */
+.rheo-stack-measuring,
+.rheo-stack-measuring * {
+  transition: none !important;
+}
+
+/* A sliver is the row's link, `--rheo-contents-sliver-height` tall and grey
+   as a strip is, with its number, label, arrow and children hidden. The
+   `<a>`'s stretched `::after` still covers it, so a click navigates. Scoped
+   under `.rheo-stack` and on the item's two classes to beat a child row's
+   thread tick, which is also the link's `::after`. */
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link {
+  display: block;
+  box-sizing: border-box;
+  position: relative;
+  height: var(--rheo-contents-sliver-height);
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--rheo-panel-title-fg) 35%, var(--rheo-panel-page-bg));
+  border-bottom: 1px solid var(--rheo-panel-page-bg);
+}
+
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link > a > *,
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-toggle,
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-kids {
+  display: none;
+}
+
+/* THE TITLE ON HOVER AND FOCUS, as a bar strip's: an overlay hung from the
+   sliver that never changes its height, so the rows below never move. It
+   takes no pointer, so a click on the sliver still lands on the link. */
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link::after {
+  content: attr(data-label);
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  inset-inline-start: 0;
+  width: auto;
+  box-sizing: border-box;
+  height: var(--rheo-panel-hat-height);
+  line-height: var(--rheo-panel-hat-height);
+  padding-inline: calc(var(--rheo-panel-pad) + 0.55rem) var(--rheo-panel-pad);
+  font-family: var(--rheo-panel-title-font);
+  font-size: var(--rheo-panel-font-size);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 1;
+  pointer-events: none;
+  color: var(--rheo-panel-title-fg);
+  background: var(--rheo-panel-page-bg);
+  border-bottom: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link:hover,
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link:focus-within {
+  z-index: 3;
+}
+
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link:hover::after,
+.rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link:focus-within::after {
+  display: block;
+  z-index: 3;
+}
+
+/* THE MANUAL DISCLOSURE, at the end of the row. The row keeps room for it. */
+.rheo-contents-open > .rheo-contents-link,
+.rheo-contents-closed > .rheo-contents-link {
+  padding-inline-end: 1.6em;
+}
+
+.rheo-contents-toggle {
+  appearance: none;
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: calc(1.5em + 0.2rem);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  line-height: 1;
+  color: var(--rheo-contents-num-fg);
+  cursor: pointer;
+  /* Above the row link's stretched `::after`. */
+  z-index: 1;
+}
+
+.rheo-contents-toggle::before {
+  content: "\25B8";
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.rheo-contents-toggle:dir(rtl)::before {
+  content: "\25C2";
+}
+
+.rheo-contents-open > .rheo-contents-toggle::before {
+  transform: rotate(90deg);
+}
+
+.rheo-contents-open > .rheo-contents-toggle:dir(rtl)::before {
+  transform: rotate(-90deg);
+}
+
+.rheo-contents-toggle:hover,
+.rheo-contents-toggle:focus-visible {
+  color: var(--rheo-contents-accent);
+}
+
+/* A grid and not a flex row, so every number sits in a column of one width and
+   the labels line up whatever the numbers run to. `minmax(_, auto)` lets that
+   column grow for `10.10` rather than wrapping it. */
+.rheo-contents-link {
+  font-family: var(--rheo-contents-font);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(1.1em, auto) 1fr;
+  align-items: baseline;
+  gap: var(--rheo-contents-num-gap);
+  /* LOGICAL, like everything else about a row: the trailing space is at the
+     END of the line, wherever the reader's script ends. The row's geometry
+     follows the text and not the side of the page the panel is pinned to —
+     see the `side: left` block above for the other axis. */
+  padding: 0.1rem 0.3rem;
+  border-radius: var(--rheo-contents-radius);
+  line-height: 1.5;
+  text-decoration: none;
+  color: var(--rheo-contents-fg);
+  transition: color 0.15s ease;
+}
+
+/* The link is a bare `<a>` inside the row span (`link()` takes no
+   attributes). `display: contents` lets its number and label spans be the
+   row's grid cells. */
+.rheo-contents-link > a {
+  display: contents;
+  text-decoration: none;
+  color: inherit;
+}
+
+/* THE WHOLE ROW IS THE LINK. The `<a>` is `display: contents`, so only its
+   text would take a click; its `::after` stretches over the positioned row
+   instead. The fold toggle is a later sibling and sits above it. */
+.rheo-contents-link > a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.rheo-contents-link:hover {
+  color: var(--rheo-contents-accent);
+}
+
+/* Children hang off a thread running down the START EDGE of their group —
+   the left on an LTR page, the right on an RTL one. The run ends at the last
+   child, which draws only the top half of the thread to close it off. Drawn on
+   nested lists at any depth. */
+.rheo-contents-children {
+  padding-inline-start: 1.55em;
+}
+
+.rheo-contents-children > .rheo-contents-item > .rheo-contents-link {
+  grid-template-columns: minmax(2.1em, auto) 1fr;
+}
+
+.rheo-contents-children > .rheo-contents-item {
+  position: relative;
+}
+
+/* On the item, not the row, so the thread runs on past a child's own
+   children. The last child stops at the middle of its own row. */
+.rheo-contents-children > .rheo-contents-item::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -0.95em;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--rheo-contents-rule);
+  opacity: 0.45;
+}
+
+.rheo-contents-children > .rheo-contents-item:last-child::before {
+  bottom: auto;
+  height: calc(0.75em + 0.1rem);
+}
+
+.rheo-contents-children > .rheo-contents-item > .rheo-contents-link::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: -0.95em;
+  top: 50%;
+  width: 0.5em;
+  height: 1px;
+  background: var(--rheo-contents-rule);
+  opacity: 0.45;
+}
+
+/* One row, one line. A wrapped label would move every row below it as the
+   reader scrolls, which is the one thing a progress rail must not do. */
+.rheo-contents-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rheo-contents-num {
+  font-family: var(--rheo-panel-title-font);
+  font-variant-numeric: tabular-nums;
+  /* `end`, not `right`: the numbers are ranged against the label column, and
+     which side that is depends on the script. */
+  text-align: end;
+  color: var(--rheo-contents-num-fg);
+}
+
+.rheo-contents-link.passed,
+.rheo-contents-link.passed .rheo-contents-num,
+.rheo-contents-link.active .rheo-contents-num {
+  color: var(--rheo-contents-accent);
+}
+
+/* ONLY the section being read is filled, so the fill reads as a progress bar
+   rather than as a highlight over everything above the reader. Both the
+   top-level row and the subsection within it are active at once, so both fill.
+   `--rheo-contents-progress` is set per row by `contents.js`.
+
+   Underlined as well as filled, because the fill alone is a colour cue: a
+   heavier weight or a wider glyph would reflow the row as it became active,
+   and an underline does not. */
+.rheo-contents-link.active {
+  color: var(--rheo-contents-accent);
+  background: linear-gradient(
+    to var(--rheo-contents-fill-dir),
+    var(--rheo-contents-fill) 0%,
+    var(--rheo-contents-fill) var(--rheo-contents-progress, 0%),
+    transparent var(--rheo-contents-progress, 0%),
+    transparent 100%
+  );
+}
+
+.rheo-contents-link.active .rheo-contents-label {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* THE ONE THING LOGICAL PROPERTIES CANNOT CARRY. Everything else about a row
+   mirrors on its own — the thread, the indent, the numbers — because it is
+   written as `inset-inline-start`, `padding-inline-start`, `text-align: end`.
+   A gradient has no such form: `to inline-end` is specified and implemented
+   nowhere, so the direction has to be a value this block can swap.
+   On the STACK rather than on each row, so one match covers both fills; the
+   custom property inherits down to them. `:dir()` reads the element's RESOLVED
+   direction, which it inherits, so this matches a stack inside an RTL
+   document without needing a descendant selector for the ancestor case. */
+.rheo-stack:dir(rtl) {
+  --rheo-contents-fill-dir: left;
+}
+
+/* LIGHT BY DEFAULT, deliberately, and there is no `prefers-color-scheme: dark`
+   block here. One was written and removed: it swapped the literal fallbacks on
+   a dark system, which meant a project with a light-only design got a contents
+   box that went dark underneath it whenever the READER's system was dark — the
+   package overriding the site's own decision about its palette.
+
+   A project's theme still reaches the box, by the route it already takes:
+   every variable defers to a project one first, so wherever a site puts its
+   own dark palette — a media query, a `[data-theme]` attribute, a class — the
+   box follows it, because the site's declaration wins the `var()` before the
+   literal is ever reached. What the package no longer does is guess.
+   `--color-bg`, `--color-link`, `--color-secondary`, `--color-muted` and
+   `--color-border` are the hooks; `--rheo-panel-*` overrides just the frame
+   and `--rheo-contents-*` just the list.
+*/
+
+/* The box animates on scroll and the rows transition on hover. Neither is
+   information — the fill and the underline carry that — so drop the motion. */
+@media (prefers-reduced-motion: reduce) {
+  .rheo-panel-top,
+  .rheo-contents-link,
+  .rheo-stack::after {
+    transition: none;
+  }
+
+  /* Folding too: rows snap open and shut. */
+  .rheo-stack .rheo-contents-kids,
+  .rheo-contents-toggle::before,
+  .rheo-panel-toggle::before,
+  .rheo-stack-bar-fold::before,
+  .rheo-stack .rheo-stack-scroll {
+    transition: none !important;
+  }
+}
+
+/* ---- Joined stacks (`stack(joined: true)`) -----------------------------
+   ONE COMPACT BOX. The bar (when present) is the header and every hat, body
+   and strip follows with no gap, inside one outer border: the 1px side rules
+   and the accent edge run unbroken down the column, and neighbours are
+   separated by a single 1px hairline. Every element keeps its own BOTTOM
+   border as that hairline and drops its top border, so nothing doubles. Hat
+   and strip heights stay exact (the top border's pixel goes back into the
+   hat's padding), so a joined `scroll: true` stack still pins correctly.
+   Specificity (0,3,0)+ so these beat the unjoined defaults and the
+   `side: left` mirror regardless of position. */
+.rheo-stack[data-joined="true"] {
+  --rheo-stack-bar-space: var(--rheo-stack-bar-height);
+}
+
+.rheo-stack[data-joined="true"] .rheo-panel-body + *,
+.rheo-stack[data-joined="true"] .rheo-panel-body.rheo-panel-folded + * {
+  margin-top: 0;
+}
+
+.rheo-stack[data-joined="true"] .rheo-stack-bar {
+  margin-bottom: 0;
+  border-radius: 3px 3px 0 0;
+}
+
+.rheo-stack[data-joined="true"] .rheo-stack-scroll > * {
+  border-top: 0;
+  border-radius: 0;
+}
+
+.rheo-stack[data-joined="true"] .rheo-stack-scroll > .rheo-panel-header {
+  padding-top: calc(var(--rheo-panel-hat-pad-top) + 1px);
+}
+
+/* Strips: 6px bar, filled, now inside the side rules. */
+.rheo-stack[data-joined="true"] .rheo-stack-scroll > .rheo-panel-strip {
+  border-left: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+  border-right: 1px solid var(--rheo-panel-rule);
+  border-bottom: 1px solid var(--rheo-panel-rule);
+}
+
+.rheo-stack.rheo-panel-side-left[data-joined="true"] .rheo-stack-scroll > .rheo-panel-strip {
+  border-left: 1px solid var(--rheo-panel-rule);
+  border-right: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
+}
+
+/* Row strips keep the side rules and accent edge above; the hairline below is
+   the same one, and the row's background is the hat's grey.
+
+   A ROW'S TITLE SITS WHERE THE OPEN HAT'S DOES. A strip is also a
+   `.rheo-panel-header`, so the hat's extra top pad above (standing in for the
+   top rule a joined stack drops) reaches it too, and with no bottom pad of its
+   own the title sank to the foot of the row and jumped up as its panel opened.
+   The row is exactly as tall as the hat, so centring the title on the whole
+   row, 1px of top pad against the 1px rule below, puts it on the hat's line. */
+.rheo-stack[data-joined="true"][data-strips="row"] .rheo-stack-scroll > .rheo-panel-strip {
+  padding-top: 1px;
+  padding-bottom: 0;
+}
+
+/* No bar: the first element carries the box's top edge and corners. */
+.rheo-stack[data-joined="true"]:not([data-bar]) .rheo-stack-scroll > :first-child {
+  border-top: 1px solid var(--rheo-panel-rule);
+  border-radius: 3px 3px 0 0;
+}
+
+.rheo-stack[data-joined="true"]:not([data-bar]) .rheo-stack-scroll > .rheo-panel-header:first-child {
+  padding-top: var(--rheo-panel-hat-pad-top);
+}
+
+/* The last element closes the box. (A trailing folded body is display: none,
+   so the last VISIBLE element is found by excluding it.) */
+.rheo-stack[data-joined="true"] .rheo-stack-scroll > :last-child,
+.rheo-stack[data-joined="true"] .rheo-stack-scroll > :nth-last-child(2):has(+ .rheo-panel-folded) {
+  border-radius: 0 0 3px 3px;
+}
+
+.rheo-stack[data-joined="true"]:not([data-bar]) .rheo-stack-scroll > :only-child {
+  border-radius: 3px;
+}

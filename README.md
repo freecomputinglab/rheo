@@ -12,6 +12,8 @@ Full documentation lives at **[rheo.ohrg.org](https://rheo.ohrg.org)**. Its sour
 
 [`skills/rheo-author/`](skills/rheo-author/) is the agent skill for writing rheo documents. Update it in the same change as any behaviour it documents.
 
+`packages/` holds the `@rheo` Typst packages, published to releases.ohrg.org when they change.
+
 ## Usage
 
 Compile every `.typ` file in a directory to all formats, recompiling on change:

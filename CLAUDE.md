@@ -20,6 +20,7 @@ Integration tests and examples live in `tests/`, their own Cargo workspace using
 The documentation site (rheo.ohrg.org) has its source in `site/`, built by Cloudflare Pages.
 
 `skills/rheo-author/` is the agent skill for writing rheo documents; update it in the same change as any behaviour it documents.
+`packages/` holds the `@rheo` Typst packages, published to releases.ohrg.org when they change.
 
 ## Development Commands
 

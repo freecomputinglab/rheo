@@ -1,0 +1,86 @@
+# These build and publish the @rheo Typst packages in packages/, and run only when it changes.
+when:
+  - event: [push]
+    branch: [main]
+    paths: ["packages/**"]
+  - event: [manual]
+
+engine: microvm
+image: nixos
+
+# microvm takes a flat list, looked up in the image's nixpkgs (nixery is the engine that takes a
+# `nixpkgs:` map).
+dependencies:
+  - awscli2
+
+steps:
+  - name: Build and release new package versions
+    command: |
+      cd packages
+      nix develop --command bash -c '
+      set -euo pipefail
+
+      export AWS_DEFAULT_REGION=auto
+
+      while IFS= read -r manifest; do
+        dir=$(dirname "$manifest")
+        name=$(grep "^name = " "$manifest" | sed "s/name = \"\(.*\)\"/\1/")
+        version=$(grep "^version = " "$manifest" | sed "s/version = \"\(.*\)\"/\1/")
+        tag="${name}-${version}"
+        key="tangled/fcl.ohrg.org/rheo-packages/${tag}/${tag}.tar.gz"
+
+        # head-object exits 0 when the archive is already on the release site.
+        # A not-found error means build it; any other failure fails the run.
+        if err=$(aws s3api head-object --bucket releases --key "$key" --endpoint-url "$R2_ENDPOINT" 2>&1 >/dev/null); then
+          echo "skip: $tag already released"
+          continue
+        fi
+        if ! grep -qE "Not Found|404" <<<"$err"; then
+          echo "head-object failed for $tag: $err" >&2
+          exit 1
+        fi
+
+        echo "build: $name $version"
+        if [ -f "$dir/package.json" ]; then
+          (cd "$dir" && pnpm install --frozen-lockfile && pnpm run build)
+        elif grep -qE "^build:" "$dir/Justfile" 2>/dev/null; then
+          (cd "$dir" && just build)
+        else
+          echo "no build step for $name - entrypoint ships straight from src/"
+        fi
+
+        # Every package ships src/ - a built package entrypoint and
+        # stylesheet live there now, and dist/ (when present) holds ONLY
+        # the JS bundle, so a built package needs BOTH directories.
+        #
+        # `.marrow.typ` is the third thing a package can ship, and it sits at
+        # the package ROOT beside typst.toml rather than under src/ or dist/,
+        # because rheo looks for it at exactly `<package>/.marrow.typ`
+        # (crates/core/src/plugins/typst_manifest.rs, package_marrow_source).
+        # So it has to be named here, and leaving it out fails SILENTLY: that
+        # function returns None for a missing marrow rather than erroring, so
+        # the package installs, compiles, and simply mints none of the pages
+        # it exists to mint. @rheo/feeds is the one package here that ships
+        # one now; the rookery family took its own with it when it moved to
+        # its own repository.
+        #
+        # `if` rather than `[ -f ... ] && paths+=(...)`: under `set -e` the
+        # && form exits the whole script when the file is absent, which is
+        # every other package.
+        archive="${tag}.tar.gz"
+        paths=(typst.toml)
+        if [ -f "$dir/.marrow.typ" ]; then
+          paths+=(.marrow.typ)
+        fi
+        paths+=(src/)
+        if [ -d "$dir/dist" ]; then
+          paths+=(dist/)
+        fi
+        tar -czf "$archive" -C "$dir" "${paths[@]}"
+
+        aws s3 cp "$archive" "s3://releases/${key}" --endpoint-url "$R2_ENDPOINT"
+
+        rm "$archive"
+
+      done < <(find . -name typst.toml -not -path "./.git/*" | sort)
+      '
