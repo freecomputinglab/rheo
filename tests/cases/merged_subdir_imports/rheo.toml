@@ -1,0 +1,10 @@
+version = "0.4.0"
+
+formats = ["pdf", "epub"]
+
+[pdf.spine]
+title = "Merged Subdir Imports"
+merge = true
+
+[epub.spine]
+title = "Merged Subdir Imports"

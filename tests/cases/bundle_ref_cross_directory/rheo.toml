@@ -1,0 +1,8 @@
+version = "0.4.0"
+formats = ["html"]
+
+[html.spine]
+title = "Bundle Cross-Directory Test"
+
+[spine]
+auto_index = false

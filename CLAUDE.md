@@ -15,7 +15,7 @@ A `FormatPlugin` does format transport — compile, write, serve — and nothing
 - `src/typ/rheo.typ` — Core Typst template (auto-injected)
 - `build/` — Output dir (gitignored): `pdf/`, `html/`, `epub/`
 
-Integration tests and examples live in [freecomputinglab/rheo-tests](https://github.com/freecomputinglab/rheo-tests), cloned side-by-side at `../rheo-tests` for sibling path dependencies.
+Integration tests and examples live in `tests/`, their own Cargo workspace using the crates beside it.
 
 ## Development Commands
 
@@ -33,8 +33,8 @@ RUST_LOG=rheo=debug cargo run -- compile ... 2>&1 | grep 'phase='  # per-phase b
 
 # Tests
 cargo test                                    # run unit tests only
-# Integration tests run from ../rheo-tests with:
-RHEO_MANIFEST=../rheo/Cargo.toml cargo test --test harness
+# Integration tests run from tests/ with:
+(cd tests && cargo test --test harness)
 See [TESTING.md](TESTING.md) for more test commands and options.
 cargo fmt && cargo clippy -- -D warnings
 ```

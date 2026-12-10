@@ -1,0 +1,5 @@
+
+formats = ["html"]
+
+[html.spine]
+title = "Path Edge Cases Test"

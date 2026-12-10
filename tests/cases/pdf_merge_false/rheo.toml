@@ -1,0 +1,5 @@
+
+formats = ["pdf", "html"]
+
+[spine]
+exclude = ["b.typ"]

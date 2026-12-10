@@ -1,0 +1,9 @@
+version = "0.4.0"
+formats = ["html"]
+content_dir = "content"
+
+[html.spine]
+title = "Cross Directory Label Collision Test"
+
+[spine]
+auto_index = false

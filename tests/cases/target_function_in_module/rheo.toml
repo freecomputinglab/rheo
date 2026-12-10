@@ -1,0 +1,8 @@
+formats = ["html", "pdf", "epub"]
+
+[spine]
+exclude = ["lib/**"]
+
+[epub.spine]
+title = "Target Function in Module"
+exclude = ["lib/**"]

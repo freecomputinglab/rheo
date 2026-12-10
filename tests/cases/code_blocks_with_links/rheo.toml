@@ -1,0 +1,6 @@
+version = "0.4.0"
+# Test link handling with code blocks
+formats = ["html"]
+
+[html.spine]
+title = "Code Blocks with Links Test"

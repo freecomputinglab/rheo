@@ -15,9 +15,8 @@ Full documentation lives at **[rheo.ohrg.org](https://rheo.ohrg.org)**.
 Compile every `.typ` file in a directory to all formats, recompiling on change:
 
 ```bash
-# Clone the examples repo first
-git clone https://github.com/freecomputinglab/rheo-tests.git ../rheo-tests
-rheo watch ../rheo-tests/examples/blog_site --open
+# From a checkout of this repo
+rheo watch tests/examples/blog_site --open
 ```
 
 `--open` starts a development server at `http://localhost:3000` with automatic
@@ -25,7 +24,7 @@ browser refresh. Use `compile` for a one-shot build, and `--pdf` / `--html` /
 `--epub` to select formats:
 
 ```bash
-rheo compile ../rheo-tests/examples/blog_site --html
+rheo compile tests/examples/blog_site --html
 ```
 
 See the [documentation](https://rheo.ohrg.org) for the full set of commands,

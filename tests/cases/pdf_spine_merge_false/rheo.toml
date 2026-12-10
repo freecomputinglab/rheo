@@ -1,0 +1,6 @@
+version = "0.6.0"
+formats = ["pdf"]
+
+[pdf.spine]
+title = "Individual PDFs"
+merge = false
