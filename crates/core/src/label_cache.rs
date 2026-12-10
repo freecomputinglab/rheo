@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const FILE_NAME: &str = "labels.json";
 
 /// One label, flat.
@@ -39,6 +39,7 @@ pub struct LabelCache {
     pub rheo_version: String,
     pub config_hash: u64,
     pub prelude_hash: u64,
+    pub libraries_hash: u64,
     /// Project-relative path to the hash of the text the check compiled.
     pub files: BTreeMap<String, u64>,
     pub labels: Vec<CachedLabel>,
@@ -51,6 +52,8 @@ pub struct CacheKey {
     path: PathBuf,
     config_hash: u64,
     prelude_hash: u64,
+    /// Every `.typ` outside the content dir; a library kept inside it and excluded from the spine is not covered.
+    libraries_hash: u64,
 }
 
 /// 64-bit FNV-1a; stable across builds and Rust versions.
@@ -76,21 +79,30 @@ impl CacheKey {
     pub fn for_project(project: &ProjectConfig, buffers: &Buffers) -> Option<Self> {
         let dir = crate::check_files::check_dir(project)?;
         let config_hash = hash_file(&project.root.join("rheo.toml"), buffers).unwrap_or(0);
-        let prelude_hash = project
-            .config
-            .spine
-            .as_ref()
-            .and_then(|spine| spine.prelude.as_deref())
-            .and_then(|rel| {
-                let path = crate::build::resolve_effective_content_dir(project).join(rel);
-                hash_file(&path, buffers)
-            })
-            .unwrap_or(0);
+        let content_dir = crate::build::resolve_effective_content_dir(project);
+        let prelude_hash = crate::config::Spine::merged_over(
+            project.config.spine_for_plugin("html"),
+            project.config.spine.as_ref(),
+        )
+        .prelude
+        .and_then(|rel| hash_file(&content_dir.join(rel), buffers))
+        .unwrap_or(0);
+        let mut libraries = Vec::new();
+        for path in crate::reticulate::spine::SpineScan::typ_files(&project.root).ok()? {
+            if path.starts_with(&content_dir) {
+                continue;
+            }
+            let rel = path.strip_prefix(&project.root).unwrap_or(&path);
+            libraries.extend_from_slice(rel.to_string_lossy().as_bytes());
+            libraries.extend_from_slice(&hash_file(&path, buffers).unwrap_or(0).to_le_bytes());
+        }
+        let libraries_hash = fnv1a(&libraries);
         Some(Self {
             root: project.root.clone(),
             path: dir.join(FILE_NAME),
             config_hash,
             prelude_hash,
+            libraries_hash,
         })
     }
 
@@ -123,6 +135,7 @@ impl CacheKey {
             rheo_version: env!("CARGO_PKG_VERSION").to_string(),
             config_hash: self.config_hash,
             prelude_hash: self.prelude_hash,
+            libraries_hash: self.libraries_hash,
             files,
             labels,
         }
@@ -142,7 +155,8 @@ impl CacheKey {
         (cache.format == FORMAT
             && cache.rheo_version == env!("CARGO_PKG_VERSION")
             && cache.config_hash == self.config_hash
-            && cache.prelude_hash == self.prelude_hash)
+            && cache.prelude_hash == self.prelude_hash
+            && cache.libraries_hash == self.libraries_hash)
             .then_some(cache)
     }
 
@@ -201,6 +215,7 @@ mod tests {
             path: root.join("build/.rheo-check").join(FILE_NAME),
             config_hash: 7,
             prelude_hash: 0,
+            libraries_hash: 0,
         }
     }
 
@@ -251,6 +266,51 @@ mod tests {
         let mut other = key.clone();
         other.prelude_hash = 1;
         assert!(other.read().is_none());
+        let mut other = key.clone();
+        other.libraries_hash = 1;
+        assert!(other.read().is_none());
+    }
+
+    fn project_in(root: &Path, toml: &str) -> ProjectConfig {
+        std::fs::write(
+            root.join("rheo.toml"),
+            format!("version = \"{}\"\n{toml}", env!("CARGO_PKG_VERSION")),
+        )
+        .unwrap();
+        ProjectConfig::from_path(root, None).unwrap()
+    }
+
+    fn key_hashes(project: &ProjectConfig) -> (u64, u64, u64) {
+        let key = CacheKey::for_project(project, &Buffers::default()).unwrap();
+        (key.config_hash, key.prelude_hash, key.libraries_hash)
+    }
+
+    #[test]
+    fn a_changed_library_invalidates_the_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("content")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("lib")).unwrap();
+        std::fs::write(tmp.path().join("content/a.typ"), "a").unwrap();
+        std::fs::write(tmp.path().join("lib/t.typ"), "one").unwrap();
+        let project = project_in(tmp.path(), "content_dir = \"content\"\n");
+        let before = key_hashes(&project);
+        std::fs::write(tmp.path().join("lib/t.typ"), "two").unwrap();
+        assert_ne!(before, key_hashes(&project));
+    }
+
+    #[test]
+    fn an_html_prelude_change_invalidates_the_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("content")).unwrap();
+        std::fs::write(tmp.path().join("content/a.typ"), "a").unwrap();
+        std::fs::write(tmp.path().join("content/p.typ"), "one").unwrap();
+        let project = project_in(
+            tmp.path(),
+            "content_dir = \"content\"\n[html.spine]\nprelude = \"p.typ\"\n",
+        );
+        let before = key_hashes(&project);
+        std::fs::write(tmp.path().join("content/p.typ"), "two").unwrap();
+        assert_ne!(before, key_hashes(&project));
     }
 
     #[test]
