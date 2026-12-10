@@ -11,13 +11,20 @@ Rheo therefore allows you to specify a placeholder element called a *beacon*, wh
 <rheo-content page="notes/etal.html" select="main" as="escaped"/>
 ```
 
-// `page` is required, and names another vertebra's compiled output path---`notes/etal.html`, not `notes/etal.typ`.
-// `select` picks the region of that page to pull in: a bare tag name (`main`, `article`), or a leading-dot class (`.rheo-content`).
-// Left out, Rheo falls back to a cascade, first match wins: the page's `<main>` element, else the first element carrying the `rheo-content` class, else---kept working, but not the name to reach for freshly---the first element carrying `rheo-feed-content`, else the whole `<body>`.#footnote[The compatibility step exists because Rheo's Rust feed generator, retired in the move to `@rheo/feeds`, used `rheo-feed-content` for the same idea under a different name; a template still wrapping its article region that way keeps working exactly as it always did. #link(<atom-feeds>)[Feeds] tells that story in full.]
-// `as` chooses how the selected HTML lands in your asset text: `escaped` (the default, entity-escaping `&`/`<`/`>`, for an Atom `<content type="html">`), `raw` (verbatim, for `<content type="xhtml">`), or `json` (escaped as the body of a JSON string instead---quotes and control characters, not markup---for a JSON Feed's `content_html`).
-//
-// A placeholder only resolves inside an asset marrow itself mints, never inside an ordinary vertebra's own page body, which has no reason to reach for another page's HTML this way in the first place.
-// An author wanting a clean `select` target writes it the same way they always would, by wrapping the region that matters and leaving the chrome outside it:
+The `page` attribute is required, and names another page's compiled output path relative to the format's build directory.
+Write `notes/etal.html`, not `notes/etal.typ`.
+The `select` attribute is optional, and picks the region of that page to pull in: a bare tag name (`main`, `article`) or a leading-dot class (`.rheo-content`).
+Left out, the first match wins in this order: the page's `<main>` element, else the first element with the `rheo-content` class, else the first element with the `rheo-feed-content` class, else the whole `<body>`.#footnote[The `rheo-feed-content` step is a compatibility alias for templates written for Rheo's retired Rust feed generator. Prefer `rheo-content` in new work. #link(<atom-feeds>)[Feeds] tells the story in full.]
+The `as` attribute is optional, and chooses how the selected HTML lands in your asset text.
+`escaped` is the default and entity-escapes `&`, `<` and `>`, which suits an Atom `<content type="html">`.
+`raw` inserts the HTML verbatim, which suits `<content type="xhtml">`.
+`json` escapes it as the body of a JSON string, which suits a JSON Feed's `content_html`.
+A placeholder written inside a JSON string may backslash-escape its own attribute quotes, and Rheo unescapes them.
+
+The placeholder is replaced by the inner HTML of the selected element.
+Relative links inside it are not rewritten, so a nested page's `../x.html` link will be wrong in an absolute-URL context like a feed.
+A placeholder only resolves inside assets that marrow mints, never in an ordinary page's own body.
+A malformed placeholder is a build error naming the asset: either the `page` attribute is missing, or a `>` character appears inside an attribute value.
 
 
 You can specify a beacon in marrow like so:
