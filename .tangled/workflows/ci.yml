@@ -1,0 +1,32 @@
+# Formatting, lints and the integration tests. Mirrors the GitHub ci.yml, but
+# tests/ lives in this repo, so no sibling checkout is needed.
+when:
+  - event: [push]
+    branch: [main]
+  - event: [pull_request]
+    branch: [main]
+  - event: [manual]
+
+engine: microvm
+image: nixos
+
+# Two Cargo workspaces, two target directories.
+cache:
+  - key: cargo-target
+    hash: [Cargo.lock, tests/Cargo.lock]
+    fallback: true
+    paths: [target, tests/target]
+
+environment:
+  TYPST_IGNORE_SYSTEM_FONTS: "1"
+
+steps:
+  - name: Check formatting
+    command: nix develop --command cargo fmt --check
+
+  - name: Run clippy
+    command: nix develop --command cargo clippy --all-targets --all-features -- -D warnings
+
+  # tests/ finds rheo's manifest on its own (RHEO_MANIFEST defaults to ../Cargo.toml).
+  - name: Run tests
+    command: nix develop --command bash -c 'cd tests && cargo test --all-targets --all-features'

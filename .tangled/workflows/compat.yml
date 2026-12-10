@@ -1,0 +1,24 @@
+# Compatibility tests. Mirrors the GitHub compat.yml.
+when:
+  - event: [push]
+    branch: [main]
+  - event: [pull_request]
+    branch: [main]
+  - event: [manual]
+
+engine: microvm
+image: nixos
+
+cache:
+  - key: cargo-target
+    hash: [Cargo.lock, tests/Cargo.lock]
+    fallback: true
+    paths: [target, tests/target]
+
+environment:
+  RUN_COMPAT_TESTS: "1"
+  TYPST_IGNORE_SYSTEM_FONTS: "1"
+
+steps:
+  - name: Run compatibility tests
+    command: nix develop --command bash -c 'cd tests && cargo test --test compat'

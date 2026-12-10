@@ -19,7 +19,5 @@ result-*
 
 .rustfmt.toml
 
-# Test store (generated test outputs)
-/tests/store/
 # br doctor per-run artifacts
 .doctor/
