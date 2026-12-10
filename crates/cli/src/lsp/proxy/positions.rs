@@ -7,12 +7,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Keys whose object value is a range with `start` and `end` positions.
-const RANGE_KEYS: [&str; 5] = [
+const RANGE_KEYS: [&str; 7] = [
     "range",
     "targetRange",
     "targetSelectionRange",
     "selectionRange",
     "originSelectionRange",
+    "insert",
+    "replace",
 ];
 
 /// An author line, and the file it is in when that is not the document the
@@ -100,6 +102,10 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
 
     /// Returns `false` when the value holds an unmappable position.
     fn walk(&self, value: &mut Value, uri: Option<&str>, to_author: bool) -> bool {
+        if Self::is_range(value) {
+            let mut file: Retarget = None;
+            return self.range(value, uri, to_author, &mut file) && file.is_none();
+        }
         match value {
             Value::Array(items) => {
                 items.retain_mut(|item| self.walk(item, uri, to_author));
@@ -113,15 +119,30 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
                 if !self.fold(map, own.as_deref().or(uri), to_author) {
                     return false;
                 }
+                // `documentChanges` entries name their file on `textDocument`.
+                let edits_uri = map
+                    .get("textDocument")
+                    .and_then(|t| t.get("uri"))
+                    .and_then(Value::as_str)
+                    .filter(|_| map.contains_key("edits"))
+                    .map(str::to_owned);
                 let mut moved: Retarget = None;
                 for (key, child) in map.iter_mut() {
                     // A link's origin is in the document asked about.
                     let uri = match key.as_str() {
                         "originSelectionRange" => uri,
+                        "edits" if edits_uri.is_some() => edits_uri.as_deref(),
                         _ => own.as_deref().or(uri),
                     };
                     let mut file: Retarget = None;
-                    let ok = if RANGE_KEYS.contains(&key.as_str()) && child.is_object() {
+                    let ok = if key == "changes"
+                        && let Some(by_uri) = child.as_object_mut()
+                    {
+                        // `WorkspaceEdit.changes` keys each edit list by its file.
+                        by_uri
+                            .iter_mut()
+                            .all(|(u, edits)| self.walk(edits, Some(u), to_author))
+                    } else if RANGE_KEYS.contains(&key.as_str()) && child.is_object() {
                         self.range(child, uri, to_author, &mut file)
                     } else if key == "position" && child.is_object() {
                         self.position(child, uri, to_author, &mut file)
@@ -146,6 +167,17 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
             }
             _ => true,
         }
+    }
+
+    /// A bare `{start: {line}, end: {line}}` range, as in `prepareRename`.
+    fn is_range(value: &Value) -> bool {
+        value.as_object().is_some_and(|m| {
+            m.len() == 2
+                && ["start", "end"].iter().all(|k| {
+                    m.get(*k)
+                        .is_some_and(|p| p.get("line").is_some_and(Value::is_number))
+                })
+        })
     }
 
     /// A folding range carries bare `startLine`/`endLine` numbers, not a
@@ -466,5 +498,73 @@ mod tests {
             translator(&m).to_author(&mut v, Some("file:///a.typ")),
             Translated::Unmappable
         );
+    }
+
+    fn two_files() -> HashMap<String, Fake> {
+        let mut m = maps();
+        m.insert(
+            "file:///b.typ".to_owned(),
+            Fake {
+                delta: 3,
+                body: 20,
+                prelude: None,
+            },
+        );
+        m
+    }
+
+    #[test]
+    fn workspace_edit_changes_use_their_key_uri() {
+        let m = two_files();
+        let mut v =
+            json!({"changes": {"file:///b.typ": [{"range": diag(8)["range"], "newText": "x"}]}});
+        translator(&m).to_author(&mut v, Some("file:///a.typ"));
+        assert_eq!(
+            v["changes"]["file:///b.typ"][0]["range"]["start"]["line"],
+            5
+        );
+    }
+
+    #[test]
+    fn document_changes_use_text_document_uri() {
+        let m = two_files();
+        let mut v = json!({"documentChanges": [{
+            "textDocument": {"uri": "file:///b.typ", "version": 1},
+            "edits": [{"range": diag(8)["range"], "newText": "x"}]}]});
+        translator(&m).to_author(&mut v, Some("file:///a.typ"));
+        assert_eq!(
+            v["documentChanges"][0]["edits"][0]["range"]["start"]["line"],
+            5
+        );
+    }
+
+    #[test]
+    fn insert_replace_edit_is_translated() {
+        let m = maps();
+        let mut v = json!({"textEdit": {"newText": "x",
+            "insert": diag(15)["range"], "replace": diag(16)["range"]}});
+        translator(&m).to_author(&mut v, Some("file:///a.typ"));
+        assert_eq!(v["textEdit"]["insert"]["start"]["line"], 5);
+        assert_eq!(v["textEdit"]["replace"]["end"]["line"], 6);
+    }
+
+    #[test]
+    fn bare_range_result_is_translated() {
+        let m = maps();
+        let mut v = diag(15)["range"].clone();
+        assert_eq!(
+            translator(&m).to_author(&mut v, Some("file:///a.typ")),
+            Translated::Kept
+        );
+        assert_eq!(v["start"]["line"], 5);
+    }
+
+    #[test]
+    fn ranges_array_is_translated() {
+        let m = maps();
+        let mut v = json!({"ranges": [diag(15)["range"], diag(2)["range"]]});
+        translator(&m).to_author(&mut v, Some("file:///a.typ"));
+        assert_eq!(v["ranges"].as_array().unwrap().len(), 1);
+        assert_eq!(v["ranges"][0]["start"]["line"], 5);
     }
 }
