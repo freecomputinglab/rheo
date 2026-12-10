@@ -124,7 +124,14 @@ impl TinymistProxy {
                 if let Some(begin) = begin {
                     answers.send(&begin)?;
                 }
-                let rewritten = editor_session.lock().page_message(&message);
+                let (rewritten, stranded) = {
+                    let mut session = editor_session.lock();
+                    let rewritten = session.page_message(&message);
+                    (rewritten, session.take_outbox())
+                };
+                for end in &stranded {
+                    answers.send(end)?;
+                }
                 page_input.send_editor(rewritten.as_ref().unwrap_or(&message))?;
                 let registration = editor_session.lock().watch_registration(&message);
                 if let Some(registration) = registration {
@@ -142,6 +149,10 @@ impl TinymistProxy {
                 };
                 for message in &resent {
                     page_input.send(message)?;
+                }
+                let stranded = editor_session.lock().take_outbox();
+                for end in &stranded {
+                    answers.send(end)?;
                 }
             }
             Ok(())
@@ -188,10 +199,7 @@ impl TinymistProxy {
                     }
                 }
                 if view.take_progress() {
-                    let end = json!({"jsonrpc": "2.0", "method": "$/progress",
-                        "params": {"token": EditorSession::PROGRESS_TOKEN,
-                            "value": {"kind": "end"}}});
-                    if editor_out.send(&end).is_err() {
+                    if editor_out.send(&EditorSession::progress_end()).is_err() {
                         return;
                     }
                 }
@@ -223,6 +231,8 @@ struct EditorSession {
     /// Whether the editor accepts `window/workDoneProgress/create`.
     work_done_progress: bool,
     done: Sender<Checked>,
+    /// Messages for the editor produced while handling a message, drained by the pump.
+    outbox: Vec<Value>,
     /// Whether a live `rheo watch` is supplying the project's checks; kept
     /// current by the follower thread. While true the session runs no checks
     /// of its own, so rheo's diagnostics reflect saved files only.
@@ -247,6 +257,7 @@ impl EditorSession {
             dynamic_watch: false,
             work_done_progress: false,
             done,
+            outbox: Vec::new(),
             watch_live: Arc::new(AtomicBool::new(false)),
             checked: Some(checked),
             view: Shared::new(ProjectView::default()),
@@ -289,16 +300,26 @@ impl EditorSession {
             .map(|project| ProjectChecker::open(project.build().clone(), self.done.clone()));
         if let Some(project) = &self.project {
             self.seed_labels(project);
-            if let Some(dir) = check_files::check_dir(project.build().project()) {
-                follow::spawn(
-                    dir,
-                    project.build().clone(),
-                    self.watch_live.clone(),
-                    self.done.clone(),
-                );
-            }
         }
+        self.follow_watch();
         Ok(notice)
+    }
+
+    /// Follows the current project's `rheo watch`; the previous follower
+    /// exits once it sees its liveness flag is no longer shared.
+    fn follow_watch(&mut self) {
+        self.watch_live = Arc::new(AtomicBool::new(false));
+        let Some(project) = &self.project else {
+            return;
+        };
+        if let Some(dir) = check_files::check_dir(project.build().project()) {
+            follow::spawn(
+                dir,
+                project.build().clone(),
+                self.watch_live.clone(),
+                self.done.clone(),
+            );
+        }
     }
 
     /// Fills the view's labels from a syntax scan of every page on a spawned
@@ -343,7 +364,7 @@ impl EditorSession {
 
     /// Checks the project with the open pages' author texts when `message`
     /// opens or saves `uri`.
-    fn check_on_open_or_save(&self, message: &Value, uri: Option<&str>) {
+    fn check_on_open_or_save(&mut self, message: &Value, uri: Option<&str>) {
         let method = message.get("method").and_then(Value::as_str);
         if let (Some(uri), Some("textDocument/didOpen" | "textDocument/didSave")) = (uri, method) {
             self.check_open_pages(uri);
@@ -352,11 +373,14 @@ impl EditorSession {
 
     /// Checks the project with the open pages' author texts; `trigger` is the
     /// document whose event asked.
-    fn check_open_pages(&self, trigger: &str) {
+    fn check_open_pages(&mut self, trigger: &str) {
         let Some(checker) = &self.checker else {
             return;
         };
         if self.watch_live.load(Ordering::SeqCst) {
+            if self.view.lock().take_progress() {
+                self.outbox.push(Self::progress_end());
+            }
             return;
         }
         let texts: Vec<_> = self.documents.texts().collect();
@@ -427,6 +451,17 @@ impl EditorSession {
             && message.get("id") == Some(&json!(Self::PROGRESS_CREATE_ID))
     }
 
+    /// The `$/progress` end closing the check progress.
+    fn progress_end() -> Value {
+        json!({"jsonrpc": "2.0", "method": "$/progress",
+            "params": {"token": Self::PROGRESS_TOKEN, "value": {"kind": "end"}}})
+    }
+
+    /// The editor-bound messages queued since the last call.
+    fn take_outbox(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.outbox)
+    }
+
     /// The `$/progress` begin to send the editor when `message` makes the
     /// session request a check and no progress is open; marks one open.
     fn progress_begin(&self, message: &Value) -> Option<Value> {
@@ -469,6 +504,7 @@ impl EditorSession {
                 self.seed_labels(&new);
                 let resent = self.documents.resend(&new);
                 self.project = Some(new);
+                self.follow_watch();
                 let trigger = self
                     .documents
                     .texts()
@@ -1535,6 +1571,35 @@ mod tests {
         assert!(checked.recv_timeout(Duration::from_millis(500)).is_err());
         session.watch_live.store(false, Ordering::SeqCst);
         assert!(session.progress_begin(&open).is_some());
+    }
+
+    #[test]
+    fn a_live_watch_ends_an_open_progress() {
+        let (_tmp, root) = project_dir();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display()),
+            "capabilities": {"window": {"workDoneProgress": true}}});
+        session.initialize(Some(&init)).unwrap();
+        let uri = format!("file://{}/content/a.typ", root.display());
+        let open = json!({"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": "typst", "version": 1, "text": "= A\n"}}});
+        assert!(session.progress_begin(&open).is_some());
+        session.watch_live.store(true, Ordering::SeqCst);
+        session.check_open_pages(&uri);
+        assert!(!session.view.lock().take_progress());
+        let ends = session.take_outbox();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["params"]["value"]["kind"], "end");
+    }
+
+    #[test]
+    fn a_reload_refollows_the_watch() {
+        let (_tmp, mut session, _, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        let before = session.watch_live.clone();
+        let resent = session.reload_on_watched_files(&watched(&root.join("rheo.toml"), 2));
+        assert_eq!(resent.len(), 1);
+        assert!(!Arc::ptr_eq(&before, &session.watch_live));
     }
 
     #[test]
