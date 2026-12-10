@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod buffers;
 pub mod build;
+pub mod check_files;
 pub mod check_session;
 pub mod compile;
 pub mod config;

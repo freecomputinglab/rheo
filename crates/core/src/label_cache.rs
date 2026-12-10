@@ -13,7 +13,6 @@
 
 use crate::buffers::Buffers;
 use crate::labels::{CompiledLabel, LabelIndex, LabelSite};
-use crate::output::OutputConfig;
 use crate::project::ProjectConfig;
 use crate::reticulate::handle::Handle;
 use serde::{Deserialize, Serialize};
@@ -75,8 +74,7 @@ fn hash_file(path: &Path, buffers: &Buffers) -> Option<u64> {
 impl CacheKey {
     /// The key for `project`; `None` when its build directory cannot be resolved.
     pub fn for_project(project: &ProjectConfig, buffers: &Buffers) -> Option<Self> {
-        let build_dir = crate::build::resolve_build_dir(project, None).ok()?;
-        let dir = OutputConfig::new(&project.root, build_dir).dir_for_plugin(".rheo-check");
+        let dir = crate::check_files::check_dir(project)?;
         let config_hash = hash_file(&project.root.join("rheo.toml"), buffers).unwrap_or(0);
         let prelude_hash = project
             .config
@@ -134,15 +132,7 @@ impl CacheKey {
     /// it. Written to a temp file in the same directory, then renamed.
     pub fn write(&self, index: &LabelIndex, buffers: &Buffers) -> std::io::Result<()> {
         let cache = self.cache_of(index, buffers);
-        let json = serde_json::to_vec(&cache).map_err(std::io::Error::other)?;
-        let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!("{FILE_NAME}.{}.tmp", std::process::id()));
-        let result = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, &self.path));
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result
+        crate::check_files::write_json_atomic(&self.path, &cache)
     }
 
     /// The cache, when present, readable and its header matches.
