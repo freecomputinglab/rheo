@@ -1,5 +1,11 @@
 # Formatting, lints and the integration tests. Mirrors the GitHub ci.yml, but
 # tests/ lives in this repo, so no sibling checkout is needed.
+#
+# No `nix develop`: evaluating the flake's devShell (rust-overlay, crane, typst,
+# tinymist) on every run is slow and the tests need none of it. The image
+# installs plain tools instead, and rustup reads rust-toolchain.toml, so CI
+# still builds with exactly the pinned Rust. nixpkgs' rustup patches the
+# toolchains it downloads so they run on NixOS.
 when:
   - event: [push]
     branch: [main]
@@ -10,23 +16,52 @@ when:
 engine: microvm
 image: nixos
 
-# Two Cargo workspaces, two target directories.
-cache:
-  - key: cargo-target
-    hash: [Cargo.lock, tests/Cargo.lock]
-    fallback: true
-    paths: [target, tests/target]
+# pkg-config + openssl: openssl-sys (via native-tls). git: the git_packages
+# tests and the remote helper shell out to it.
+dependencies:
+  - rustup
+  - gcc
+  - pkg-config
+  - openssl
+  - git
 
 environment:
   TYPST_IGNORE_SYSTEM_FONTS: "1"
 
+# Two Cargo workspaces, two target directories, plus the rustup toolchain and
+# cargo's registry so neither is downloaded again.
+# `when: always`: the hosted spindle stops a workflow at 15 minutes, and a cold
+# build of both workspaces can take longer. A cache saved only on success would
+# then never be saved, and every run would start cold and time out again.
+# Saving after a timeout lets the next run resume.
+cache:
+  - key: cargo-target
+    hash: [Cargo.lock, tests/Cargo.lock, rust-toolchain.toml]
+    fallback: true
+    paths: [target, tests/target, .ci/rustup, .ci/cargo]
+    when: always
+
+# Steps share the workspace but not their environment, so each one sets
+# RUSTUP_HOME and CARGO_HOME inside the workspace, where the cache can keep them.
 steps:
+  - name: Install the pinned toolchain
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      cargo --version
+
   - name: Check formatting
-    command: nix develop --command cargo fmt --check
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cargo fmt --check
 
   - name: Run clippy
-    command: nix develop --command cargo clippy --all-targets --all-features -- -D warnings
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cargo clippy --all-targets --all-features -- -D warnings
 
   # tests/ finds rheo's manifest on its own (RHEO_MANIFEST defaults to ../Cargo.toml).
   - name: Run tests
-    command: nix develop --command bash -c 'cd tests && cargo test --all-targets --all-features'
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cd tests && cargo test --all-targets --all-features

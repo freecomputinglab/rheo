@@ -1,4 +1,5 @@
-# Compatibility tests. Mirrors the GitHub compat.yml.
+# Compatibility tests: build real rheo sites cloned from their repos. Mirrors
+# the GitHub compat.yml. Same plain-tools setup as ci.yml; see the notes there.
 when:
   - event: [push]
     branch: [main]
@@ -9,16 +10,34 @@ when:
 engine: microvm
 image: nixos
 
-cache:
-  - key: cargo-target
-    hash: [Cargo.lock, tests/Cargo.lock]
-    fallback: true
-    paths: [target, tests/target]
+dependencies:
+  - rustup
+  - gcc
+  - pkg-config
+  - openssl
+  - git
 
 environment:
   RUN_COMPAT_TESTS: "1"
   TYPST_IGNORE_SYSTEM_FONTS: "1"
 
+# `when: always`: see ci.yml. Shares ci.yml's cache entry; both build the same
+# targets, so whichever run saves last is as good as the other.
+cache:
+  - key: cargo-target
+    hash: [Cargo.lock, tests/Cargo.lock, rust-toolchain.toml]
+    fallback: true
+    paths: [target, tests/target, .ci/rustup, .ci/cargo]
+    when: always
+
 steps:
+  - name: Install the pinned toolchain
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      cargo --version
+
   - name: Run compatibility tests
-    command: nix develop --command bash -c 'cd tests && cargo test --test compat'
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cd tests && cargo test --test compat
