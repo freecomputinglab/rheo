@@ -3,6 +3,7 @@
 //! logging goes to stderr.
 
 pub(crate) mod diagnostics;
+mod follow;
 mod framing;
 mod proxy;
 mod root;

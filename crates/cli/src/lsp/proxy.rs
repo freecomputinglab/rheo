@@ -12,6 +12,7 @@ mod semantic_tokens;
 mod symbols;
 
 use super::diagnostics::{CheckRequest, Checked, ProjectChecker, ProjectView};
+use super::follow;
 use super::framing::{Frame, Framing};
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
@@ -23,6 +24,7 @@ pub use references::ReferenceIndex;
 use references::ReferencesQuery;
 use reload::{WatchedChanges, file_uri_path};
 use rheo_core::buffers::Buffers;
+use rheo_core::check_files;
 use rheo_core::label_cache::CacheKey;
 use rheo_core::labels::LabelIndex;
 use rheo_core::parser::LabelSites;
@@ -32,6 +34,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -220,6 +223,10 @@ struct EditorSession {
     /// Whether the editor accepts `window/workDoneProgress/create`.
     work_done_progress: bool,
     done: Sender<Checked>,
+    /// Whether a live `rheo watch` is supplying the project's checks; kept
+    /// current by the follower thread. While true the session runs no checks
+    /// of its own, so rheo's diagnostics reflect saved files only.
+    watch_live: Arc<AtomicBool>,
     /// Taken by the proxy to publish finished checks.
     checked: Option<Receiver<Checked>>,
     /// Locked after the session, never before it.
@@ -240,6 +247,7 @@ impl EditorSession {
             dynamic_watch: false,
             work_done_progress: false,
             done,
+            watch_live: Arc::new(AtomicBool::new(false)),
             checked: Some(checked),
             view: Shared::new(ProjectView::default()),
         }
@@ -281,6 +289,14 @@ impl EditorSession {
             .map(|project| ProjectChecker::open(project.build().clone(), self.done.clone()));
         if let Some(project) = &self.project {
             self.seed_labels(project);
+            if let Some(dir) = check_files::check_dir(project.build().project()) {
+                follow::spawn(
+                    dir,
+                    project.build().clone(),
+                    self.watch_live.clone(),
+                    self.done.clone(),
+                );
+            }
         }
         Ok(notice)
     }
@@ -340,6 +356,9 @@ impl EditorSession {
         let Some(checker) = &self.checker else {
             return;
         };
+        if self.watch_live.load(Ordering::SeqCst) {
+            return;
+        }
         let texts: Vec<_> = self.documents.texts().collect();
         checker.check(CheckRequest {
             buffers: texts
@@ -415,6 +434,7 @@ impl EditorSession {
         let uri = message.pointer("/params/textDocument/uri");
         if !self.work_done_progress
             || self.checker.is_none()
+            || self.watch_live.load(Ordering::SeqCst)
             || uri.is_none()
             || !matches!(
                 method,
@@ -1495,6 +1515,25 @@ mod tests {
         assert_eq!(begin["params"]["value"]["kind"], "begin");
         assert!(session.progress_begin(&open).is_none());
         assert!(session.view.lock().take_progress());
+        assert!(session.progress_begin(&open).is_some());
+    }
+
+    #[test]
+    fn a_live_watch_gates_progress_and_checks() {
+        let (_tmp, root) = project_dir();
+        let mut session = EditorSession::new(None);
+        let init = json!({"rootUri": format!("file://{}", root.display()),
+            "capabilities": {"window": {"workDoneProgress": true}}});
+        session.initialize(Some(&init)).unwrap();
+        session.watch_live.store(true, Ordering::SeqCst);
+        let uri = format!("file://{}/content/a.typ", root.display());
+        let open = json!({"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": "typst", "version": 1, "text": "= A\n"}}});
+        assert!(session.progress_begin(&open).is_none());
+        session.check_on_open_or_save(&open, Some(&uri));
+        let checked = session.checked.as_ref().unwrap();
+        assert!(checked.recv_timeout(Duration::from_millis(500)).is_err());
+        session.watch_live.store(false, Ordering::SeqCst);
         assert!(session.progress_begin(&open).is_some());
     }
 

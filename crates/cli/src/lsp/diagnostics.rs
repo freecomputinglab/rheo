@@ -38,6 +38,16 @@ pub struct Checked {
     labels: Option<LabelIndex>,
 }
 
+impl Checked {
+    /// The results a live `rheo watch` wrote, standing in for a check.
+    pub(crate) fn from_watch(diagnostics: ByUri, labels: Option<LabelIndex>) -> Self {
+        Self {
+            diagnostics,
+            labels,
+        }
+    }
+}
+
 /// One prepared project build, checked on a worker thread. A request made
 /// while a check runs replaces any already waiting, and the running check's
 /// now-stale result is discarded; results go to `done`. Each check
