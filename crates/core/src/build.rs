@@ -1202,10 +1202,16 @@ impl Build {
         let spine = &prepared.virtual_spine;
         let handles: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
         // A failed compile's errors are already in the world's report.
-        let compiled = world.compile_bundle().ok().map(|bundle| {
-            let labels = LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir);
-            (labels, Self::harvest(&bundle, &handles).ligaments)
-        });
+        let compiled = self
+            .timed(phase::TYPST_COMPILE, Some(plugin.name()), || {
+                world.compile_bundle()
+            })
+            .ok()
+            .map(|bundle| {
+                let labels =
+                    LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir);
+                (labels, Self::harvest(&bundle, &handles).ligaments)
+            });
         let report = world.take_diagnostics();
         let labels = compiled.as_ref().map(|(labels, _)| labels.clone());
         session.baseline = compiled.map(|(labels, ligaments)| Baseline {
@@ -1363,12 +1369,17 @@ impl Build {
             .strip_prefix(&self.project.root)
             .unwrap_or(&content_dir);
         let known: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
-        let compiled = world.compile_bundle().ok().map(|bundle| {
-            (
-                LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir),
-                Self::harvest(&bundle, &known).ligaments,
-            )
-        });
+        let compiled = self
+            .timed(phase::TYPST_COMPILE, Some(plugin.name()), || {
+                world.compile_bundle()
+            })
+            .ok()
+            .map(|bundle| {
+                (
+                    LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir),
+                    Self::harvest(&bundle, &known).ligaments,
+                )
+            });
         Ok(CheckRound {
             report: world.take_diagnostics(),
             compiled,
