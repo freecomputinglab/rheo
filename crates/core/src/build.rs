@@ -2510,6 +2510,25 @@ impl Build {
             }
             changed_paths = &changed_owned;
         }
+        let result = self.rebuild_changed(changed_paths, on_round);
+        if result
+            .as_ref()
+            .map_or(true, CompilationResults::has_failures)
+        {
+            let mut seen = self.seen_bytes.lock();
+            for p in changed_paths {
+                seen.remove(p);
+            }
+        }
+        result
+    }
+
+    /// The rebuild proper, after the byte-identical skip check.
+    fn rebuild_changed(
+        &self,
+        changed_paths: &[PathBuf],
+        on_round: &mut dyn FnMut(&[String]),
+    ) -> Result<CompilationResults> {
         let typ_files = self.project.current_typ_files()?;
         if typ_files.is_empty() {
             return Err(RheoError::project_config("no .typ files found in project"));
@@ -5142,6 +5161,39 @@ mod tests {
         std::fs::remove_file(&a).expect("delete");
         assert!(rebuilds(std::slice::from_ref(&a)), "deleted path rebuilds");
         assert!(rebuilds(&[]), "empty set still means a full run");
+    }
+
+    /// A rebuild that fails must not leave its bytes marked seen, or the next
+    /// identical save is skipped and the failure never re-shown.
+    #[test]
+    fn rebuild_after_a_failure_is_not_skipped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = ["a", "b"];
+        for n in names {
+            write_vertebra(root, n, &format!("= {n}\n"));
+        }
+        let captured = Arc::new(Captured::default());
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(captured));
+        let build = Build::prepare(
+            ligaments_project(root, &names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        build.run().expect("initial full build");
+
+        let a = root.join("content/a.typ");
+        write_vertebra(root, "a", "#panic(\"x\")\n");
+        let failed = build
+            .rebuild(std::slice::from_ref(&a))
+            .map_or(true, |r| r.has_failures());
+        assert!(failed, "the broken page fails the rebuild");
+        let _ = build.rebuild(std::slice::from_ref(&a));
+        assert!(
+            !build.rebuild_skipped(),
+            "unchanged bytes retry after a failure"
+        );
     }
 
     /// typst-html puts the equation CSS on every page of a compile with math
