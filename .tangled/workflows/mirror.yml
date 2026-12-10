@@ -1,5 +1,13 @@
 # Copies main and the tags to the read-only GitHub mirror after every merge.
-# Pushes without force and never deletes anything on GitHub.
+#
+# GitHub's main is Tangled's main plus one commit on top that puts a loud
+# "this is a mirror" banner at the top of README.md, so the banner shows on
+# GitHub only. That commit is rebuilt on every run and force-pushed. Its dates
+# are copied from Tangled's main, so the same main always gives the same
+# commit and a re-run changes nothing. Tags point at Tangled's own commits and
+# are pushed without force. Nothing on GitHub is ever deleted.
+#
+# The three values at the top of the step are the only repo-specific ones.
 when:
   - event: [push]
     branch: [main]
@@ -21,12 +29,38 @@ steps:
   - name: mirror main to github
     command: |
         set -euo pipefail
+        knot_url="https://knot1.tangled.sh/did:plc:duht2ot2akz3dqvktfu6bwxy"
+        tangled_url="https://tangled.org/fcl.ohrg.org/rheo"
+        github_url="https://github.com/freecomputinglab/rheo.git"
+
         if [ -z "${GITHUB_MIRROR_TOKEN:-}" ]; then
           echo "missing secret: GITHUB_MIRROR_TOKEN (fork or unapproved runs get none)" >&2
           exit 1
         fi
         auth="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_MIRROR_TOKEN" | base64 -w0)"
-        git clone --quiet --bare "https://knot1.tangled.sh/did:plc:duht2ot2akz3dqvktfu6bwxy" mirror.git
-        git -C mirror.git -c http.extraHeader="$auth" push \
-          "https://github.com/freecomputinglab/rheo.git" \
-          'refs/heads/main:refs/heads/main' 'refs/tags/*:refs/tags/*'
+        git clone --quiet --bare "$knot_url" mirror.git
+        cd mirror.git
+
+        # README.md with the banner on top (created if main has none).
+        {
+          printf '> [!IMPORTANT]\n'
+          printf '> **This GitHub repository is a read-only mirror.** The source of truth is on Tangled:\n'
+          printf '> **%s**\n' "$tangled_url"
+          printf '>\n'
+          printf '> Open issues and pull requests there. Anything pushed here is overwritten by the next mirror run.\n\n'
+          git cat-file -p main:README.md 2>/dev/null || true
+        } > ../README.banner.md
+
+        # Build the banner commit on top of main without a working tree.
+        export GIT_INDEX_FILE="$PWD/../mirror.index"
+        git read-tree main
+        blob=$(git hash-object -w ../README.banner.md)
+        git update-index --add --cacheinfo "100644,$blob,README.md"
+        tree=$(git write-tree)
+        date=$(git log -1 --format=%cI main)
+        banner=$(GIT_AUTHOR_NAME="GitHub mirror" GIT_AUTHOR_EMAIL="noreply@ohrg.org" GIT_AUTHOR_DATE="$date" \
+          GIT_COMMITTER_NAME="GitHub mirror" GIT_COMMITTER_EMAIL="noreply@ohrg.org" GIT_COMMITTER_DATE="$date" \
+          git commit-tree "$tree" -p main -m "Marks this GitHub repository as a read-only mirror of $tangled_url")
+
+        git -c http.extraHeader="$auth" push "$github_url" \
+          "+$banner:refs/heads/main" 'refs/tags/*:refs/tags/*'
