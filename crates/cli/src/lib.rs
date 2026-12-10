@@ -802,9 +802,9 @@ impl WatchHeartbeat {
         let beat = std::thread::spawn(move || {
             let slice = std::time::Duration::from_millis(100);
             while !beat_stop.load(Ordering::Relaxed) {
-                let current = beat_dir.lock().ok().and_then(|d| d.clone());
-                if let Some(current) = current
-                    && let Err(err) = rheo_core::check_files::WatchMarker::write(&current)
+                if let Ok(guard) = beat_dir.lock()
+                    && let Some(current) = guard.as_ref()
+                    && let Err(err) = rheo_core::check_files::WatchMarker::write(current)
                 {
                     debug!(%err, "could not write the watch marker");
                 }
@@ -917,8 +917,6 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
     }
     let mut initial_ms = initial_start.elapsed().as_millis();
 
-    let heartbeat =
-        lsp.then(|| WatchHeartbeat::start(rheo_core::check_files::check_dir(build.project())));
     let mut check_session = lsp.then(rheo_core::CheckSession::default);
 
     // Open outputs if --open requested; resolve at most one server handle for
@@ -957,6 +955,8 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
     if let Some(session) = check_session.as_mut() {
         write_check_results(&build, session);
     }
+    let heartbeat =
+        lsp.then(|| WatchHeartbeat::start(rheo_core::check_files::check_dir(build.project())));
 
     let build_dir_canonical = build
         .output_config()
@@ -1036,9 +1036,6 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     Ok(new_build) => {
                         build = new_build;
                         reloaded = true;
-                        if let Some(hb) = heartbeat.as_ref() {
-                            hb.retarget(rheo_core::check_files::check_dir(build.project()));
-                        }
                         if lsp {
                             check_session = Some(Default::default());
                         }
@@ -1068,6 +1065,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                 ));
                 if reloaded && let Some(session) = check_session.as_mut() {
                     write_check_results(&build, session);
+                    if let Some(hb) = heartbeat.as_ref() {
+                        hb.retarget(rheo_core::check_files::check_dir(build.project()));
+                    }
                 }
             }
         }
