@@ -17,7 +17,8 @@
 use rheo_core::project::ProjectConfig;
 use rheo_core::reticulate::handle::Handle;
 use rheo_core::{
-    Buffers, Build, BuildOptions, FormatPlugin, LspPage, LspSession, Result, RheoError,
+    Buffers, Build, BuildOptions, FormatPlugin, LSP_SUPPORT_DIR, LspPage, LspSession, Result,
+    RheoError,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +30,8 @@ const FORMAT: &str = "html";
 
 /// One loaded rheo project, ready to synthesize any vertebra's Typst text from
 /// either the file on disk or an editor buffer. rheo's support files are
-/// written into the project on [`Self::open`] and removed on drop.
+/// written into the project on [`Self::open`] and left there, ignored by
+/// version control through a `.gitignore` in their directory.
 pub struct RheoProject {
     root: PathBuf,
     /// The content directory relative to `root`, `/`-separated; empty when
@@ -38,8 +40,6 @@ pub struct RheoProject {
     /// The `[spine] prelude` path, relative to the content directory.
     prelude: Option<String>,
     session: LspSession,
-    /// Every support file written under `root`, removed on drop.
-    written: Vec<PathBuf>,
 }
 
 impl RheoProject {
@@ -67,12 +67,11 @@ impl RheoProject {
         let build = Arc::new(Build::prepare(project, plugins, opts)?);
         let session = build.lsp_session(FORMAT, &Buffers::default())?;
 
-        let mut project = Self {
+        let project = Self {
             root,
             content_dir,
             prelude,
             session,
-            written: Vec::new(),
         };
         project.write_support_files()?;
         Ok(project)
@@ -88,13 +87,14 @@ impl RheoProject {
 
     /// Writes the support files the session imports, leaving a file whose text
     /// is already there untouched: a language server watching it would
-    /// otherwise see a change on every reload.
-    fn write_support_files(&mut self) -> Result<()> {
-        self.written.clear();
-        for (rel_path, text) in self.session.support_files()? {
+    /// otherwise see a change on every reload. The support directory's own
+    /// `.gitignore` keeps the files out of version control.
+    fn write_support_files(&self) -> Result<()> {
+        let mut files = self.session.support_files()?;
+        files.push((format!("{LSP_SUPPORT_DIR}/.gitignore"), "*\n".to_string()));
+        for (rel_path, text) in files {
             let path = self.root.join(&rel_path);
             let ctx = |err| RheoError::io(err, format!("writing {}", path.display()));
-            self.written.push(path.clone());
             if std::fs::read_to_string(&path).is_ok_and(|have| have == text) {
                 continue;
             }
@@ -109,14 +109,10 @@ impl RheoProject {
 
     /// Replaces this project with a freshly opened one at the same root. If it
     /// cannot be opened this project is kept and its support files restored,
-    /// since the failed attempt's own drop removes what it wrote.
+    /// since the failed attempt may have rewritten files this one still imports.
     pub fn reloaded(&mut self) -> Result<Self> {
         match Self::open(&self.root) {
-            Ok(new) => {
-                // Both own the same paths; this one must not remove them.
-                self.written.retain(|path| !new.written.contains(path));
-                Ok(new)
-            }
+            Ok(new) => Ok(new),
             Err(err) => {
                 if let Err(restore) = self.write_support_files() {
                     warn!(%restore, "could not restore language-server support files");
@@ -298,25 +294,6 @@ impl RheoProject {
     }
 }
 
-impl Drop for RheoProject {
-    fn drop(&mut self) {
-        for path in &self.written {
-            if let Err(err) = std::fs::remove_file(path) {
-                warn!(path = %path.display(), %err, "could not remove language-server support file");
-            }
-        }
-        // Each written file's now-empty ancestors below the root; a directory
-        // still holding anything (the author's own files) refuses removal.
-        for path in &self.written {
-            for dir in path.ancestors().skip(1) {
-                if dir == self.root || std::fs::remove_dir(dir).is_err() {
-                    break;
-                }
-            }
-        }
-    }
-}
-
 /// A page's synthesized Typst text, plus what is needed to translate a
 /// position in it back into the author's own buffer.
 pub struct SynthesizedPage {
@@ -453,21 +430,16 @@ mod tests {
     }
 
     #[test]
-    fn support_files_live_only_while_open() {
+    fn support_files_outlive_the_session() {
         let tmp = project(&[("intro.typ", "= Intro\n")]);
         let files = [".rheo/lsp/typ/metadata.typ", ".rheo/lsp/typ/rheo.typ"];
         let rheo = RheoProject::open(tmp.path()).unwrap();
-        for file in files {
-            assert!(tmp.path().join(file).is_file(), "{file} missing while open");
-        }
         drop(rheo);
         for file in files {
-            assert!(
-                !tmp.path().join(file).exists(),
-                "{file} outlived the project"
-            );
+            assert!(tmp.path().join(file).is_file(), "{file} removed on drop");
         }
-        assert!(!tmp.path().join(".rheo").exists());
+        let ignore = std::fs::read_to_string(tmp.path().join(".rheo/lsp/.gitignore")).unwrap();
+        assert_eq!(ignore, "*\n");
         assert!(tmp.path().join("content/intro.typ").is_file());
     }
 
