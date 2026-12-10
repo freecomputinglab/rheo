@@ -8,7 +8,8 @@ labels:
 - tangled-migration-ci-speed
 - human
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T21:19:18+01:00
 ---
 **Human bird.** Only the hosted spindle shows run times, and the trial runs on a pull request.
 
@@ -42,3 +43,12 @@ One engine for rheo's CI, chosen by measured wall time: `ci.yml` (microvm, `imag
    `ci-nixery.yml`. Otherwise delete `ci-nixery.yml`.
 
 **Done when** the decision and the timings are written here and only one CI workflow is left.
+
+## Decision (operator, 2026-12-10)
+
+**nixery.** On PR #1 round v2 (`945e87dd`, an approved run, so both cold with no cache) `ci-nixery` passed
+and microvm `ci` timed out at 15 minutes. No warm comparison was made. `ci.yml` now runs on nixery with the
+trial's steps and settings; `ci-nixery.yml` is deleted. The real nixery image needed the same fixes as the
+local sandbox, plus `CARGO_PROFILE_DEV_DEBUG: line-tables-only` (linking the test binaries with full debug info
+was OOM-killed, exit 137). Release and packages workflows stay on microvm.
+
