@@ -6183,6 +6183,24 @@ mod tests {
     }
 
     #[test]
+    fn check_indexes_a_label_minted_from_an_authors_label_literal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("lib.typ"),
+            "#let mk(l) = [#figure([], kind: \"x\", supplement: none)#label(\"ns:\" + str(l))]\n",
+        )
+        .expect("write lib");
+        write_vertebra(root, "a", "#import \"/lib.typ\": mk\n#mk(<beads>)\n");
+
+        let checked = checked(root, &["a"], &[]);
+        let site = checked.1.get("ns:beads").and_then(|l| l.site.as_ref());
+        let site = site.expect("site");
+        assert_eq!(site.file, Path::new("content/a.typ"));
+        assert_eq!(site_text(root, site), "<beads>");
+    }
+
+    #[test]
     fn check_indexes_a_page_handle_at_its_files_start() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();

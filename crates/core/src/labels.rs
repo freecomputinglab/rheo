@@ -199,8 +199,8 @@ struct Sites<'a> {
 impl Sites<'_> {
     /// The first of: the element's own span, when authored in a project file
     /// under the content directory; the start of the page a handle anchor
-    /// names; on the element's page, the string literal the label's name ends
-    /// with, else that page's start.
+    /// names; on the element's page, the string or label literal the label's name
+    /// ends with, else that page's start.
     fn site(
         &self,
         name: &str,
@@ -236,8 +236,9 @@ impl Sites<'_> {
     }
 }
 
-/// A string literal whose value a label's name ends with, at a segment
-/// boundary — how a label minted from an author's string finds that string.
+/// A string or label literal whose value a label's name ends with, at a
+/// segment boundary — how a label minted from an author's string or label
+/// finds that literal.
 struct AuthorString;
 
 impl AuthorString {
@@ -247,8 +248,12 @@ impl AuthorString {
         let mut best: Option<(usize, Range<usize>)> = None;
         let mut stack = vec![LinkedNode::new(&root)];
         while let Some(node) = stack.pop() {
-            if node.kind() == SyntaxKind::Str
-                && let Some(value) = node.cast::<ast::Str>().map(|s| s.get())
+            let value = match node.kind() {
+                SyntaxKind::Str => node.cast::<ast::Str>().map(|s| s.get().to_string()),
+                SyntaxKind::Label => node.cast::<ast::Label>().map(|l| l.get().to_string()),
+                _ => None,
+            };
+            if let Some(value) = value
                 && Self::is_suffix(name, &value)
                 && best.as_ref().is_none_or(|(len, range)| {
                     value.len() > *len || (value.len() == *len && node.offset() < range.start)
@@ -280,6 +285,20 @@ mod tests {
         assert_eq!(&src[range], "\"b:x\"");
         assert!(AuthorString::find("ns:intro", "#mk(\"tro\")").is_none());
         assert!(AuthorString::find("ns:x", "#mk(\"\")").is_none());
+    }
+
+    #[test]
+    fn author_string_matches_a_label_literal() {
+        let src = "#p(<whye>)\n";
+        let range = AuthorString::find("idea:whye", src).expect("matches");
+        assert_eq!(&src[range], "<whye>");
+    }
+
+    #[test]
+    fn author_string_prefers_the_longer_literal() {
+        let src = "#p(<x>) #p(\"b:x\")";
+        let range = AuthorString::find("ns:b:x", src).expect("matches");
+        assert_eq!(&src[range], "\"b:x\"");
     }
 
     #[test]
