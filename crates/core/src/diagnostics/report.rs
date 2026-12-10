@@ -114,19 +114,29 @@ impl DiagnosticReport {
 
     /// This report with what `fresh` found in place of what it held for
     /// `files` (project-relative) and for every file `fresh` itself points
-    /// into. A diagnostic with no span cannot be attributed, so it is dropped
-    /// too: whatever still produces it is in `fresh`.
+    /// into, whether in its primary span or its trace. A diagnostic with no span
+    /// is kept, as it may come from a page `fresh` did not recompile, unless
+    /// `fresh` re-reports the same severity and message.
     pub fn replaced_by(&self, fresh: Self, files: &HashSet<String>) -> Self {
-        let stale = |file: &SourceFile| {
-            let name = file.name.trim_end_matches(" (rheo-generated)");
-            files.contains(name) || fresh.files.iter().any(|f| f.name == file.name)
+        let stale_span = |span: &Option<Span>| {
+            span.as_ref().is_some_and(|span| {
+                let file = &self.files[span.file];
+                let name = file.name.trim_end_matches(" (rheo-generated)");
+                files.contains(name) || fresh.files.iter().any(|f| f.name == file.name)
+            })
+        };
+        let is_stale = |d: &Diagnostic| {
+            stale_span(&d.span)
+                || d.trace.iter().any(|p| stale_span(&p.span))
+                || (d.span.is_none()
+                    && fresh
+                        .diagnostics
+                        .iter()
+                        .any(|f| f.severity == d.severity && f.message == d.message))
         };
         let mut merged = Self::default();
         for diagnostic in &self.diagnostics {
-            let Some(span) = &diagnostic.span else {
-                continue;
-            };
-            if stale(&self.files[span.file]) {
+            if is_stale(diagnostic) {
                 continue;
             }
             let mut diagnostic = diagnostic.clone();
@@ -274,5 +284,58 @@ mod tests {
         let span = DiagSpan::from_range(metadata_id, 0..1);
         let resolved = report.resolve(&world, span).expect("resolves");
         assert!(report.files()[resolved.file].generated);
+    }
+
+    fn file(name: &str) -> SourceFile {
+        SourceFile {
+            name: name.into(),
+            text: String::new(),
+            generated: false,
+        }
+    }
+
+    fn diag(message: &str, span: Option<Span>, trace: Vec<TracePoint>) -> Diagnostic {
+        Diagnostic {
+            severity: Severity::Warning,
+            message: message.into(),
+            hints: vec![],
+            span,
+            trace,
+        }
+    }
+
+    fn report(files: &[&str], diagnostics: Vec<Diagnostic>) -> DiagnosticReport {
+        DiagnosticReport {
+            files: files.iter().map(|n| file(n)).collect(),
+            diagnostics,
+        }
+    }
+
+    #[test]
+    fn spanless_diagnostics_survive_a_narrowed_merge() {
+        let old = report(&[], vec![diag("global", None, vec![])]);
+        let merged = old.replaced_by(DiagnosticReport::default(), &HashSet::new());
+        assert_eq!(merged.diagnostics().len(), 1);
+    }
+
+    #[test]
+    fn spanless_diagnostics_are_not_duplicated() {
+        let old = report(&[], vec![diag("global", None, vec![])]);
+        let fresh = report(&[], vec![diag("global", None, vec![])]);
+        let merged = old.replaced_by(fresh, &HashSet::new());
+        assert_eq!(merged.diagnostics().len(), 1);
+    }
+
+    #[test]
+    fn a_trace_into_a_replaced_file_is_stale() {
+        let at = |file| Some(Span { file, range: 0..1 });
+        let trace = vec![TracePoint {
+            message: "here".into(),
+            span: at(1),
+        }];
+        let old = report(&["a.typ", "b.typ"], vec![diag("x", at(0), trace)]);
+        let files = HashSet::from(["b.typ".to_string()]);
+        let merged = old.replaced_by(DiagnosticReport::default(), &files);
+        assert!(merged.is_empty());
     }
 }
