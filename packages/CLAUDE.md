@@ -215,7 +215,7 @@ entrypoint and stylesheet on its own; only the JS bundle is genuinely
 missing outside a release. `justify` is the one exception that also stays
 built end-to-end for its JS — see its `typst.toml` for why.
 
-`.github/workflows/publish-packages.yml` handles three cases per package: a
+`.tangled/workflows/packages-publish.yml` (at the rheo root) handles three cases per package: a
 `package.json` present means `pnpm install && pnpm run build`; no
 `package.json` but a `build:` recipe in the package's own `Justfile` means
 `just build`; neither means no build step at all. The release archive step
