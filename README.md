@@ -10,6 +10,8 @@ infrastructure described in [Document Infrastructure for Augmented Reading](http
 
 Full documentation lives at **[rheo.ohrg.org](https://rheo.ohrg.org)**. Its source is in [`site/`](site/).
 
+[`skills/rheo-author/`](skills/rheo-author/) is the agent skill for writing rheo documents. Update it in the same change as any behaviour it documents.
+
 ## Usage
 
 Compile every `.typ` file in a directory to all formats, recompiling on change:
