@@ -41,15 +41,16 @@ impl SpineScan {
     }
 
     /// Read a directory's entries sorted by filename, for deterministic scan
-    /// order. Skips [`RHEO_DIR`], which is rheo's, not the project's; other
-    /// dot-entries are deliberately still walked.
-    fn read_sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    /// order. With `skip_rheo_dir`, skips [`RHEO_DIR`], which is rheo's, not the
+    /// project's, and only ever sits at the top of a scan; a nested one and
+    /// other dot-entries are deliberately still walked.
+    fn read_sorted_entries(dir: &Path, skip_rheo_dir: bool) -> Result<Vec<fs::DirEntry>> {
         let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)
             .map_err(|e| {
                 RheoError::project_config(format!("failed to read dir '{}': {}", dir.display(), e))
             })?
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name() != RHEO_DIR)
+            .filter(|e| e.file_name() != RHEO_DIR || !skip_rheo_dir)
             .collect();
         entries.sort_by_key(|e| e.file_name());
         Ok(entries)
@@ -70,16 +71,16 @@ impl SpineScan {
     pub fn typ_files(dir: &Path) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
         if dir.is_dir() {
-            Self::collect_typ_files(dir, &mut files)?;
+            Self::collect_typ_files(dir, true, &mut files)?;
         }
         Ok(files)
     }
 
-    fn collect_typ_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-        for entry in Self::read_sorted_entries(dir)? {
+    fn collect_typ_files(dir: &Path, top: bool, files: &mut Vec<PathBuf>) -> Result<()> {
+        for entry in Self::read_sorted_entries(dir, top)? {
             let path = entry.path();
             if path.is_dir() {
-                Self::collect_typ_files(&path, files)?;
+                Self::collect_typ_files(&path, false, files)?;
             } else if Self::is_typ_file(&path) {
                 files.push(path);
             }
@@ -113,7 +114,7 @@ impl SpineScan {
     ) -> Result<Vec<SpineNode>> {
         let mut nodes = Vec::new();
 
-        for entry in Self::read_sorted_entries(dir)? {
+        for entry in Self::read_sorted_entries(dir, true)? {
             let path = entry.path();
 
             if Self::is_excluded(content_dir, &path, exclude) {
@@ -159,7 +160,7 @@ impl SpineScan {
         // Excluded once, up front — the children loop below reads this same
         // pre-filtered list. `unfiltered_entries` is kept alongside it only to
         // tell an excluded landing file apart from a genuinely absent one.
-        let unfiltered_entries: Vec<PathBuf> = Self::read_sorted_entries(dir)?
+        let unfiltered_entries: Vec<PathBuf> = Self::read_sorted_entries(dir, false)?
             .into_iter()
             .map(|e| e.path())
             .collect();
@@ -407,6 +408,16 @@ mod tests {
         assert_eq!(format!("{:?}", after.tree), format!("{:?}", before.tree));
         assert_eq!(SpineScan::typ_files(root).unwrap(), typ_before);
         assert!(typ_before.iter().any(|p| p.ends_with(".other/b.typ")));
+    }
+
+    #[test]
+    fn nested_rheo_dir_is_still_scanned() {
+        let temp = create_test_dir_with_files(&["index.typ", "guide/.rheo/x.typ"]);
+        let root = temp.path();
+        let typ = SpineScan::typ_files(root).unwrap();
+        assert!(typ.iter().any(|p| p.ends_with("guide/.rheo/x.typ")));
+        let run = SpineScan::run(root, &[], true).unwrap();
+        assert!(run.files.iter().any(|p| p.ends_with("guide/.rheo/x.typ")));
     }
 
     /// Marrow is emitted at the bundle root, outside every document, so the

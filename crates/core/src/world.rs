@@ -636,7 +636,6 @@ impl RheoWorld {
         }
 
         // Serve the synthesized virtual main, then any moulded vertebra overlay,
-        // Serve the synthesized virtual main, then any moulded vertebra overlay,
         // from memory — falling back to disk for everything else.
         let text = if id == self.main
             && let Some(ref vm) = self.virtual_main_source
