@@ -16,13 +16,14 @@ use super::follow;
 use super::framing::{Frame, Framing};
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
+use crate::lsp::uri::FileUri;
 use completion::LabelCompletion;
 use definition::LabelQuery;
 use documents::OpenDocuments;
 use positions::Translated;
 pub use references::ReferenceIndex;
 use references::ReferencesQuery;
-use reload::{WatchedChanges, file_uri_path};
+use reload::WatchedChanges;
 use rheo_core::buffers::Buffers;
 use rheo_core::check_files;
 use rheo_core::label_cache::CacheKey;
@@ -198,10 +199,9 @@ impl TinymistProxy {
                         return;
                     }
                 }
-                if view.take_progress() {
-                    if editor_out.send(&EditorSession::progress_end()).is_err() {
-                        return;
-                    }
+                if view.take_progress() && editor_out.send(&EditorSession::progress_end()).is_err()
+                {
+                    return;
                 }
             }
         });
@@ -536,9 +536,9 @@ impl EditorSession {
     fn workspace(params: &Value) -> Option<PathBuf> {
         let uri = |key| params.pointer(key).and_then(Value::as_str);
         uri("/rootUri")
-            .and_then(file_uri_path)
+            .and_then(FileUri::to_path)
             .or_else(|| uri("/rootPath").map(PathBuf::from))
-            .or_else(|| uri("/workspaceFolders/0/uri").and_then(file_uri_path))
+            .or_else(|| uri("/workspaceFolders/0/uri").and_then(FileUri::to_path))
     }
 
     /// The message the page child gets in place of `message`, or `None` to
@@ -1036,10 +1036,9 @@ mod tests {
         let init = json!({"processId": null, "rootUri": format!("file://{}", root.display()),
             "capabilities": {}});
         drive_session(init, || assert!(support.is_file(), "project not opened"));
-        assert!(!support.exists(), "support file outlived the proxy");
         assert!(
-            !root.join(".rheo").exists(),
-            "support files outlived the proxy"
+            support.is_file(),
+            "support files are kept for other sessions"
         );
     }
 

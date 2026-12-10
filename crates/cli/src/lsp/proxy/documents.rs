@@ -2,7 +2,6 @@
 //! synthesizes for them, so the page child compiles what a build would.
 
 use super::positions::{LineMap, Mapped, PositionTranslator, Translated};
-use super::reload::file_uri_path;
 use crate::lsp::synth::{RheoProject, SynthesizedPage};
 use crate::lsp::uri::FileUri;
 use serde_json::{Value, json};
@@ -283,7 +282,7 @@ impl OpenDocument {
     /// `uri`'s path relative to `project`'s content directory, when it names
     /// a `.typ` file there.
     fn rel_path(project: &RheoProject, uri: &str) -> Option<String> {
-        let path = file_uri_path(uri)?;
+        let path = FileUri::to_path(uri)?;
         if path.extension()? != "typ" {
             return None;
         }

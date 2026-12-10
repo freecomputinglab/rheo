@@ -2,7 +2,7 @@
 
 use crate::lsp::uri::FileUri;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// LSP `FileChangeType::Created`.
 const CREATED: u64 = 1;
@@ -35,7 +35,7 @@ impl<'a> WatchedChanges<'a> {
             ) else {
                 return false;
             };
-            let Some(path) = file_uri_path(uri) else {
+            let Some(path) = FileUri::to_path(uri) else {
                 return false;
             };
             path == manifest
@@ -44,11 +44,6 @@ impl<'a> WatchedChanges<'a> {
                     && path.extension().is_some_and(|e| e == "typ"))
         })
     }
-}
-
-/// The filesystem path of a `file://` URI, percent-decoded.
-pub(super) fn file_uri_path(uri: &str) -> Option<PathBuf> {
-    FileUri::to_path(uri)
 }
 
 #[cfg(test)]
