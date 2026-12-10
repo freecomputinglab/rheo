@@ -6,7 +6,8 @@ priority: 4
 labels:
 - doc-spine-auto-index-prelude
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:55+01:00
 ---
 Touches: site/pages/spines.typ
 

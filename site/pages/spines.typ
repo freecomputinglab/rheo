@@ -12,10 +12,29 @@ With no configuration at all, the spine is built from `content_dir`'s own direct
 
 - Every `.typ` file is included, ordered alphabetically within each directory level.
 - A subdirectory with a landing file --- `index.typ`, or a file named after the directory itself (e.g. `chapters/chapters.typ`) --- becomes a group with its own page and handle.
-- A subdirectory *without* a landing file becomes a group node with no page or handle of its own, its title derived from the directory name.
+- A subdirectory *without* a landing file gets a synthesized landing page that lists its children, titled from the directory name. See #link(<spine-auto-index>)[`[spine] auto_index`] for the detail and the opt-out.
 - A leading numeric prefix on a directory or section name orders it among its siblings but is stripped from the displayed title: `01-intro/` → "Intro". The raw name, prefix included, is kept in the handle. Files are not prettified this way --- a file's title comes from its own content, not its filename.
 
 This default is enough for most projects: name your files and folders in the order you want them read, and the spine follows.
+
+== `[spine] auto_index` <spine-auto-index>
+
+A subdirectory with children but no landing file gets a synthesized landing page by default.
+The page is an empty vertebra whose whole body is a call to `rheo-index()`, which renders that directory's own children as a list of links.
+Because it is a real vertebra, it is a new file in the build output and a new entry in `spine-flat`, so it reaches any navigation, feed, or sitemap derived from the spine.
+A directory left with no children at all, once `exclude` has run, is still dropped rather than given an empty index.
+
+Set `auto_index = false` to restore the previous behaviour exactly: such a directory becomes a group node with a prettified title and no page of its own.
+
+```toml
+[spine]
+auto_index = false   # a directory with no landing file gets no page (default: true)
+```
+
+Like every other spine key, `auto_index` falls back one field at a time, so `[pdf.spine] auto_index = false` turns it off for the combined PDF alone.
+
+`rheo-index()` is in scope in every vertebra, so a hand-written `index.typ` can call it too.
+To restyle every directory index at once, bind your own `#let rheo-index() = ...` in #link(<spine-prelude>)[`[spine] prelude`] --- it is spliced in after rheo's definition and shadows it --- rather than writing an `index.typ` per directory.
 
 == `[spine] exclude`
 
@@ -58,6 +77,31 @@ include = ["ch-*.typ"]
 - A section's `title` defaults to a prettified version of `name`, and can be overridden explicitly.
 - Sections can be nested via `[[spine.section.section]]` to arbitrary depth.
 - When `include` lists more than one glob, matches are gathered in glob order and lexicographically within each glob --- so listing globs in the order you want lets you control ordering explicitly, not just alphabetically.
+
+== `[spine] prelude` <spine-prelude>
+
+`[spine] prelude` is a path, relative to `content_dir`, to a Typst file that rheo prepends inside every vertebra, after that vertebra's own `rheo-context()` binding.
+Because it is part of the vertebra's own source, a `#let` in it binds a name the page can use --- which the marrow cannot do, since a vertebra is `#include`d and Typst scopes an included file's bindings to itself.
+And because it follows the context binding, it can call `rheo-context()`, so you derive per-page facts once instead of restating them in every file.
+
+```toml
+[spine]
+prelude = "_lib/prelude.typ"
+```
+
+`pages/_lib/prelude.typ` might then import a template module and bind two names from `rheo-context()`:
+
+```typ
+#import "/_lib/template.typ": shout
+#let page-handle = rheo-context().handle
+```
+
+Imports in the prelude must be root-absolute --- `"/_lib/template.typ"`, not `"template.typ"` --- because the same text is spliced into vertebrae at every directory depth.
+The prelude's text is inlined into every vertebra, so its cost is the page count times its own size.
+Keep it to a few `#let`s that import from a module, which Typst evaluates once, rather than putting a template's worth of code in it.
+
+rheo excludes the prelude's own path from the spine scan, so the file does not compile as a page of its own.
+The splice is keyed per vertebra: it reaches neither a partial pulled in by `#include` nor the library file the prelude imports.
 
 == Per-format overrides
 
