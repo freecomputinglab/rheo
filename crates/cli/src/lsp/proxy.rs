@@ -31,7 +31,7 @@ use rheo_core::labels::LabelIndex;
 use rheo_core::parser::LabelSites;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -146,6 +146,7 @@ impl TinymistProxy {
                     let mut session = editor_session.lock();
                     let mut resent = session.resend_after_prelude();
                     resent.extend(session.reload_on_watched_files(&message));
+                    resent.extend(session.reload_on_unknown_page(&message));
                     resent
                 };
                 for message in &resent {
@@ -231,6 +232,10 @@ struct EditorSession {
     /// Whether the editor accepts `window/workDoneProgress/create`.
     work_done_progress: bool,
     done: Sender<Checked>,
+    /// Content-relative paths that stayed off the spine after a reload (an
+    /// excluded file, say), so saving them does not reload again. Cleared on
+    /// every reload.
+    not_pages: HashSet<String>,
     /// Messages for the editor produced while handling a message, drained by the pump.
     outbox: Vec<Value>,
     /// Whether a live `rheo watch` is supplying the project's checks; kept
@@ -257,6 +262,7 @@ impl EditorSession {
             dynamic_watch: false,
             work_done_progress: false,
             done,
+            not_pages: HashSet::new(),
             outbox: Vec::new(),
             watch_live: Arc::new(AtomicBool::new(false)),
             checked: Some(checked),
@@ -496,6 +502,54 @@ impl EditorSession {
         {
             return Vec::new();
         }
+        self.reload_project()
+    }
+
+    /// Saving or opening a `.typ` file that is on disk under the content
+    /// directory but not on the spine is treated as the editor reporting it
+    /// created, for editors that refuse the watched-files registration.
+    fn reload_on_unknown_page(&mut self, message: &Value) -> Vec<Value> {
+        if !matches!(
+            message.get("method").and_then(Value::as_str),
+            Some("textDocument/didSave" | "textDocument/didOpen")
+        ) {
+            return Vec::new();
+        }
+        let Some(project) = self.project.as_deref() else {
+            return Vec::new();
+        };
+        let Some(rel) = message
+            .pointer("/params/textDocument/uri")
+            .and_then(Value::as_str)
+            .and_then(|uri| OpenDocuments::content_rel_path(project, uri))
+        else {
+            return Vec::new();
+        };
+        if project.has_page(&rel)
+            || project.prelude_rel() == Some(rel.as_str())
+            || self.not_pages.contains(&rel)
+            || !project.page_path(&rel).is_file()
+        {
+            return Vec::new();
+        }
+        let resent = self.reload_project();
+        if self
+            .project
+            .as_deref()
+            .is_some_and(|project| !project.has_page(&rel))
+        {
+            self.not_pages.insert(rel);
+        }
+        resent
+    }
+
+    /// Reloads the project and returns the `didChange` messages re-sending
+    /// every open page.
+    fn reload_project(&mut self) -> Vec<Value> {
+        let Some(project) = self.project.as_deref_mut() else {
+            return Vec::new();
+        };
+        self.not_pages.clear();
         match project.reloaded() {
             Ok(new) => {
                 info!("reloaded the rheo project after its pages changed");
@@ -1484,6 +1538,53 @@ mod tests {
             root.join(".rheo/lsp/typ/rheo.typ").is_file(),
             "reload must leave the new project's support files in place"
         );
+    }
+
+    fn did_save(uri: &str) -> Value {
+        json!({"jsonrpc": "2.0", "method": "textDocument/didSave",
+            "params": {"textDocument": {"uri": uri}}})
+    }
+
+    #[test]
+    fn saving_a_new_page_resends_it_synthesized() {
+        let (_tmp, mut session, _, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        let path = root.join("content/b.typ");
+        std::fs::write(&path, "= B\n").unwrap();
+        let uri = format!("file://{}", path.display());
+        session.page_message(&did_open(&uri));
+        let resent = session.reload_on_unknown_page(&did_save(&uri));
+        let b = resent
+            .iter()
+            .find(|m| m["params"]["textDocument"]["uri"] == uri.as_str())
+            .unwrap_or_else(|| panic!("{resent:?}"));
+        assert_eq!(b["method"], "textDocument/didChange");
+        let text = b["params"]["contentChanges"][0]["text"].as_str().unwrap();
+        assert!(text.contains("rheo-context"), "{text}");
+    }
+
+    #[test]
+    fn saving_an_excluded_file_reloads_once() {
+        let (_tmp, mut session, _, _) = open_page();
+        let root = session.project.as_deref().unwrap().root();
+        let toml = std::fs::read_to_string(root.join("rheo.toml")).unwrap();
+        std::fs::write(
+            root.join("rheo.toml"),
+            format!("{toml}[spine]\nexclude = [\"skip.typ\"]\n"),
+        )
+        .unwrap();
+        session.reload_project();
+        std::fs::write(root.join("content/skip.typ"), "= S\n").unwrap();
+        let uri = format!("file://{}", root.join("content/skip.typ").display());
+        assert!(!session.reload_on_unknown_page(&did_save(&uri)).is_empty());
+        assert!(session.not_pages.contains("skip.typ"));
+        assert!(session.reload_on_unknown_page(&did_save(&uri)).is_empty());
+    }
+
+    #[test]
+    fn saving_a_known_page_does_not_reload() {
+        let (_tmp, mut session, uri, _) = open_page();
+        assert!(session.reload_on_unknown_page(&did_save(&uri)).is_empty());
     }
 
     #[test]

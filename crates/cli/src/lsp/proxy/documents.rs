@@ -20,6 +20,12 @@ pub struct OpenDocuments {
 }
 
 impl OpenDocuments {
+    /// `uri`'s path relative to `project`'s content directory, when it names
+    /// a `.typ` file there.
+    pub fn content_rel_path(project: &RheoProject, uri: &str) -> Option<String> {
+        OpenDocument::rel_path(project, uri)
+    }
+
     /// The message the page child gets in place of `message`, or `None` to
     /// forward it unchanged.
     pub fn rewrite(&mut self, project: &RheoProject, message: &Value) -> Option<Value> {
