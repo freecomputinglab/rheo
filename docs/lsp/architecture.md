@@ -139,6 +139,18 @@ is the answer to "can it just be an extension" --- it cannot, but the
 installation cost is about the same as one, and it is identical across all three
 editors because it lives in the protocol rather than in any editor's plugin API.
 
+> **2026-12-10:** the process the editor starts is a router, so one server
+> covers every rheo project under the workspace, not only the one at or above
+> it. Zed and its kind start one server per workspace folder, and a folder
+> holding several projects used to get none. The router starts one child
+> `rheo lsp` per project, the first time a document in it opens, and forwards
+> each message to the child its document's project belongs to; the child is
+> the single-project proxy described here, unchanged, with the project as its
+> workspace. The child started for the editor's own `initialize` answers it
+> and gets everything outside any project. `workspace/symbol` and `shutdown`
+> go to every child and their answers are merged; ids and progress tokens the
+> children originate are made unique per child on the way to the editor.
+
 Four mechanisms carry it.
 
 **Serve the whole spine as open documents.** tinymist reads unopened files from

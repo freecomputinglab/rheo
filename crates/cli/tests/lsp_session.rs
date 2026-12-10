@@ -92,20 +92,30 @@ impl Client {
         }
     }
 
-    /// How many `tinymist` processes are direct children of `rheo lsp`.
+    /// How many `tinymist` processes descend from `rheo lsp`: the router's
+    /// per-project children each own one.
     fn tinymist_children(&self) -> usize {
-        let pid = self.child.id().to_string();
-        let ppid = |dir: &Path| {
+        let stat = |dir: &Path| {
+            let pid = dir.file_name()?.to_str()?.parse::<u32>().ok()?;
             let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
             let rest = stat.rsplit_once(") ")?.1;
             let mut fields = rest.split(' ');
-            Some((fields.nth(1)?.to_string(), stat.contains("(tinymist)")))
+            let ppid = fields.nth(1)?.parse::<u32>().ok()?;
+            Some((pid, ppid, stat.contains("(tinymist)")))
         };
-        std::fs::read_dir("/proc")
+        let procs: Vec<(u32, u32, bool)> = std::fs::read_dir("/proc")
             .expect("read /proc")
-            .filter_map(|entry| ppid(&entry.ok()?.path()))
-            .filter(|(parent, is_tinymist)| *parent == pid && *is_tinymist)
-            .count()
+            .filter_map(|entry| stat(&entry.ok()?.path()))
+            .collect();
+        let mut tree = vec![self.child.id()];
+        let mut count = 0;
+        while let Some(parent) = tree.pop() {
+            for (pid, _, is_tinymist) in procs.iter().filter(|(_, ppid, _)| *ppid == parent) {
+                count += usize::from(*is_tinymist);
+                tree.push(*pid);
+            }
+        }
+        count
     }
 
     fn record_diagnostics(&mut self, message: &Value) {
