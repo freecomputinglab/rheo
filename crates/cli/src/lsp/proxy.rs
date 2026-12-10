@@ -438,7 +438,7 @@ impl EditorSession {
         let labels = self.view.lock().labels();
         let open: Vec<_> = self.documents.texts().collect();
         let root = &project.build().project().root;
-        let result = query.reply(|name| labels.get(name)?.site.clone(), root, &open)?;
+        let result = query.reply(|name| labels.resolve(name)?.site.clone(), root, &open)?;
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
 

@@ -173,6 +173,21 @@ impl LabelIndex {
         self.by_name.get(name).map(|&i| &self.labels[i])
     }
 
+    /// The label an author's `name` stands for: the exact `name` when indexed,
+    /// else the first label in index order whose name ends in `name` at a
+    /// segment boundary, as when a template mints `idea:x` from a literal
+    /// `<x>`. For definition and hover only; `get` stays exact.
+    pub fn resolve(&self, name: &str) -> Option<&CompiledLabel> {
+        self.get(name).or_else(|| {
+            if name.is_empty() {
+                return None;
+            }
+            self.labels
+                .iter()
+                .find(|l| l.name != name && AuthorString::is_suffix(&l.name, name))
+        })
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &CompiledLabel> {
         self.labels.iter()
     }
@@ -305,6 +320,32 @@ mod tests {
     fn author_string_tie_takes_the_first() {
         let src = "#a(\"x\") #b(\"x\")";
         assert_eq!(AuthorString::find("ns:x", src), Some(3..6));
+    }
+
+    #[test]
+    fn resolve_falls_back_to_the_first_segment_suffix_match() {
+        let mut index = LabelIndex::default();
+        for name in [
+            "idea:gammelli-daniele",
+            "other:x-gammelli-daniele",
+            "daniele",
+        ] {
+            index.by_name.insert(name.into(), index.labels.len());
+            index.labels.push(CompiledLabel {
+                name: name.into(),
+                page: None,
+                site: None,
+            });
+        }
+        let name = |n: &str| index.resolve(n).map(|l| l.name.clone());
+        assert_eq!(
+            name("gammelli-daniele").as_deref(),
+            Some("idea:gammelli-daniele")
+        );
+        assert_eq!(name("daniele").as_deref(), Some("daniele"));
+        assert_eq!(name("niele"), None);
+        assert_eq!(name(""), None);
+        assert!(index.get("gammelli-daniele").is_none());
     }
 
     #[test]
