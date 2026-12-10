@@ -9,10 +9,17 @@ labels:
 - human
 deps:
 - blocked-by:rh-reserve-rheo-version-on-input-and-f36bac85
+- blocked-by:rh-carry-the-docs-the-old-site-is-missing-8bef57aa
 closed: false
 ---
 **Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
 **rheo 0.7.0 only** (rookery releases through its own birds once it moves).
+
+## Waiting on the docs
+
+Operator, 2026-12-10: 0.7.0 is not released until the documentation is updated, which happens in the bower
+book ("Rebuild rheo.ohrg.org as a bower book", then "Carry the docs the old site is missing into the bower book";
+both parked until bower 0.1.0). The dry runs in step 1 publish nothing and may be done before then.
 
 ## Goal
 
