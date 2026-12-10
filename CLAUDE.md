@@ -97,7 +97,7 @@ position = "prologue"     # optional; "epilogue" (default) or "prologue" — see
 # [packages] table, @rheo resolves from its built-in releases host and every
 # other namespace goes to Typst universe.
 [packages.rookery]
-releases = "freecl.tngl.sh/rookery"    # <owner>/<repo>, or a URL template
+releases = "fcl.ohrg.org/rookery"      # <owner>/<repo>, or a URL template
                                        # carrying {name} and {version}
 
 [packages.rheo]                        # overrides the built-in @rheo
@@ -112,7 +112,7 @@ path = "../pkgs"                       # a package's own working tree, read in p
 
 **`[packages.<namespace>]`** declares where one namespace comes from. Set exactly one of `repo`, `releases` or `path` — switching a project between a release, a branch and a local directory is an explicit edit, not a precedence rule. An optional `packages` list limits the table to those package names; every other package in the namespace resolves exactly as if the table were absent.
 
-- `releases` takes an `<owner>/<repo>` shorthand (detected by having no scheme) or a full URL template containing both `{name}` and `{version}` for any other forge. A shorthand with a dotted owner (a Tangled handle) expands to `https://releases.ohrg.org/tangled/<owner>/<repo>`; a dotless owner expands to GitHub's download base. Assets are `<name>-<version>.tar.gz` under a `<name>-<version>` tag or folder. The built-in `@rheo` default is `https://releases.ohrg.org/tangled/freecl.tngl.sh/rheo-packages`.
+- `releases` takes an `<owner>/<repo>` shorthand (detected by having no scheme) or a full URL template containing both `{name}` and `{version}` for any other forge. A shorthand with a dotted owner (a Tangled handle) expands to `https://releases.ohrg.org/tangled/<owner>/<repo>`; a dotless owner expands to GitHub's download base. Assets are `<name>-<version>.tar.gz` under a `<name>-<version>` tag or folder. The built-in `@rheo` default is `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages`.
 - `repo` takes any URL the `git` binary accepts — https, ssh, or a local path. `branch` (default `main`), `tag` and `rev` select the ref; when more than one is set the precedence is `rev`, then `tag`, then `branch`, and the losing keys are warned about rather than silently dropped. `subdir` (default empty) is a path prefix inside the repository, so `@<ns>/<name>:<version>` lives at `<subdir>/<name>/<version>/`.
 - `path` points straight at a directory holding `<name>/<version>/` package trees — no git, no clone, no cache, so an edit to the package shows up on the very next build. A relative `path` resolves against `rheo.toml`'s own directory. There is no `branch`/`tag`/`rev` alongside it (there is no ref to select); `subdir` still applies. **This is machine-local** — it is a line you flip on your own checkout, not something a teammate's build can see, and rheo has no local-override config file to keep it out of a committed `rheo.toml`.
 

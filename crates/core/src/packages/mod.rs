@@ -26,7 +26,7 @@ pub use manifest::{
 pub use path::PathPackages;
 
 /// The download base `@rheo` uses when no `[packages.rheo]` table overrides it.
-const REGISTRY_URL: &str = "https://releases.ohrg.org/tangled/freecl.tngl.sh/rheo-packages";
+const REGISTRY_URL: &str = "https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages";
 
 /// The user agent every package download identifies itself with.
 const USER_AGENT: &str = concat!("rheo/", env!("CARGO_PKG_VERSION"));
@@ -408,15 +408,15 @@ mod tests {
         let source = ReleasesSource::Base(REGISTRY_URL.to_string());
         assert_eq!(
             source.url_for("feeds", "0.1.1"),
-            "https://releases.ohrg.org/tangled/freecl.tngl.sh/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz",
+            "https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz",
         );
     }
 
-    /// `releases = "freecl.tngl.sh/rheo-packages"` must be indistinguishable
+    /// `releases = "fcl.ohrg.org/rheo-packages"` must be indistinguishable
     /// from configuring nothing at all.
     #[test]
     fn shorthand_matches_the_built_in_base() {
-        let NamespaceSource::Releases(shorthand) = parse_source("freecl.tngl.sh/rheo-packages")
+        let NamespaceSource::Releases(shorthand) = parse_source("fcl.ohrg.org/rheo-packages")
         else {
             panic!("expected a releases source");
         };

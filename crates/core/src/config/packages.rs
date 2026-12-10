@@ -497,12 +497,12 @@ mod tests {
     fn tangled_handle_shorthand_expands_to_releases_ohrg() {
         let toml = r#"
         [packages.rookery]
-        releases = "freecl.tngl.sh/rookery"
+        releases = "fcl.ohrg.org/rookery"
         "#;
         assert_eq!(
             source(toml, "rookery"),
             NamespaceSource::Releases(ReleasesSource::Base(
-                "https://releases.ohrg.org/tangled/freecl.tngl.sh/rookery".to_string()
+                "https://releases.ohrg.org/tangled/fcl.ohrg.org/rookery".to_string()
             )),
         );
     }
