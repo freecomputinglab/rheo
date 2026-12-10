@@ -6,7 +6,8 @@ priority: 2
 labels:
 - doc-reserved-typ-prefix
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:54+01:00
 ---
 Touches: site/pages/rheotoml.typ, site/pages/head-control.typ
 

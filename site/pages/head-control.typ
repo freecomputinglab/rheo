@@ -27,6 +27,7 @@ This is an HTML fragment with no wrapping (`<html>`/`<head>`/`<body>`), and its 
 == Control assets
 
 The `.rheo/` output prefix is reserved.
+Its input-side counterpart, `typ/`, is described under #link(<rheotoml>)[Reserved project paths] on the Rheo.toml page.
 An asset created in this folder should be considered a message from the bundle to Rheo itself.
 It will be consumed while compiling, but never written to a format's build output.
 

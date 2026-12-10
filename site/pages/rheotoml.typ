@@ -74,3 +74,13 @@ font_dirs = ["fonts", "custom/typefaces"]
 
 The repeatable `--font-dir` CLI flag, available on `compile` and `watch`, appends further directories on top of whatever `font_dirs` (or the autoscan) already resolved.
 
+
+== Reserved project paths
+
+Rheo reserves the `typ/` directory at your project root.
+It serves the files under that prefix from memory rather than from disk, so a file of your own at the same path is shadowed and cannot be imported, with no warning and no error.
+Two paths are in use today: `typ/rheo.typ` is Rheo's own template module, which holds the injected helpers such as `rheo-index()`, and `typ/metadata.typ` is the metadata-beacon module behind `rheo-context()`.
+Later releases may add more paths under `typ/`, so treat the whole prefix as Rheo's rather than only those two names.
+Keep your own Typst modules anywhere else --- a `_lib/` directory is a good choice.
+
+`typ/` is reserved on the way in, and the `.rheo/` prefix is reserved on the way out: see #link(<head-control>)[Head control] for the output side.
