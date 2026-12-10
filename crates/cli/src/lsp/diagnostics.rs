@@ -6,6 +6,7 @@
 
 use super::proxy::ReferenceIndex;
 use rheo_core::diagnostics::report::{DiagnosticReport, Severity, SourceFile};
+use rheo_core::label_cache::CacheKey;
 use rheo_core::labels::LabelIndex;
 use rheo_core::{Buffers, Build, CheckSession};
 use serde_json::{Value, json};
@@ -134,6 +135,9 @@ impl ProjectChecker {
                     .diagnostics()
                     .iter()
                     .any(|d| d.severity == Severity::Error);
+                if !failed {
+                    persist_labels(build, &labels, &request.buffers);
+                }
                 Checked {
                     diagnostics: RheoDiagnostics::new(root, request).convert(&report),
                     labels: (!failed).then_some(labels),
@@ -155,6 +159,16 @@ impl ProjectChecker {
             "checked the project, finding {count} problems"
         );
         checked
+    }
+}
+
+/// Writes the accepted `labels` for the next session's seed; a failure only warns.
+fn persist_labels(build: &Build, labels: &LabelIndex, buffers: &Buffers) {
+    let Some(key) = CacheKey::for_project(build.project(), buffers) else {
+        return;
+    };
+    if let Err(err) = key.write(labels, buffers) {
+        warn!(path = %key.path().display(), %err, "could not persist the label index");
     }
 }
 
@@ -507,6 +521,13 @@ mod tests {
         let checked = check(tmp.path(), &[]);
         assert!(checked.diagnostics.is_empty());
         assert!(checked.labels.is_some());
+    }
+
+    #[test]
+    fn a_clean_check_persists_its_label_index() {
+        let tmp = project(&[("a.typ", "= A <top>\n")]);
+        check(tmp.path(), &[]);
+        assert!(tmp.path().join("build/.rheo-check/labels.json").is_file());
     }
 
     #[test]

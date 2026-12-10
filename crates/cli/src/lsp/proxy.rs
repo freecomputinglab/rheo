@@ -23,6 +23,7 @@ pub use references::ReferenceIndex;
 use references::ReferencesQuery;
 use reload::{WatchedChanges, file_uri_path};
 use rheo_core::buffers::Buffers;
+use rheo_core::label_cache::CacheKey;
 use rheo_core::labels::LabelIndex;
 use rheo_core::{Result, RheoError};
 use serde_json::{Value, json};
@@ -297,6 +298,7 @@ impl EditorSession {
             .map(|(path, _, text)| (path, text.to_string()))
             .collect();
         let view = self.view.clone();
+        let cache = CacheKey::for_project(project.build().project(), &buffers);
         thread::spawn(move || {
             let started = Instant::now();
             let labels = LabelIndex::scanned(
@@ -306,6 +308,10 @@ impl EditorSession {
                     .map(|(page, handle)| (page.as_str(), handle.as_ref())),
                 &buffers,
             );
+            let labels = match &cache {
+                Some(cache) => cache.merge(labels, &buffers),
+                None => labels,
+            };
             debug!(
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "scanned the project's labels"

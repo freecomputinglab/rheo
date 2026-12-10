@@ -169,6 +169,18 @@ impl LabelIndex {
         index
     }
 
+    /// An index of `labels`, in order; the first of duplicate names wins.
+    pub fn from_labels(labels: Vec<CompiledLabel>) -> Self {
+        let mut index = Self::default();
+        for label in labels {
+            if !index.by_name.contains_key(&label.name) {
+                index.by_name.insert(label.name.clone(), index.labels.len());
+                index.labels.push(label);
+            }
+        }
+        index
+    }
+
     pub fn get(&self, name: &str) -> Option<&CompiledLabel> {
         self.by_name.get(name).map(|&i| &self.labels[i])
     }
