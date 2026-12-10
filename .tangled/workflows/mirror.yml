@@ -1,0 +1,32 @@
+# Copies main and the tags to the read-only GitHub mirror after every merge.
+# Pushes without force and never deletes anything on GitHub.
+when:
+  - event: [push]
+    branch: [main]
+  - event: [manual]
+
+engine: nixery
+
+clone:
+  skip: true
+
+dependencies:
+  nixpkgs:
+    - git
+    - cacert
+    - coreutils
+    - bash
+
+steps:
+  - name: mirror main to github
+    command: |
+        set -euo pipefail
+        if [ -z "${GITHUB_MIRROR_TOKEN:-}" ]; then
+          echo "missing secret: GITHUB_MIRROR_TOKEN (fork or unapproved runs get none)" >&2
+          exit 1
+        fi
+        auth="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_MIRROR_TOKEN" | base64 -w0)"
+        git clone --quiet --bare "https://knot1.tangled.sh/did:plc:duht2ot2akz3dqvktfu6bwxy" mirror.git
+        git -C mirror.git -c http.extraHeader="$auth" push \
+          "https://github.com/freecomputinglab/rheo.git" \
+          'refs/heads/main:refs/heads/main' 'refs/tags/*:refs/tags/*'
