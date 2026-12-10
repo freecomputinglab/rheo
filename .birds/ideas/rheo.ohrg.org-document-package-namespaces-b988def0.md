@@ -6,7 +6,8 @@ priority: 4
 labels:
 - doc-package-namespaces
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T19:13:24+01:00
 ---
 Touches: site/pages/package-namespaces.typ, site/pages/packages.typ, site/pages/index.typ, site/rheo.toml
 

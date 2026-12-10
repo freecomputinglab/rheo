@@ -14,7 +14,8 @@ To use a Rheo-compatible package, import it in your Typst source files as you no
 ```
 
 That's all!
-Just like the Typst CLI, Rheo will prewarm the `@rheo` namespace so that all of the #link("https://github.com/freecomputinglab/rheo-packages")[existing packages] are available.
+`@rheo` packages are fetched from rheo's own releases on first use, and any namespace's source can be changed with `[packages.<namespace>]` --- see #link(<package-namespaces>)[Namespaces].
+The #link("https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages")[existing packages] live in the rheo repository.
 When Rheo compiles your project, it reads every `#import` statement in your content files, identifies any Typst Universe and Rheo packages, and makes them available in your project.
 
 A Rheo package is essentially a Typst package that can also provide #link(<assets>)[assets] and #link(<marrow>)[marrow].
@@ -54,7 +55,7 @@ The `[tool.rheo.html]` section accepts the same fields as `[[html.assets]]`:
 - `css_stylesheet` --- path to a CSS file to inject into HTML pages.
 - `copy` --- glob patterns for additional files to copy into the HTML build.
 
-Paths are relative to the package root and are resolved against the package's location in the local Typst package cache.
+Paths are relative to the package root and are resolved against the package's own root, wherever it was resolved from.
 When a user imports your package and builds their Rheo project, your assets are injected without any extra steps on their part.
 
 === Requiring a minimum Rheo version

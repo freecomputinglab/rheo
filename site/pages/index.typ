@@ -52,6 +52,7 @@
     title: "Packages",
     items: (
       (id: "packages", title: "Basics", url: "./packages.html"),
+      (id: "package-namespaces", title: "Namespaces", url: "./package-namespaces.html"),
       (id: "atom-feeds", title: "Feeds", url: "./atom-feeds.html"),
       (id: "pkg-slides", title: "Slides", url: "./pkg-slides.html"),
     ),

@@ -37,6 +37,7 @@ include = [
   "format-html.typ",
   # Packages
   "packages.typ",
+  "package-namespaces.typ",
   "atom-feeds.typ",
   "pkg-slides.typ",
   "endmatter.typ",
