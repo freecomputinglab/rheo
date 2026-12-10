@@ -7,7 +7,8 @@ labels:
 - doc-marrow-table
 deps:
 - blocked-by:rheo.ohrg.org-add-synthesized-to-the-context-table-0cd932e7
-closed: false
+closed: true
+closed-at: 2026-12-10T19:13:24+01:00
 ---
 Touches: site/pages/marrow.typ, site/pages/rheo-context.typ
 

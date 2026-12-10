@@ -20,10 +20,11 @@ Inside this file (and only there), `document()` and `asset()` are in scope:
 Compiling this produces `extra/hello.html` and `extra/hello.txt` in your build output, sitting alongside whatever your ordinary vertebrae produce.
 For more information on what is valid Typst in marrow, see the #link("https://typst.app/docs/reference/bundle/")[Typst bundle documentation].
 
-If you'd rather call the file something else, set the top-level `marrow` key in `rheo.toml`, resolved against `content_dir` in `rheo.toml`:
+If you'd rather call the file something else, set `file` in the `[marrow]` table of `rheo.toml`, resolved against `content_dir`:
 
 ```toml
-marrow = "bundle-root.typ"
+[marrow]
+file = "bundle-root.typ"
 ```
 
 Note that marrow will never produce a `.marrow.html` of its own, and it never appears in the #link(<spines>)[spine], the sidebar navigation, or a template's prev/next pager.
@@ -34,6 +35,28 @@ Typst reserves them for the bundle target, and a combined PDF has no bundle to s
 
 A page marrow mints is still a first-class Rheo page in every other sense.
 It receives the same head-asset injection as an ordinary vertebra, and any root-level `#set`/`#show` rule from your template still applies inside it.
+
+== Marrow positions
+
+Marrow splices into the bundle root in one of two positions, relative to the vertebrae.
+Two explicit filenames name them:
+
+- `.marrow.prologue.typ` is spliced _before_ every `#document(...)` block at the bundle root. A `#show` or `#set` rule in it reaches vertebrae that already exist.
+- `.marrow.epilogue.typ` is spliced _after_ them. A rule in it affects only what marrow goes on to mint, and does not reach back into the vertebrae.
+
+A bare `.marrow.typ` is a fallback for whichever position the explicit files leave open.
+Either explicit name outranks it, and when one is present the bare file is not read at all.
+
+Where a bare `.marrow.typ` lands is set by `position` in the `[marrow]` table, which defaults to `"epilogue"`:
+
+```toml
+[marrow]
+position = "prologue"
+```
+
+`position` governs only the bare file; it never moves an explicitly named one.
+A project's `position` also never moves a package's bare marrow, which is always an epilogue, since one project's key has no business relocating a dependency's splice.
+A package can ship its own marrow this way, as `@rheo/feeds` does to mint Atom feeds.
 
 == Reading across the spine
 
@@ -56,3 +79,24 @@ Marrow thus lets a package or project turn data scattered across many pages into
 Typst has no facility for enumerating files on disk, so marrow can never discover content by scanning your project directory itself---only by reading `state`, labels, or `sys.inputs.rheo-context`, all of which have to have been populated by something else in the bundle first.
 
 // A `#show` rule written inside marrow only affects content declared *after* it---in practice, the pages marrow itself goes on to mint---and does not reach back into vertebrae that already exist elsewhere in the project, because marrow is spliced in after every ordinary page, not before it.
+
+== Reading every page's metadata
+
+Inside a `.marrow.typ`, rheo provides two helpers for reading the values each page sets with `#set document(...)`:
+
+- `rheo-metadata(handle)` returns a dictionary of whichever of `title`, `author`, `description`, `keywords` and `date` that page set. Keys the page did not set are omitted. It is the same function as `rheo-context().metadata-of` (see #link(<vertebra-metadata>)[metadata-of]), and is in scope in every page as well as at the marrow root.
+- `rheo-metadata-all()` is in scope at the marrow root only. It returns one dictionary per clickable page in spine order, each `(handle: ..., path: ..., ..that page's metadata)`.
+
+Both query the compiled bundle, so they need `#context`.
+`title` and `description` come back as Typst content, `author` and `keywords` as arrays, and `date` as a `datetime`.
+Both return nothing for the combined PDF, which has no per-page metadata.
+
+This is how you build an archive or index page from what your pages already declare:
+
+```typ
+#context document("archive.html", format: "html", title: [Archive])[
+  #for m in rheo-metadata-all().filter(m => "date" in m) [
+    - #m.at("title", default: m.handle) --- #m.date.display()
+  ]
+]
+```

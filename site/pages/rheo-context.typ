@@ -43,7 +43,7 @@ The shape of `rheo-context` is designed to be extensible.
     - `handle` --- the vertebra's handle, or `none` for a group node (a directory or section with no landing file).
     - `path` --- the vertebra's path relative to the project root, or `none` for a group node.
     - `children` --- an array of child nodes, recursing to arbitrary depth (empty for a node with no descendants).
-    - `synthesized` --- a `bool`: whether Rheo minted this page itself, via #link(<spines>)[`[spine] auto_index`], rather than reading it from disk. When `true`, the node's `path` is notional --- no such file exists --- so you must never `read()` it. It is `false` for an ordinary vertebra and for a group node.
+    - `synthesized` --- a `bool`: whether Rheo minted this page itself, via #link(<spine-auto-index>)[`[spine] auto_index`], rather than reading it from disk. When `true`, the node's `path` is notional --- no such file exists --- so you must never `read()` it. It is `false` for an ordinary vertebra and for a group node.
     You can use a `title` or `handle` to derive the link to a vertebra. Walk `children` to build nested navigation.
   ],
 
@@ -113,7 +113,7 @@ The are a few important nuances to the `metadata-of` function that you should ke
 
 == Example: building a blog feed
 
-// In addition to `metadata-of`, you can also use `rheo-metadata-all()` in scope directly inside a #link(<marrow>)[`.marrow.typ`] for the relatively common case of wanting every vertebra's metadata at once to build an index, a search page, or a feed.
+In addition to `metadata-of`, you can also use `rheo-metadata-all()` in scope directly inside a #link(<marrow>)[`.marrow.typ`] for the relatively common case of wanting every vertebra's metadata at once to build an index, a search page, or a feed.
 You can build an index of all pages in your project by mapping `spine-flat` through `metadata-of`.
 Note that we need the `#context` keyword because we are using the `metadata-of` function:
 
