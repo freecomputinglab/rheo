@@ -1,6 +1,6 @@
 # Builds the two Linux binaries and publishes them to releases.ohrg.org.
 # The mode (see .tangled/scripts/release-mode.sh) decides what runs:
-#   publish  push to main with a version that is not on the release site yet
+#   publish  pushed tag vX.Y.Z whose version is not on the release site yet
 #   check    pull request with a newer version: build and zip, publish nothing
 #   build    manual run: the same
 #   skip     everything else: exits at once
@@ -12,7 +12,7 @@
 # on Debian and Fedora as well as NixOS.
 when:
   - event: [push]
-    branch: [main]
+    tag: ["v*"]
   - event: [pull_request]
     branch: [main]
   - event: [manual]

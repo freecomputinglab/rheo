@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Decides what a release workflow does, and prints one word on stdout:
 #
-#   publish  a push to main whose version is not published yet
+#   publish  a pushed tag vX.Y.Z whose version is not published yet
 #   check    a pull request whose version is newer than the latest release
 #   build    a manual run: build, publish nothing
-#   skip     anything else (every ordinary push to main after a release)
+#   skip     anything else (a tag already published, a push that is not a tag)
 #
 # Usage:
 #   release-mode.sh version                print the rheo version from Cargo.toml (no cargo needed)
@@ -79,10 +79,14 @@ main() {
       echo build
       ;;
     push)
-      if [ "${TANGLED_REF_TYPE:-}" != branch ] || [ "${TANGLED_REF_NAME:-}" != main ]; then
-        echo "push to ${TANGLED_REF_TYPE:-?} ${TANGLED_REF_NAME:-?}, not main: skip" >&2
+      if [ "${TANGLED_REF_TYPE:-}" != tag ]; then
+        echo "push to ${TANGLED_REF_TYPE:-?} ${TANGLED_REF_NAME:-?}, not a tag: skip" >&2
         echo skip
         return
+      fi
+      if [ "${TANGLED_REF_NAME:-}" != "v$v" ]; then
+        echo "tag ${TANGLED_REF_NAME:-} does not match Cargo.toml version $v" >&2
+        exit 1
       fi
       local missing=0 t
       case "$kind" in

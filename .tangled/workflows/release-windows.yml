@@ -4,7 +4,7 @@
 # the MSVC CRT and Windows SDK itself. clang and lld stand in for MSVC's tools.
 when:
   - event: [push]
-    branch: [main]
+    tag: ["v*"]
   - event: [pull_request]
     branch: [main]
   - event: [manual]

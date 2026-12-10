@@ -2,15 +2,15 @@
 
 We aim to cut a release roughly every two weeks, whenever there are meaningful new features or fixes to ship.
 
-A release is a version bump that lands on `main`. The Tangled spindle workflows read the version in `Cargo.toml`
+A release is a tag `vX.Y.Z` pushed after a version bump lands on `main`. The Tangled spindle workflows read the version in `Cargo.toml`
 and decide what to do (`.tangled/scripts/release-mode.sh`):
 
 | Event | Condition | Mode | Effect |
 |---|---|---|---|
 | pull request into `main` | `vX.Y.Z` is newer than `latest.txt` on the release site | `check` | builds everything, `cargo publish --workspace --dry-run`, publishes nothing |
-| push to `main` | the zips or the crate version are not published yet | `publish` | builds and publishes |
+| push of tag `vX.Y.Z` | the tag matches `Cargo.toml` and the zips or the crate version are not published yet (a mismatched tag fails) | `publish` | builds and publishes |
 | manual run | any | `build` | builds and zips, publishes nothing |
-| anything else | including every ordinary push to `main` after a release | `skip` | exits at once |
+| anything else | including a push of an already published tag | `skip` | exits at once |
 
 ## Steps to cut a release
 
@@ -25,19 +25,17 @@ and decide what to do (`.tangled/scripts/release-mode.sh`):
 
    The two Apple targets are not built yet: there is no macOS builder on the spindle.
 
-3. **Merge the PR** once the checks are green and the changes are reviewed.
+3. **Merge the PR** once the checks are green and the changes are reviewed. Nothing publishes on merge.
 
-4. **Watch the release pipelines** on the Tangled Pipelines tab. On the merge they:
+4. **Push the annotated tag** `vX.Y.Z` on the merge commit, its message the changelog section, to the Tangled
+   remote. This is done by hand. The push runs the three workflows in `publish` mode, which:
    - publish `rheo-core`, `rheo-html`, `rheo-pdf`, `rheo-epub` and `rheo` to crates.io, skipping a crate whose
      version is already there, so a re-run after a partial failure finishes the job;
    - upload each `rheo-<target>.zip` to `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/vX.Y.Z/`, keep the three
      newest versions, and write the newest tag to `.../rheo/latest.txt`.
 
-   The hosted spindle stops a workflow at about 15 minutes. If a build times out, its cache is still saved:
-   re-run it (a manual run builds only; push another commit to `main`, or re-run the push pipeline, to publish).
-
-5. **Push the annotated tag** `vX.Y.Z`, whose message is the changelog section, to the Tangled remote. This is
-   done by hand; a spindle cannot push to Tangled, and nothing depends on the tag.
+   Watch them on the Tangled Pipelines tab. The hosted spindle stops a workflow at about 15 minutes. If a build
+   times out, its cache is still saved: re-run that tag's pipeline to retry. A manual run only builds.
 
 ## After the release
 

@@ -1,13 +1,13 @@
-# Publishes the workspace crates to crates.io when a version bump lands on main.
+# Publishes the workspace crates to crates.io when a tag vX.Y.Z is pushed.
 # Modes (see .tangled/scripts/release-mode.sh):
-#   publish  push to main and crates.io lacks the version
+#   publish  pushed tag vX.Y.Z and crates.io lacks the version
 #   check    pull request with a newer version: `cargo publish --dry-run`
 #   build    manual run: the same dry run, publishes nothing
 #   skip     everything else: exits at once
 # Plain cargo, no `nix develop` (see ci.yml).
 when:
   - event: [push]
-    branch: [main]
+    tag: ["v*"]
   - event: [pull_request]
     branch: [main]
   - event: [manual]
