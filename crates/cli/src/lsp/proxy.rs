@@ -601,7 +601,9 @@ impl EditorSession {
         let project = self.project.as_deref()?;
         if message.get("method").and_then(Value::as_str) == Some("initialize") {
             self.initialize_id = message.get("id").map(Value::to_string);
-            return Some(Self::utf16_initialize(message));
+            let mut message = Self::utf16_initialize(message);
+            Self::add_package_path(&mut message, &project.package_path());
+            return Some(message);
         }
         let uri = Self::document_uri(message);
         if let (Some(id), Some(_), Some(uri)) = (message.get("id"), message.get("method"), uri) {
@@ -771,6 +773,35 @@ impl EditorSession {
         };
         let moved = semantic_tokens::to_author(&tokens, |l| page.synth_line_to_author(l));
         *data = json!(moved);
+    }
+
+    /// Hands tinymist the project's package path as `--package-path`, so
+    /// its imports resolve through the project's `[packages]` tables as a
+    /// build's do; [`ChildInput::rewrite_initialize`] then extends the same
+    /// `typstExtraArgs`. An editor's own `--package-path` is replaced.
+    fn add_package_path(message: &mut Value, dir: &Path) {
+        let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let options = params.entry("initializationOptions").or_insert(Value::Null);
+        if !options.is_object() {
+            *options = json!({});
+        }
+        let Some(options) = options.as_object_mut() else {
+            return;
+        };
+        let ours = [json!("--package-path"), json!(dir.to_string_lossy())];
+        match options.get_mut("typstExtraArgs") {
+            Some(Value::Array(theirs)) => {
+                if let Some(at) = theirs.iter().position(|a| a == "--package-path") {
+                    theirs.drain(at..(at + 2).min(theirs.len()));
+                }
+                theirs.extend(ours);
+            }
+            _ => {
+                options.insert("typstExtraArgs".into(), Value::Array(ours.into()));
+            }
+        }
     }
 
     fn utf16_initialize(message: &Value) -> Value {

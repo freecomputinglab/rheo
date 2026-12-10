@@ -36,6 +36,11 @@ pub(crate) trait PackageSource: Send + Sync {
     fn obtain(&self, spec: &PackageSpec) -> PackageResult<FsRoot>;
     fn kind(&self) -> SourceKind;
 
+    /// The directory holding this source's `<name>/<version>/` trees for
+    /// `namespace`, fetching it first where it must be (a repository
+    /// checkout). `None` when the source has nowhere to keep one.
+    fn package_root(&self, namespace: &str) -> PackageResult<Option<PathBuf>>;
+
     /// Delete any cached checkouts backing this source. Only a repository ref
     /// has one to prune.
     fn prune(&self) -> std::io::Result<usize> {
@@ -216,6 +221,78 @@ impl PackageResolver {
         })
     }
 
+    /// Lays out `dir` as a Typst package path that resolves the way this
+    /// resolver does, for a compiler that knows only Typst's own package
+    /// directories — the language server's tinymist child, handed `dir` as
+    /// `--package-path`.
+    ///
+    /// Typst looks a package up in its package path first, then in its
+    /// download cache, so `dir` takes the place of `local` (the user's
+    /// `XDG_DATA_HOME/typst/packages`) and carries both what `local` held and
+    /// every `[packages.<ns>]` table, which wins over it as it does here:
+    /// - a configured namespace is a symlink to its source's
+    ///   `<name>/<version>` tree (a repository checkout at the ref's current
+    ///   sha, a directory on disk, a releases cache);
+    /// - a namespace configured for some `packages` only is a directory of
+    ///   per-name symlinks, those names to the source and the rest to `local`;
+    /// - every other namespace in `local` is a symlink to it.
+    ///
+    /// Anything already in `dir` is replaced. A configured source that cannot
+    /// be fetched is skipped with a warning, as a compile would fail on it
+    /// anyway and report why.
+    pub fn link_package_path(&self, dir: &Path, local: Option<&Path>) -> std::io::Result<()> {
+        if dir.symlink_metadata().is_ok() {
+            std::fs::remove_dir_all(dir)?;
+        }
+        std::fs::create_dir_all(dir)?;
+
+        let local_entries = |sub: &Path| -> Vec<(String, PathBuf)> {
+            let Some(local) = local else {
+                return Vec::new();
+            };
+            let Ok(entries) = std::fs::read_dir(local.join(sub)) else {
+                return Vec::new();
+            };
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.path().is_dir())
+                .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+                .collect()
+        };
+
+        for (namespace, source) in &self.configured {
+            let root = match source.backend.package_root(namespace) {
+                Ok(Some(root)) => root,
+                Ok(None) => continue,
+                Err(err) => {
+                    tracing::warn!(namespace, %err, "could not link a configured namespace into the package path");
+                    continue;
+                }
+            };
+            let link = dir.join(namespace);
+            match &source.only {
+                None => symlink_dir(&root, &link)?,
+                Some(names) => {
+                    std::fs::create_dir_all(&link)?;
+                    for name in names {
+                        symlink_dir(&root.join(name), &link.join(name))?;
+                    }
+                    for (name, path) in local_entries(Path::new(namespace)) {
+                        if !names.contains(&name) {
+                            symlink_dir(&path, &link.join(name))?;
+                        }
+                    }
+                }
+            }
+        }
+        for (namespace, path) in local_entries(Path::new("")) {
+            if !self.configured.contains_key(&namespace) {
+                symlink_dir(&path, &dir.join(namespace))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether rheo knows how to fetch this `(namespace, name)` pair ahead of
     /// the asset scan.
     ///
@@ -226,6 +303,18 @@ impl PackageResolver {
     pub fn is_prewarmable(&self, namespace: &str, name: &str) -> bool {
         self.is_configured(namespace, name) || matches!(namespace, "preview" | "rheo")
     }
+}
+
+/// A symlink at `link` to the directory `target`.
+#[cfg(unix)]
+fn symlink_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// A symlink at `link` to the directory `target`.
+#[cfg(windows)]
+fn symlink_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
 }
 
 fn downloader() -> SystemDownloader {
@@ -355,12 +444,75 @@ impl PackageSource for RheoPackages {
     fn kind(&self) -> SourceKind {
         SourceKind::Releases
     }
+
+    /// The releases cache for `namespace`. It holds only the versions some
+    /// build has already downloaded, which pre-warming does for every import.
+    fn package_root(&self, namespace: &str) -> PackageResult<Option<PathBuf>> {
+        Ok(self
+            .cache
+            .as_ref()
+            .map(|cache| cache.path().join(namespace)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{NamespaceSource, RheoConfig, RheoConfigRaw};
+    use crate::config::{NamespaceSource, PathSource, RheoConfig, RheoConfigRaw};
+
+    /// `<root>/<rel>/typst.toml`, a package directory as Typst lays one out.
+    fn package_at(root: &Path, rel: &str) {
+        let dir = root.join(rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("typst.toml"), "[package]\n").unwrap();
+    }
+
+    /// The package path serves a configured namespace from its source over
+    /// the user's local packages, keeps the local names a `packages` list
+    /// leaves out, and carries every other local namespace through.
+    #[test]
+    fn package_path_resolves_configured_namespaces_over_local_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (source, local) = (tmp.path().join("source"), tmp.path().join("local"));
+        package_at(&source, "pkg/0.1.1");
+        package_at(&source, "only/0.2.0");
+        package_at(&local, "whole/pkg/0.1.0");
+        package_at(&local, "part/only/0.1.0");
+        package_at(&local, "part/other/0.1.0");
+        package_at(&local, "plain/thing/1.0.0");
+        let path = |root: &Path| {
+            NamespaceSource::Path(PathSource {
+                root: root.to_path_buf(),
+                subdir: String::new(),
+            })
+        };
+        let resolver = PackageResolver::new(&HashMap::from([
+            (
+                "whole".to_string(),
+                NamespaceEntry::new(path(&source), None),
+            ),
+            (
+                "part".to_string(),
+                NamespaceEntry::new(path(&source), Some(vec!["only".to_string()])),
+            ),
+        ]));
+
+        let dir = tmp.path().join("packages");
+        // Stale contents from an earlier session are replaced.
+        package_at(&dir, "stale/x/0.0.1");
+        resolver.link_package_path(&dir, Some(&local)).unwrap();
+
+        assert!(dir.join("whole/pkg/0.1.1/typst.toml").exists());
+        assert!(
+            !dir.join("whole/pkg/0.1.0").exists(),
+            "a configured namespace must not fall through to local"
+        );
+        assert!(dir.join("part/only/0.2.0/typst.toml").exists());
+        assert!(!dir.join("part/only/0.1.0").exists());
+        assert!(dir.join("part/other/0.1.0/typst.toml").exists());
+        assert!(dir.join("plain/thing/1.0.0/typst.toml").exists());
+        assert!(!dir.join("stale").exists());
+    }
 
     fn parse_source(releases: &str) -> NamespaceSource {
         let toml = format!(

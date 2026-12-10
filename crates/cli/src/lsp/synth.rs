@@ -74,7 +74,32 @@ impl RheoProject {
             session,
         };
         project.write_support_files()?;
+        project.write_package_path();
         Ok(project)
+    }
+
+    /// The Typst package path tinymist is handed, so it resolves every
+    /// package the way this project's builds do; see
+    /// [`Self::write_package_path`]. A fixed place, so a project reloaded
+    /// under a running tinymist rewrites the directory it already reads.
+    pub fn package_path(&self) -> PathBuf {
+        self.root.join(LSP_SUPPORT_DIR).join("packages")
+    }
+
+    /// Lays out [`Self::package_path`] from the project's `[packages]`
+    /// tables and the user's local Typst packages. Without it tinymist sees
+    /// only Typst's own package directories, so every import of a
+    /// repository-, path- or releases-backed namespace fails in it while a
+    /// build of the same project succeeds. A failure only warns: tinymist
+    /// then falls back to those directories, as it always did.
+    fn write_package_path(&self) {
+        let dir = self.package_path();
+        match self.session.link_package_path(&dir) {
+            Ok(()) => debug!(dir = %dir.display(), "linked the package path for tinymist"),
+            Err(err) => {
+                warn!(dir = %dir.display(), %err, "could not link the package path for tinymist")
+            }
+        }
     }
 
     /// Each vertebra's path and emitted handle, owned for another thread.

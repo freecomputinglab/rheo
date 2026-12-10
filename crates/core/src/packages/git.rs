@@ -254,6 +254,13 @@ impl PackageSource for GitPackages {
     fn prune(&self) -> std::io::Result<usize> {
         self.prune()
     }
+
+    /// The checkout at the ref's current sha — the same one `obtain` reads
+    /// from, since the sha is memoised — joined with `subdir`.
+    fn package_root(&self, _namespace: &str) -> PackageResult<Option<PathBuf>> {
+        let sha = self.resolve_sha()?;
+        Ok(Some(self.checkout(&sha)?.join(&self.source.subdir)))
+    }
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use ecow::eco_format;
 use tracing::info;
 use typst_kit::files::FsRoot;
@@ -56,6 +58,10 @@ impl PackageSource for PathPackages {
 
     fn kind(&self) -> SourceKind {
         SourceKind::Path
+    }
+
+    fn package_root(&self, _namespace: &str) -> PackageResult<Option<PathBuf>> {
+        Ok(Some(self.source.root.join(&self.source.subdir)))
     }
 }
 

@@ -532,6 +532,15 @@ impl LspSession {
             .map(|v| (v.rel_path.as_str(), v.emit_handle.then_some(&v.handle)))
     }
 
+    /// Lays out `dir` as a Typst package path resolving every package the way
+    /// this session's builds do, for a compiler that sees only Typst's own
+    /// package directories; see
+    /// [`PackageResolver::link_package_path`](crate::packages::PackageResolver::link_package_path).
+    pub fn link_package_path(&self, dir: &Path) -> std::io::Result<()> {
+        let local = dirs::data_dir().map(|d| d.join("typst/packages"));
+        self.resolver.link_package_path(dir, local.as_deref())
+    }
+
     /// Every file the language server writes for its own compiler: rheo's
     /// template modules under [`LSP_SUPPORT_DIR`], each as a project-relative
     /// path and its inline-mode text.

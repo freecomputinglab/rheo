@@ -27,8 +27,15 @@ struct Client {
 
 impl Client {
     fn spawn(root: &Path) -> Self {
+        Self::spawn_with_env(root, &[])
+    }
+
+    /// As [`Self::spawn`], with `env` set for `rheo` and the `tinymist` it
+    /// spawns.
+    fn spawn_with_env(root: &Path, env: &[(&str, &Path)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_rheo"))
             .arg("lsp")
+            .envs(env.iter().copied())
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -329,6 +336,112 @@ fn session() {
     assert!(
         version_errors.is_empty(),
         "rheo-version input missing in tinymist: {version_errors:?}"
+    );
+
+    let status = client.shutdown();
+    assert!(status.success(), "rheo exited with {status}");
+}
+
+/// Runs git in `dir` for a fixture repository, failing the test loudly.
+fn git_in(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=rheo", "-c", "user.email=rheo@example.org"])
+        .args(args)
+        .output()
+        .expect("git should be on PATH");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+/// tinymist resolves a package from a repository-backed `[packages.<ns>]`
+/// table the way a build does, rather than looking for it in Typst's own
+/// package directories and reporting it not found.
+#[test]
+fn tinymist_resolves_a_repo_backed_package() {
+    if Command::new("tinymist").arg("--version").output().is_err() {
+        eprintln!("skipping: `tinymist` is not on PATH");
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // Both Typst package directories and rheo's checkout cache live here, so
+    // nothing the user has installed or cached can stand in for the repo.
+    let cache = tmp.path().join("cache");
+    let data = tmp.path().join("data");
+
+    let repo = tmp.path().join("repo");
+    for version in ["0.1.0", "0.1.1"] {
+        let pkg = repo.join("pkg").join(version);
+        std::fs::create_dir_all(&pkg).expect("create package");
+        std::fs::write(
+            pkg.join("typst.toml"),
+            format!(
+                "[package]\nname = \"pkg\"\nversion = \"{version}\"\nentrypoint = \"lib.typ\"\n"
+            ),
+        )
+        .expect("write manifest");
+        std::fs::write(
+            pkg.join("lib.typ"),
+            format!("#let marker = \"loaded {version}\"\n"),
+        )
+        .expect("write lib");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=dev", "."]);
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "packages"]);
+
+    let root = tmp.path().join("project");
+    std::fs::create_dir_all(root.join("content")).expect("create content");
+    std::fs::write(
+        root.join("rheo.toml"),
+        format!(
+            "version = \"{}\"\n\n[packages.fx]\nrepo = \"{}\"\nbranch = \"dev\"\n",
+            env!("CARGO_PKG_VERSION"),
+            repo.display(),
+        ),
+    )
+    .expect("write rheo.toml");
+    let file = root.join("content/a.typ");
+    // A failing assertion on the page that quotes the package's value, so a
+    // package tinymist read leaves an error on the page proving which version.
+    let text = "#import \"@fx/pkg:0.1.1\": marker\n= A\n#assert.eq(marker, \"unread\")\n";
+    std::fs::write(&file, text).expect("write page");
+    let uri = file_uri(&file);
+
+    let mut client = Client::spawn_with_env(
+        &root,
+        &[("XDG_CACHE_HOME", &cache), ("XDG_DATA_HOME", &data)],
+    );
+    client.request(
+        "initialize",
+        json!({"processId": null, "rootUri": file_uri(&root), "capabilities": {}}),
+    );
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "typst", "version": 1, "text": text}}),
+    );
+
+    // tinymist's own diagnostics, not rheo's check (which resolves the
+    // package through its own resolver either way).
+    let tinymist = |ds: &[Value]| -> Vec<String> {
+        ds.iter()
+            .filter(|d| d["source"] == "typst")
+            .filter_map(|d| d["message"].as_str().map(str::to_string))
+            .collect()
+    };
+    client.await_diagnostics(&uri, |ds| {
+        tinymist(ds)
+            .iter()
+            .any(|m| m.contains("loaded 0.1.1") || m.contains("package not found"))
+    });
+    let messages = tinymist(&client.diagnostics_for(&uri));
+    assert!(
+        messages.iter().any(|m| m.contains("loaded 0.1.1")),
+        "tinymist did not read @fx/pkg:0.1.1 from the repository: {messages:?}"
     );
 
     let status = client.shutdown();
