@@ -17,6 +17,7 @@
             just
             nodejs
             pnpm
+            python3
             typst
           ];
           # package.json pins `packageManager: pnpm@10.21.0`; without this pnpm
