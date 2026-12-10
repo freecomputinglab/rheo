@@ -7,7 +7,8 @@ priority: 3
 labels:
 - tangled-migration-packages-check-no-flake
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:52+01:00
 ---
 Touches: .tangled/workflows/packages-check.yml
 

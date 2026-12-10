@@ -19,27 +19,34 @@ engine: microvm
 image: nixos
 
 # microvm takes a flat list, looked up in the image's nixpkgs. curl, xz and unzip are for the pinned
-# Typst and rheo downloads below; chromium is for contents-panel's runtime checks.
+# Typst and rheo downloads below; chromium is for contents-panel's runtime checks; just, nodejs, pnpm,
+# python3 and typst mirror packages/flake.nix's devShell.
 dependencies:
   - chromium
   - curl
   - xz
   - unzip
+  - just
+  - nodejs
+  - pnpm
+  - python3
+  - typst
+
+environment:
+  npm_config_manage_package_manager_versions: "false"
 
 steps:
   # Pinned to the version this repo is developed against, and the one
   # every manifest here declares as its `compiler` floor (0.15.0). Installed
   # from the release tarball: one pinned URL is easier to audit than a
-  # moving package set. Later steps put it on PATH ahead of the devShell.
+  # moving package set. Later steps put it on PATH ahead of the workflow's dependencies.
   - name: Install Typst 0.15.1
     command: |
       cd packages
-      nix develop --command bash -c '
       set -euo pipefail
       curl -fsSL -o typst.tar.xz \
         https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
       tar -xJf typst.tar.xz
-      '
 
   # Pinned to the HIGHEST `[tool.rheo] min_version` any manifest here
   # declares, which is also the latest rheo release: `rehydrate` 0.1.0
@@ -55,7 +62,6 @@ steps:
   - name: Install rheo 0.6.4 (the highest declared min_version)
     command: |
       cd packages
-      nix develop --command bash -c '
       set -euo pipefail
       # Digest of the v0.6.4 rheo-x86_64-unknown-linux-gnu.zip asset, published
       # 2026-09-19. Read back with:
@@ -79,13 +85,12 @@ steps:
         --set-rpath "$glibc/lib:$ssl/lib:$gcc/lib" \
         rheo-bin/rheo
       rheo-bin/rheo --version   # must print: rheo 0.6.4
-      '
 
   # First, because it is the cheapest failure in the repo and the one that
   # silently ships a broken release: a version directory cut by copying and
   # bumping only the manifest leaves `.marrow.typ` importing its predecessor.
   - name: Package specs agree with their manifests
-    command: cd packages && nix develop --command just check-versions
+    command: cd packages && just check-versions
 
   # `@rheo` IS A CUSTOM NAMESPACE, NOT A TYPST-UNIVERSE ONE, so there is no
   # registry to download it from: it resolves only where the package cache
@@ -102,7 +107,6 @@ steps:
   - name: Resolve the @rheo namespace from this checkout
     command: |
       cd packages
-      nix develop --command bash -c '
       set -euo pipefail
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       cache="${XDG_CACHE_HOME:-$HOME/.cache}/typst/packages"
@@ -110,17 +114,14 @@ steps:
       ln -s "$PWD" "$cache/rheo"
       # Fail HERE with something legible rather than inside a typst error later.
       test -f "$cache/rheo/$(latest feeds)/typst.toml"
-      '
 
   - name: feeds unit fixture, demo assertions and verify matrix
     command: |
       cd packages
-      nix develop --command bash -c '
       set -euo pipefail
       export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       cd "$(latest feeds)" && just test && just check && just verify
-      '
 
   # @rheo/sidebar's rheo demo. The nav and the active page are DERIVED from the
   # spine and the per-page handle, the demo's template passes neither, and a
@@ -132,12 +133,10 @@ steps:
   - name: sidebar builds and its rheo demo asserts
     command: |
       cd packages
-      nix develop --command bash -c '
       set -euo pipefail
       export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       cd "$(latest sidebar)" && just check
-      '
 
   # contents-panel's demo runtime checks drive headless Chromium by name:
   # `check.sh` runs them only if `command -v chromium` succeeds, and FAILS
@@ -152,9 +151,7 @@ steps:
   - name: contents-panel builds and its rheo demo asserts
     command: |
       cd packages
-      nix develop --command bash -c '
       set -euo pipefail
       export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       cd "$(latest contents-panel)" && just check
-      '
