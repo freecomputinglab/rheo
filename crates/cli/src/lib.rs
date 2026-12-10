@@ -45,6 +45,7 @@ mod arg {
     #[cfg(feature = "timings")]
     pub const ITERATIONS: &str = "iterations";
     pub const OPEN: &str = "open";
+    pub const LSP: &str = "lsp";
     pub const EVENTS: &str = "events";
     pub const TRIGGER: &str = "trigger";
     pub const PACKAGES: &str = "packages";
@@ -295,6 +296,12 @@ fn build_watch_command(plugins: &[Box<dyn FormatPlugin>]) -> Command {
             .long(arg::OPEN)
             .action(ArgAction::SetTrue)
             .help("Open output in appropriate viewer (HTML opens in browser with live reload)"),
+    )
+    .arg(
+        Arg::new(arg::LSP)
+            .long(arg::LSP)
+            .action(ArgAction::SetTrue)
+            .help("Also write check results for a running rheo lsp to follow"),
     )
     .arg(
         Arg::new(arg::EVENTS)
@@ -879,6 +886,7 @@ fn write_check_results(build: &Build, session: &mut rheo_core::CheckSession) {
 fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()> {
     let args = BuildArgs::from_matches(sub, &plugins)?;
     let open = sub.get_flag(arg::OPEN);
+    let lsp = sub.get_flag(arg::LSP);
     let stdin_trigger = sub.get_one::<String>(arg::TRIGGER).map(String::as_str) == Some("stdin");
     let mut events = EventSink::open(sub.get_one::<PathBuf>(arg::EVENTS).map(PathBuf::as_path))?;
 
@@ -909,8 +917,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
     }
     let mut initial_ms = initial_start.elapsed().as_millis();
 
-    let heartbeat = WatchHeartbeat::start(rheo_core::check_files::check_dir(build.project()));
-    let mut check_session = rheo_core::CheckSession::default();
+    let heartbeat =
+        lsp.then(|| WatchHeartbeat::start(rheo_core::check_files::check_dir(build.project())));
+    let mut check_session = lsp.then(rheo_core::CheckSession::default);
 
     // Open outputs if --open requested; resolve at most one server handle for
     // live reload (only the HTML plugin ever returns OpenHandle::Server).
@@ -945,7 +954,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
         initial_ms,
         initial_result,
     ));
-    write_check_results(&build, &mut check_session);
+    if let Some(session) = check_session.as_mut() {
+        write_check_results(&build, session);
+    }
 
     let build_dir_canonical = build
         .output_config()
@@ -1008,7 +1019,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     start.elapsed().as_millis(),
                     result,
                 ));
-                write_check_results(&build, &mut check_session);
+                if let Some(session) = check_session.as_mut() {
+                    write_check_results(&build, session);
+                }
             }
             WatchEvent::ConfigChanged => {
                 info!("config changed, reloading");
@@ -1023,8 +1036,12 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     Ok(new_build) => {
                         build = new_build;
                         reloaded = true;
-                        heartbeat.retarget(rheo_core::check_files::check_dir(build.project()));
-                        check_session = rheo_core::CheckSession::default();
+                        if let Some(hb) = heartbeat.as_ref() {
+                            hb.retarget(rheo_core::check_files::check_dir(build.project()));
+                        }
+                        if lsp {
+                            check_session = Some(Default::default());
+                        }
                         refreshed = Some(build.watch_asset_spec());
                         let result = compile_and_report(&build).map(|_| ());
                         if result.is_ok()
@@ -1049,8 +1066,8 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                     start.elapsed().as_millis(),
                     result,
                 ));
-                if reloaded {
-                    write_check_results(&build, &mut check_session);
+                if reloaded && let Some(session) = check_session.as_mut() {
+                    write_check_results(&build, session);
                 }
             }
         }
