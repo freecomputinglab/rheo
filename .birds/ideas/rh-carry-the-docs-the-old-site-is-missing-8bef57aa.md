@@ -29,19 +29,18 @@ instead. When the port has landed, write each item below into the book's twigs.
 
 ## Items
 
-1. Package namespaces page and `packages.typ` wording: see the bird "Document package namespaces"
-   (status pending the operator's call on its banked flight; if it landed, it is already on the old site
-   and the port carries it).
-2. Marrow table, positions and metadata helpers: likewise "Document the marrow table, positions and
-   metadata helpers".
-3. Fix the migrate page: rheo-target example and 0.6.3 marrow row (full text below).
-4. Document project sys.inputs (full text below).
-5. Add a CLI reference page (full text below).
-6. Document dev-server morph and js_rehydrate (full text below).
-7. Everything in `changelog.md` under `# Unreleased` that ships in 0.7.0 and later (ligaments,
+1. (Landed on the old site, 2026-12-10: the port carries them.) Package namespaces page and `packages.typ`
+   wording; the marrow `[marrow]` table, positions and metadata helpers. One leftover: the commented-out line
+   in `site/pages/marrow.typ` beginning ``A `#show` rule written inside marrow only affects content
+   declared *after* it`` is stale since prologues exist; drop it in the port.
+2. Fix the migrate page: rheo-target example and 0.6.3 marrow row (full text below).
+3. Document project sys.inputs (full text below).
+4. Add a CLI reference page (full text below).
+5. Document dev-server morph and js_rehydrate (full text below).
+6. Everything in `changelog.md` under `# Unreleased` that ships in 0.7.0 and later (ligaments,
    `[watch]`, `rheo-spine`, `image_assets`, `--timings`, `--iterations`, `--events`, `--trigger`, a
    `packages = [...]` list inside `[packages.<ns>]`, `rheo lsp`, ...). Re-read the section when flying.
-8. Install and source links pointing at Tangled and releases.ohrg.org, if the bird
+7. Install and source links pointing at Tangled and releases.ohrg.org, if the bird
    "rheo.ohrg.org: Tangled links and download" did not land on the old site.
 
 ## Absorbed birds (verbatim)
