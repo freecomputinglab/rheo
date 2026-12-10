@@ -7,7 +7,8 @@ priority: 3
 labels:
 - tangled-migration-xwin-0-23-1
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:47+01:00
 ---
 Touches: .tangled/workflows/release-windows.yml
 
