@@ -15,6 +15,11 @@ workspace = true
 name = "rheo"
 path = "src/main.rs"
 
+[package.metadata.binstall]
+pkg-url = "https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v{ version }/{ name }-{ target }.zip"
+pkg-fmt = "zip"
+bin-dir = "{ bin }{ binary-ext }"
+
 [features]
 default = ["timings"]
 # Typst's compile instrumentation and the flags that read it. Every internal

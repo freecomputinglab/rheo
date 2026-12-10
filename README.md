@@ -37,7 +37,7 @@ flags, and `rheo.toml` configuration.
 ### Using cargo binstall (recommended)
 
 [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) downloads a
-prebuilt binary from GitHub Releases — no compiling from source:
+prebuilt binary from rheo's releases (releases.ohrg.org) — no compiling from source:
 
 ```bash
 cargo binstall rheo
@@ -52,7 +52,7 @@ Rheo requires Rust and Cargo (install from [rustup.rs](https://rustup.rs/)):
 cargo install --locked rheo
 
 # Or build from source
-git clone https://github.com/freecomputinglab/rheo
+git clone https://tangled.org/fcl.ohrg.org/rheo
 cd rheo
 cargo install --path crates/cli
 ```

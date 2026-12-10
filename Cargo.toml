@@ -9,7 +9,7 @@ rust-version = "1.88"
 authors = ["Lachlan Kermode <lachie@ohrg.org>"]
 description = "A typesetting and static site engine based on Typst"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/freecomputinglab/rheo"
+repository = "https://tangled.org/fcl.ohrg.org/rheo"
 readme = "README.md"
 
 [workspace.metadata.crane]
