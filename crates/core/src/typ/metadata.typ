@@ -9,8 +9,13 @@
 
 #import "/typ/rheo.typ": rheo-ligament-get
 
+// The same two lines as typ/rheo.typ's, repeated since this is a module of its
+// own; rheo rewrites them alike for the language server.
+#let _rheo-ctx = sys.inputs.at("rheo-context", default: (:))
+#let _rheo-spine(key) = { let s = sys.inputs.at("rheo-spine", default: none); if s == none { none } else { s.get(key) } }
+
 // A vertebra's title, harvested Rust-side from the compiled bundle's own
-// resolved DocumentInfo and fed back in as sys.inputs.rheo-context's
+// resolved DocumentInfo and fed back in as `_rheo-ctx`'s
 // title-overrides array (VirtualSpine::global_context) -- present only on the
 // gated second compile pass (Build::compile_bundle_once), empty on the
 // ordinary single pass. An array of (handle, title) dicts rather than a dict
@@ -20,7 +25,7 @@
 // rheo-context, or rheo-context, entirely. Returns none when `handle` has no
 // override.
 #let rheo-title-override(handle) = {
-  let overrides = sys.inputs.at("rheo-context", default: (:)).at("title-overrides", default: ())
+  let overrides = _rheo-ctx.at("title-overrides", default: ())
   let found = overrides.filter(o => o.handle == handle)
   if found.len() > 0 { found.first().title } else { none }
 }
@@ -88,7 +93,7 @@
 // has no need to enumerate every vertebra's metadata.
 // A page calling this should also place `#rheo-ligament-bind("rheo-meta:*")`
 // (a prefix bind), so any handle's metadata change recompiles it.
-#let rheo-metadata-all() = sys.inputs.rheo-spine.get("spine-flat").map(e => (handle: e.handle, path: e.path, ..rheo-metadata-impl(e.handle)))
+#let rheo-metadata-all() = _rheo-spine("spine-flat").map(e => (handle: e.handle, path: e.path, ..rheo-metadata-impl(e.handle)))
 
 // Live title lookup for a cross-vertebra handle anchor. rheo-metadata-impl
 // already drops a `none` title and already lets an override win, so the

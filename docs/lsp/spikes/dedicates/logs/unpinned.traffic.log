@@ -1,0 +1,6 @@
+2026-12-09T12:34:51.710 SEND initialize {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": 2449119, "rootUri": "file://<flight>/docs/lsp/spikes/dedicates/fixture", "initializationOptions": {}, "capabilities": {"textDocument": {"publishDiagnostics": {"relatedInformation": true}}, "workspace": {"executeCommand": {"dynamicRegistration": false}}}, "workspaceFolders": [{"uri": "file://<flight>/docs/lsp/spikes/dedicates/fixture", "name": "dedicates"}]}}
+2026-12-09T12:34:51.730 SEND initialized {"jsonrpc": "2.0", "method": "initialized", "params": {}}
+2026-12-09T12:34:51.730 SEND textDocument/didOpen {"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file://<flight>/docs/lsp/spikes/dedicates/fixture/ch-a.typ", "languageId": "typst", "version": 1, "text": "#set heading(numbering: \"1.\")\n= Chapter A <ch-a-sec>\nSee @ch-b-sec.\n"}}}
+2026-12-09T12:34:53.231 SEND textDocument/definition {"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://<flight>/docs/lsp/spikes/dedicates/fixture/ch-a.typ"}, "position": {"line": 2, "character": 6}}}
+2026-12-09T12:34:55.256 SEND shutdown {"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null}
+2026-12-09T12:34:55.277 SEND exit {"jsonrpc": "2.0", "method": "exit", "params": null}

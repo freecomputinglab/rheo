@@ -32,6 +32,11 @@ pub const RESERVED_LIGAMENTS_INPUT_KEY: &str = "rheo-ligaments";
 /// Rejected the same way, and for the same reason, as [`RESERVED_INPUT_KEY`].
 pub const RESERVED_SPINE_INPUT_KEY: &str = "rheo-spine";
 
+/// The `sys.inputs` key carrying rheo's version string, seeded in every world
+/// (including `rheo lsp`'s) as the way to detect a rheo build. Rejected the same
+/// way, and for the same reason, as [`RESERVED_INPUT_KEY`].
+pub const RESERVED_VERSION_INPUT_KEY: &str = "rheo-version";
+
 /// A `bool` config key whose absence means `DEFAULT` — one type for every
 /// "unset means this" toggle, in place of an `Option<bool>` field paired with
 /// its own `unwrap_or` accessor.
@@ -554,6 +559,13 @@ impl TryFrom<RheoConfigRaw> for RheoConfig {
             return Err(serde::de::Error::custom(format!(
                 "[inputs] may not set `{RESERVED_SPINE_INPUT_KEY}`: rheo owns that key, \
                  which carries the spine that every package reads. Choose another name, \
+                 e.g. a package-prefixed one like `rookery-exclude`.",
+            )));
+        }
+        if inputs.contains_key(RESERVED_VERSION_INPUT_KEY) {
+            return Err(serde::de::Error::custom(format!(
+                "[inputs] may not set `{RESERVED_VERSION_INPUT_KEY}`: rheo owns that key, \
+                 which every package reads to detect a rheo build. Choose another name, \
                  e.g. a package-prefixed one like `rookery-exclude`.",
             )));
         }
@@ -1588,6 +1600,22 @@ mod tests {
     }
 
     /// `rheo-spine` is reserved too, rejected the same way.
+    #[test]
+    fn test_inputs_rejects_reserved_version_key() {
+        let raw: RheoConfigRaw = toml::from_str(&versioned_toml(
+            r#"
+        [inputs]
+        rheo-version = "forged"
+    "#,
+        ))
+        .expect("raw parse should succeed");
+        let err = RheoConfig::try_from(raw).expect_err("the reserved key must fail");
+        assert!(
+            err.to_string().contains("rheo-version"),
+            "error should name the reserved key, got: {err}",
+        );
+    }
+
     #[test]
     fn test_inputs_rejects_reserved_spine_key() {
         let raw: RheoConfigRaw = toml::from_str(&versioned_toml(

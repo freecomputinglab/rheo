@@ -484,6 +484,22 @@ fn classify(
         return None;
     }
 
+    // `rheo lsp` writes and deletes support files under `<root>/.rheo/lsp/` when
+    // a project opens or closes. Nothing the build reads lives there, so a change
+    // must not trigger a full rebuild. Only that subdirectory is excluded.
+    let lsp_support = project.root.join(".rheo").join("lsp");
+    let lsp_support_canonical = lsp_support
+        .canonicalize()
+        .unwrap_or_else(|_| lsp_support.clone());
+    if path.starts_with(&lsp_support) || path.starts_with(&lsp_support_canonical) {
+        return None;
+    }
+    if let Ok(canonical_path) = path.canonicalize()
+        && canonical_path.starts_with(&lsp_support_canonical)
+    {
+        return None;
+    }
+
     // The config file is relevant in both modes (see `is_config_path`).
     if is_config_path(path, project) {
         return Some(Relevance::Config);
@@ -703,6 +719,35 @@ mod tests {
         let spec = WatchAssetSpec::new(vec![generated.clone()], vec![], vec![]);
 
         assert_eq!(classify(&generated, &project, &build_dir, &spec), None);
+    }
+
+    #[test]
+    fn test_lsp_support_files_are_excluded() {
+        let temp = TempDir::new().unwrap();
+        let project = dir_project(&temp);
+        let build_dir = project.root.join("build");
+
+        // Support files written by `rheo lsp`, both existing and already deleted.
+        let lsp_dir = project.root.join(".rheo").join("lsp").join("typ");
+        fs::create_dir_all(&lsp_dir).unwrap();
+        let metadata = lsp_dir.join("metadata.typ");
+        fs::write(&metadata, "#let x = 1").unwrap();
+        assert_eq!(
+            classify(&metadata, &project, &build_dir, &empty_spec()),
+            None
+        );
+        let deleted = lsp_dir.join("rheo.typ");
+        assert_eq!(
+            classify(&deleted, &project, &build_dir, &empty_spec()),
+            None
+        );
+
+        // A page under the content dir is still relevant.
+        let typ = project.root.join("intro.typ");
+        assert_eq!(
+            classify(&typ, &project, &build_dir, &empty_spec()),
+            Some(Relevance::Content)
+        );
     }
 
     /// A single-file project whose loaded config lives at `config_path`.

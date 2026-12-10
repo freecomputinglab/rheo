@@ -28,10 +28,14 @@ rheo is pre-1.0 (`0.6.1` at time of writing). Read stability against that:
 (`crates/core/src/synth/typst_source.rs`, `TypstStmt::ContextBinding`).
 The spread half is exactly `sys.inputs.rheo-context`, built once per build by
 `VirtualSpine::global_context` (`crates/core/src/reticulate/spine.rs`) minus
-`spine`/`spine-flat`, and detectable directly (no per-file call needed) via
-`"rheo-context" in sys.inputs`. `spine` and `spine-flat` live on
+`spine`/`spine-flat`. The way to detect a rheo build is
+`"rheo-version" in sys.inputs`, a top-level `str` (this build's
+`env!("CARGO_PKG_VERSION")`) that is always present, Stable, and also supplied by
+`rheo lsp`. `sys.inputs.rheo-context` is absent under `rheo lsp`, so a package
+reading data from it directly gets its default there (degraded output in the
+editor, not an error). `spine` and `spine-flat` live on
 `sys.inputs.rheo-spine` instead (see below); the per-file `rheo-context()`
-still carries both. rheo owns `rheo-context`, `rheo-spine` and
+still carries both. rheo owns `rheo-version`, `rheo-context`, `rheo-spine` and
 `rheo-ligaments`; a project may seed other keys alongside them — see
 "Project-supplied `sys.inputs`" below.
 
@@ -91,7 +95,7 @@ A reader taking `ctx: rheo-context()` needs no change.
 
 ## Project-supplied `sys.inputs`
 
-Besides `rheo-context`, a project may seed arbitrary keys onto `sys.inputs`, and a
+Besides the keys rheo owns (`rheo-version`, `rheo-context`, `rheo-spine`, `rheo-ligaments`), a project may seed arbitrary keys onto `sys.inputs`, and a
 package may read them. Typst has no environment access of any kind, so this is the
 only channel by which a build script can parameterise a compile.
 

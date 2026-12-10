@@ -1,0 +1,16 @@
+# Throwaway timing binary for docs/lsp/spikes/keystroke-latency.md. Not a
+# workspace member and not a benchmark harness: it reuses the CLI's own
+# `crates/cli/src/lsp/synth.rs` verbatim via `#[path]`, plus the public
+# `rheo_core::Build::synthesize_for_lsp`. Build with ./build.sh.
+[package]
+name = "keystroke-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rheo-core = { path = "../../../../../crates/core" }
+rheo-html = { path = "../../../../../crates/html" }
+typst = "0.15.0"

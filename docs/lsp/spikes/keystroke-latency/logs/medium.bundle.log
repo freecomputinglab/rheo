@@ -1,0 +1,24 @@
+=== medium-bundle started 2026-12-09T13:32:56.616867 main=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/medium/rheo_spine.typ edit=/tmp/claude-1000/-home-lox-code--fcl-rheo/b6fbacf7-b70d-4605-9dc0-b850913c42ad/scratchpad/medium/content/sec-05/page-051.typ overlays=223 ===
+first compile 275.6ms compileError; 0 errors
+idle compiles after first: 0
+key 00 status     23.2ms compileError diag 23.3ms errors=0
+key 01 status     22.4ms compileError diag 22.5ms errors=0
+key 02 status     21.0ms compileError diag 21.1ms errors=0
+key 03 status     22.3ms compileError diag 22.4ms errors=0
+key 04 status     22.9ms compileError diag 22.9ms errors=0
+key 05 status     21.0ms compileError diag 21.1ms errors=0
+key 06 status     22.7ms compileError diag 22.7ms errors=0
+key 07 status     21.7ms compileError diag 21.7ms errors=0
+key 08 status     21.6ms compileError diag 21.7ms errors=0
+key 09 status     22.0ms compileError diag 22.1ms errors=0
+key 10 status     42.8ms compileError diag 42.9ms errors=0
+key 11 status     20.9ms compileError diag 21.0ms errors=0
+key 12 status     22.2ms compileError diag 22.3ms errors=0
+key 13 status     21.6ms compileError diag 21.6ms errors=0
+key 14 status     22.0ms compileError diag 22.0ms errors=0
+key 15 status     21.6ms compileError diag 21.6ms errors=0
+key 16 status     21.3ms compileError diag 21.4ms errors=0
+key 17 status     22.5ms compileError diag 22.5ms errors=0
+key 18 status     21.5ms compileError diag 21.5ms errors=0
+key 19 status     22.4ms compileError diag 22.5ms errors=0
+{"label": "medium-bundle", "overlays": 223, "open_ms": 219.2, "first_compile_ms": 275.6, "first_status": "compileError", "first_errors": 0, "n": 20, "median_ms": 22.0, "worst_ms": 42.8, "best_ms": 20.9, "diag_n": 20, "diag_median_ms": 22.1, "statuses": ["compileError"], "idle_compiles": 0}

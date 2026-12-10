@@ -1,0 +1,102 @@
+
+===== scenario: pin-bundle =====
+[init] 29 commands; doStartPreview advertised: True
+[pin] pinMain bundle.typ -> null
+[11:34:45.474] [q1] definition(@ch-b-sec in ch-a.typ) -> ch-b.typ line 1
+[diag] 2 publishDiagnostics; last per file: {"ch-a.typ": []}
+[stderr] [2026-12-09T11:34:43Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/ch-a.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:43Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+[stderr] [2026-12-09T11:34:43Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/bundle.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:43Z INFO  tinymist::cmd] file pinned: Some("<fix>/bundle.typ")
+
+===== scenario: pin-page =====
+[init] 29 commands; doStartPreview advertised: True
+[pin] pinMain ch-a.typ -> null
+[11:34:49.382] [q1] definition(@ch-b-sec in ch-a.typ) -> null
+[diag] 2 publishDiagnostics; last per file: {"ch-a.typ": ["label `<ch-b-sec>` does not exist in the document"]}
+[stderr] [2026-12-09T11:34:47Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/ch-a.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:47Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+[stderr] [2026-12-09T11:34:47Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/ch-a.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:47Z INFO  tinymist::cmd] file pinned: Some("<fix>/ch-a.typ")
+
+===== scenario: unpinned =====
+[init] 29 commands; doStartPreview advertised: True
+[11:34:53.252] [q1] definition(@ch-b-sec in ch-a.typ) -> null
+[diag] 1 publishDiagnostics; last per file: {"ch-a.typ": ["label `<ch-b-sec>` does not exist in the document"]}
+[stderr] [2026-12-09T11:34:51Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/ch-a.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:51Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+
+===== scenario: lock-unpinned =====
+[cli] tinymist compile --save-lock bundle.typ -> exit 0
+[lock] [[document]] | id = "file:bundle.typ" | main = "file:bundle.typ" | [[route]] | id = "file:bundle.typ" | priority = 256 | [[task]] | id = "file:bundle.typ"
+[init] 29 commands; doStartPreview advertised: True
+[11:34:57.143] [q1] definition(@ch-b-sec in ch-a.typ) -> ch-b.typ line 1
+[diag] 0 publishDiagnostics; last per file: {}
+[stderr] [2026-12-09T11:34:55Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:34:55Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle.typ"), "<fix>/ch-b.typ": Id("file:bundle.typ")}
+[stderr] [2026-12-09T11:34:55Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }
+[stderr] [2026-12-09T11:34:55Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:55Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+[stderr] [2026-12-09T11:34:57Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }
+
+===== scenario: lock-pin-page =====
+[cli] tinymist compile --save-lock bundle.typ -> exit 0
+[lock] [[document]] | id = "file:bundle.typ" | main = "file:bundle.typ" | [[route]] | id = "file:bundle.typ" | priority = 256 | [[task]] | id = "file:bundle.typ"
+[init] 29 commands; doStartPreview advertised: True
+[pin] pinMain ch-a.typ -> null
+[11:35:01.053] [q1] definition(@ch-b-sec in ch-a.typ) -> ch-b.typ line 1
+[diag] 0 publishDiagnostics; last per file: {}
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle.typ"), "<fix>/ch-b.typ": Id("file:bundle.typ")}
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }), inputs: None }
+[stderr] [2026-12-09T11:34:59Z INFO  tinymist::cmd] file pinned: Some("<fix>/ch-a.typ")
+
+===== scenario: lock-two =====
+[cli] tinymist compile --save-lock bundle.typ -> exit 0
+[cli] tinymist compile --save-lock bundle2.typ -> exit 0
+[lock] [[document]] | id = "file:bundle.typ" | main = "file:bundle.typ" | [[document]] | id = "file:bundle2.typ" | main = "file:bundle2.typ" | [[route]] | id = "file:bundle.typ" | priority = 256 | [[route]] | id = "file:bundle2.typ" | priority = 256 | [[task]] | id = "file:bundle.typ" | [[task]] | id = "file:bundle2.typ"
+[init] 29 commands; doStartPreview advertised: True
+[11:35:04.967] [q1] definition(@ch-b-sec in ch-a.typ) -> ch-b.typ line 1
+[diag] 0 publishDiagnostics; last per file: {}
+[stderr] [2026-12-09T11:35:03Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:35:03Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle2.typ": Id("file:bundle2.typ"), "<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle2.typ"), "<fix>/ch-b.typ": Id("file:bundle2.typ")}
+[stderr] [2026-12-09T11:35:03Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle2.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle2.typ") }
+[stderr] [2026-12-09T11:35:03Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle2.typ") }), inputs: None }
+[stderr] [2026-12-09T11:35:03Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+[stderr] [2026-12-09T11:35:04Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle2.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle2.typ") }
+
+===== scenario: lock-late =====
+[init] 29 commands; doStartPreview advertised: True
+[11:35:08.836] [q1] definition(@ch-b-sec in ch-a.typ) -> null
+[cli] tinymist compile --save-lock bundle.typ -> exit 0
+[lock] [[document]] | id = "file:bundle.typ" | main = "file:bundle.typ" | [[route]] | id = "file:bundle.typ" | priority = 256 | [[task]] | id = "file:bundle.typ"
+[11:35:09.881] [q2 after lock written] definition(@ch-b-sec in ch-a.typ) -> null
+[diag] 1 publishDiagnostics; last per file: {"ch-a.typ": ["label `<ch-b-sec>` does not exist in the document"]}
+[stderr] [2026-12-09T11:35:07Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/ch-a.typ") }), inputs: None }
+[stderr] [2026-12-09T11:35:07Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/ch-a.typ")
+[stderr] [2026-12-09T11:35:09Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:35:09Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle.typ"), "<fix>/ch-b.typ": Id("file:bundle.typ")}
+[stderr] [2026-12-09T11:35:09Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }
+
+===== scenario: lock-split =====
+[cli] tinymist compile --save-lock bundle.typ -> exit 0
+[lock] [[document]] | id = "file:bundle.typ" | main = "file:bundle.typ" | [[route]] | id = "file:bundle.typ" | priority = 256 | [[task]] | id = "file:bundle.typ"
+[init] 29 commands; doStartPreview advertised: True
+[focus] focusMain other.typ -> null
+[11:35:14.792] [q1] definition(@ch-b-sec in ch-a.typ) -> null
+[diag] 0 publishDiagnostics; last per file: {}
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle.typ"), "<fix>/ch-b.typ": Id("file:bundle.typ")}
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/other.typ") }), inputs: None }
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::input] file focused[implicit,o]: Some("<fix>/other.typ")
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle.typ"), "<fix>/ch-b.typ": Id("file:bundle.typ")}
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::input] the task of the primary is changing to TaskInputs { entry: Some(EntryState { root: Some("<fix>"), main: Some(@ws/p0:0.0.0"/other.typ") }), inputs: None }
+[stderr] [2026-12-09T11:35:12Z INFO  tinymist::cmd] file focused: Some("<fix>/other.typ")
+[stderr] [2026-12-09T11:35:14Z INFO  tinymist::route] loaded lock at "<fix>"
+[stderr] [2026-12-09T11:35:14Z INFO  tinymist::route] loaded routes at "<fix>", {"<fix>/bundle.typ": Id("file:bundle.typ"), "<fix>/ch-a.typ": Id("file:bundle.typ"), "<fix>/ch-b.typ": Id("file:bundle.typ")}
+[stderr] [2026-12-09T11:35:14Z INFO  tinymist::input] resolved task with state: "<fix>/ch-a.typ" -> Id("file:bundle.typ") -> EntryState { root: Some("<fix>/."), main: Some(@ws/p0:0.0.0"/bundle.typ") }

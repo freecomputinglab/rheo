@@ -86,6 +86,14 @@ impl SourceMap {
         }
     }
 
+    /// Where the first byte `name` carries starts in the synthesized text.
+    pub fn authored_start(&self, name: &str) -> Option<usize> {
+        self.segments.iter().find_map(|s| match &s.origin {
+            Origin::Authored { file, .. } if file.name == name => Some(s.range.start),
+            _ => None,
+        })
+    }
+
     /// Translate a byte range in the synthesized text back to the authored
     /// file it came from. `None` when the range begins in injected text or
     /// straddles a segment boundary — a span rheo cannot honestly attribute

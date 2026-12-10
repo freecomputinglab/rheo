@@ -6,6 +6,7 @@ mod tree;
 pub use serialize::FormatContext;
 use tree::{SpineNode, tree_indices};
 
+use crate::buffers::Buffers;
 use crate::parser;
 use crate::reticulate::bundle_source::{BundleSource, MarrowSource};
 use crate::reticulate::document_meta::DocumentTitle;
@@ -17,7 +18,6 @@ use crate::{
     Result, RheoError,
 };
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::warn;
@@ -202,6 +202,7 @@ impl SpineScan {
 // ── Bundle spine: VirtualSpine, Vertebra, SpineLayout ────────────────────────
 
 /// How a spine is compiled into output files under the bundle path.
+#[derive(Clone)]
 pub enum SpineLayout {
     /// One output file per vertebra (e.g. HTML: "intro.html", "closing.html").
     OnePerVertebra { ext: String, format: String },
@@ -210,6 +211,7 @@ pub enum SpineLayout {
 }
 
 /// Resolved metadata for one vertebra in a bundle compile.
+#[derive(Clone)]
 pub struct Vertebra {
     /// Path relative to the project root, forward-slash separated (for `#include`).
     pub rel_path: String,
@@ -272,6 +274,7 @@ pub struct VertebraInjection {
 ///
 /// Constructed via `VirtualSpine::build`; call `source()` to get the synthesized
 /// Typst source that drives `RheoWorld::compile_bundle`.
+#[derive(Clone)]
 pub struct VirtualSpine {
     pub vertebrae: Vec<Vertebra>,
     pub layout: SpineLayout,
@@ -351,6 +354,16 @@ impl VirtualSpine {
     /// so `content/chapters/intro.typ` yields handle `intro` (or `chapters:intro`
     /// on a cross-directory stem collision). Pass `project_root` for `#include` paths.
     pub fn build(scan: SpineScan, project_root: &Path, layout: SpineLayout) -> Result<Self> {
+        Self::build_with(scan, project_root, layout, &Buffers::default())
+    }
+
+    /// [`Self::build`], reading each spine file from `buffers` before disk.
+    pub fn build_with(
+        scan: SpineScan,
+        project_root: &Path,
+        layout: SpineLayout,
+        buffers: &Buffers,
+    ) -> Result<Self> {
         let handles = scan.handles();
         let SpineScan {
             files,
@@ -396,7 +409,7 @@ impl VirtualSpine {
                 let source = if is_synthesized {
                     "#rheo-index()\n".to_string()
                 } else {
-                    fs::read_to_string(file).map_err(|e| {
+                    buffers.read_to_string(file).map_err(|e| {
                         RheoError::io(e, format!("reading spine file '{}'", file.display()))
                     })?
                 };
@@ -739,9 +752,9 @@ fn create_test_dir_with_files(files: &[&str]) -> tempfile::TempDir {
     for file in files {
         let path = temp.path().join(file);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
+            std::fs::create_dir_all(parent).unwrap();
         }
-        fs::write(&path, "").unwrap();
+        std::fs::write(&path, "").unwrap();
     }
     temp
 }

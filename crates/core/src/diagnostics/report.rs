@@ -9,8 +9,8 @@
 
 use crate::world::RheoWorld;
 use codespan_reporting::files::Files;
+use std::collections::HashSet;
 use std::ops::Range;
-use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
 
 /// How loud one diagnostic is.
@@ -102,8 +102,57 @@ impl DiagnosticReport {
         &self.diagnostics
     }
 
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.diagnostics.is_empty()
+    }
+
+    /// This report with what `fresh` found in place of what it held for
+    /// `files` (project-relative) and for every file `fresh` itself points
+    /// into, whether in its primary span or its trace. A diagnostic with no span
+    /// is kept, as it may come from a page `fresh` did not recompile, unless
+    /// `fresh` re-reports the same severity and message.
+    pub fn replaced_by(&self, fresh: Self, files: &HashSet<String>) -> Self {
+        let stale_span = |span: &Option<Span>| {
+            span.as_ref().is_some_and(|span| {
+                let file = &self.files[span.file];
+                let name = file.name.trim_end_matches(" (rheo-generated)");
+                files.contains(name) || fresh.files.iter().any(|f| f.name == file.name)
+            })
+        };
+        let is_stale = |d: &Diagnostic| {
+            stale_span(&d.span)
+                || d.trace.iter().any(|p| stale_span(&p.span))
+                || (d.span.is_none()
+                    && fresh
+                        .diagnostics
+                        .iter()
+                        .any(|f| f.severity == d.severity && f.message == d.message))
+        };
+        let mut merged = Self::default();
+        for diagnostic in &self.diagnostics {
+            if is_stale(diagnostic) {
+                continue;
+            }
+            let mut diagnostic = diagnostic.clone();
+            let mut adopt = |span: &mut Option<Span>| {
+                if let Some(span) = span {
+                    span.file = merged.intern(self.files[span.file].clone());
+                }
+            };
+            adopt(&mut diagnostic.span);
+            for point in &mut diagnostic.trace {
+                adopt(&mut point.span);
+            }
+            merged.diagnostics.push(diagnostic);
+        }
+        merged.extend(fresh);
+        merged
     }
 
     /// Absorb `other`, remapping its spans onto this report's file list.
@@ -139,27 +188,26 @@ impl DiagnosticReport {
     /// text and range, interned under a name distinct from the authored
     /// file's own so the two never share (and corrupt) one entry.
     fn resolve(&mut self, world: &RheoWorld, span: typst::syntax::DiagSpan) -> Option<Span> {
-        let id = span.id()?;
-        let range = world.range(span)?;
-        let name = world.name(id).ok()?;
-        match world.source_map(id).resolve(&range) {
+        let located = world.locate(span)?;
+        let name = world.name(located.id).ok()?;
+        match located.authored {
             Some((file, authored_range)) => Some(Span {
                 file: self.intern(SourceFile {
-                    name: file.name.clone(),
+                    name: file.name,
                     text: file.text.to_string(),
                     generated: false,
                 }),
                 range: authored_range,
             }),
             None => {
-                let text = world.source(id).ok()?.text().to_string();
+                let text = world.source(located.id).ok()?.text().to_string();
                 Some(Span {
                     file: self.intern(SourceFile {
                         name: format!("{name} (rheo-generated)"),
                         text,
                         generated: true,
                     }),
-                    range,
+                    range: located.range,
                 })
             }
         }
@@ -236,5 +284,58 @@ mod tests {
         let span = DiagSpan::from_range(metadata_id, 0..1);
         let resolved = report.resolve(&world, span).expect("resolves");
         assert!(report.files()[resolved.file].generated);
+    }
+
+    fn file(name: &str) -> SourceFile {
+        SourceFile {
+            name: name.into(),
+            text: String::new(),
+            generated: false,
+        }
+    }
+
+    fn diag(message: &str, span: Option<Span>, trace: Vec<TracePoint>) -> Diagnostic {
+        Diagnostic {
+            severity: Severity::Warning,
+            message: message.into(),
+            hints: vec![],
+            span,
+            trace,
+        }
+    }
+
+    fn report(files: &[&str], diagnostics: Vec<Diagnostic>) -> DiagnosticReport {
+        DiagnosticReport {
+            files: files.iter().map(|n| file(n)).collect(),
+            diagnostics,
+        }
+    }
+
+    #[test]
+    fn spanless_diagnostics_survive_a_narrowed_merge() {
+        let old = report(&[], vec![diag("global", None, vec![])]);
+        let merged = old.replaced_by(DiagnosticReport::default(), &HashSet::new());
+        assert_eq!(merged.diagnostics().len(), 1);
+    }
+
+    #[test]
+    fn spanless_diagnostics_are_not_duplicated() {
+        let old = report(&[], vec![diag("global", None, vec![])]);
+        let fresh = report(&[], vec![diag("global", None, vec![])]);
+        let merged = old.replaced_by(fresh, &HashSet::new());
+        assert_eq!(merged.diagnostics().len(), 1);
+    }
+
+    #[test]
+    fn a_trace_into_a_replaced_file_is_stale() {
+        let at = |file| Some(Span { file, range: 0..1 });
+        let trace = vec![TracePoint {
+            message: "here".into(),
+            span: at(1),
+        }];
+        let old = report(&["a.typ", "b.typ"], vec![diag("x", at(0), trace)]);
+        let files = HashSet::from(["b.typ".to_string()]);
+        let merged = old.replaced_by(DiagnosticReport::default(), &files);
+        assert!(merged.is_empty());
     }
 }

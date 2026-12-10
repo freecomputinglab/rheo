@@ -1,0 +1,50 @@
+# tinymist initialize ok: True
+# pinMain -> null
+# diagnostics (last per file): {
+ "b.typ": []
+}
+
+## completion after 'See @' at {'line': 6, 'character': 5}: 4 items; error=None
+kinds: {"18": 4}
+{"detail": "Intro", "filterText": "intro", "insertTextFormat": 2, "kind": 18, "label": "intro", "labelDetails": {"description": "Intro"}, "textEdit": {"newText": "intro", "range": {"end": {"character": 5, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "Chapter intro", "filterText": "chapters:intro", "insertTextFormat": 2, "kind": 18, "label": "chapters:intro", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "chapters:intro", "range": {"end": {"character": 5, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:beads", "range": {"end": {"character": 5, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "Local heading", "filterText": "local-sec", "insertTextFormat": 2, "kind": 18, "label": "local-sec", "labelDetails": {"description": "Local heading"}, "textEdit": {"newText": "local-sec", "range": {"end": {"character": 5, "line": 6}, "start": {"character": 5, "line": 6}}}}
+
+## completion after 'See @ch' at {'line': 6, 'character': 7}: 4 items; error=None
+kinds: {"18": 4}
+{"detail": "Intro", "filterText": "intro", "insertTextFormat": 2, "kind": 18, "label": "intro", "labelDetails": {"description": "Intro"}, "textEdit": {"newText": "intro", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "Chapter intro", "filterText": "chapters:intro", "insertTextFormat": 2, "kind": 18, "label": "chapters:intro", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "chapters:intro", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:beads", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "Local heading", "filterText": "local-sec", "insertTextFormat": 2, "kind": 18, "label": "local-sec", "labelDetails": {"description": "Local heading"}, "textEdit": {"newText": "local-sec", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 5, "line": 6}}}}
+
+## completion after 'See @idea:b' at {'line': 6, 'character': 11}: 4 items; error=None
+kinds: {"18": 4}
+{"detail": "Intro", "filterText": "intro", "insertTextFormat": 2, "kind": 18, "label": "intro", "labelDetails": {"description": "Intro"}, "textEdit": {"newText": "intro", "range": {"end": {"character": 11, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "Chapter intro", "filterText": "chapters:intro", "insertTextFormat": 2, "kind": 18, "label": "chapters:intro", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "chapters:intro", "range": {"end": {"character": 11, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:beads", "range": {"end": {"character": 11, "line": 6}, "start": {"character": 5, "line": 6}}}}
+{"detail": "Local heading", "filterText": "local-sec", "insertTextFormat": 2, "kind": 18, "label": "local-sec", "labelDetails": {"description": "Local heading"}, "textEdit": {"newText": "local-sec", "range": {"end": {"character": 11, "line": 6}, "start": {"character": 5, "line": 6}}}}
+
+## completion after '#link(<' at {'line': 6, 'character': 7}: 6 items; error=None
+kinds: {"18": 4, "3": 1, "15": 1}
+{"detail": "A dictionary.", "insertTextFormat": 2, "kind": 15, "label": "()", "sortText": "000", "textEdit": {"newText": "(${1:})", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "Chapter intro", "filterText": "chapters:intro", "insertTextFormat": 2, "kind": 18, "label": "chapters:intro", "labelDetails": {"description": "figure(..)"}, "sortText": "001", "textEdit": {"newText": "chapters:intro>", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "sortText": "002", "textEdit": {"newText": "idea:beads>", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "Intro", "filterText": "intro", "insertTextFormat": 2, "kind": 18, "label": "intro", "labelDetails": {"description": "Intro"}, "sortText": "003", "textEdit": {"newText": "intro>", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "Local heading", "filterText": "local-sec", "insertTextFormat": 2, "kind": 18, "label": "local-sec", "labelDetails": {"description": "Local heading"}, "sortText": "004", "textEdit": {"newText": "local-sec>", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "The destination the link points to.\n\n- To link to web pages, `dest` should be a valid URL string. If", "insertTextFormat": 2, "kind": 3, "label": "str", "sortText": "005", "textEdit": {"newText": "str(${1:})", "range": {"end": {"character": 7, "line": 6}, "start": {"character": 7, "line": 6}}}}
+
+## completion after '#link(<ch' at {'line': 6, 'character': 9}: 6 items; error=None
+kinds: {"18": 4, "3": 1, "15": 1}
+{"detail": "A dictionary.", "insertTextFormat": 2, "kind": 15, "label": "()", "sortText": "000", "textEdit": {"newText": "(${1:})", "range": {"end": {"character": 9, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "Chapter intro", "filterText": "chapters:intro", "insertTextFormat": 2, "kind": 18, "label": "chapters:intro", "labelDetails": {"description": "figure(..)"}, "sortText": "001", "textEdit": {"newText": "chapters:intro>", "range": {"end": {"character": 9, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "sortText": "002", "textEdit": {"newText": "idea:beads>", "range": {"end": {"character": 9, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "Intro", "filterText": "intro", "insertTextFormat": 2, "kind": 18, "label": "intro", "labelDetails": {"description": "Intro"}, "sortText": "003", "textEdit": {"newText": "intro>", "range": {"end": {"character": 9, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "Local heading", "filterText": "local-sec", "insertTextFormat": 2, "kind": 18, "label": "local-sec", "labelDetails": {"description": "Local heading"}, "sortText": "004", "textEdit": {"newText": "local-sec>", "range": {"end": {"character": 9, "line": 6}, "start": {"character": 7, "line": 6}}}}
+{"detail": "The destination the link points to.\n\n- To link to web pages, `dest` should be a valid URL string. If", "insertTextFormat": 2, "kind": 3, "label": "str", "sortText": "005", "textEdit": {"newText": "str(${1:})", "range": {"end": {"character": 9, "line": 6}, "start": {"character": 7, "line": 6}}}}
+
+## definition at '@chapters:intro' {'line': 1, 'character': 15}: [('a.typ', {'character': 64, 'line': 2})] error=None
+
+## definition at '@idea:beads' {'line': 1, 'character': 30}: [('a.typ', {'character': 58, 'line': 4})] error=None
+
+## definition at '@intro' {'line': 1, 'character': 3}: [('a.typ', {'character': 8, 'line': 0})] error=None

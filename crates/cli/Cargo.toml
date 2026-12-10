@@ -37,6 +37,7 @@ rheo-epub = { workspace = true }
 
 # Typst syntax tree, for migrating authored source by span rather than by regex
 typst-syntax = { workspace = true }
+typst = { workspace = true }
 
 # CLI and utilities
 clap = { workspace = true }
@@ -49,11 +50,14 @@ tracing-subscriber = { workspace = true }
 atty = { workspace = true }
 
 # Serialization
+serde_json = { workspace = true }
 toml_edit = { workspace = true }
 
 # Patterns
 glob = { workspace = true }
 
-[dev-dependencies]
+# Disk backing for the language server's pinned mains
 tempfile = { workspace = true }
+
+[dev-dependencies]
 toml = { workspace = true }

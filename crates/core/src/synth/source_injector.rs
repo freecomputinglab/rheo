@@ -10,7 +10,9 @@
 use crate::reticulate::VertebraInjection;
 use crate::synth::source_map::{AuthoredFile, SourceMap};
 use crate::synth::typst_literal::TypstLiteral;
-use crate::synth::typst_source::{TypstBlock, TypstStmt};
+use crate::synth::typst_source::{CONTEXT_READ, SPINE_READ, TypstBlock, TypstStmt};
+use crate::util::constants::{LSP_SUPPORT_DIR, METADATA_MODULE_PATH, RHEO_TEMPLATE_MODULE_PATH};
+use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::sync::Arc;
@@ -33,6 +35,130 @@ fn target_polyfill(format: &str) -> String {
     )
 }
 
+/// Doc comments a language server shows on hover, keyed by the head of the
+/// binding they precede. Only inline mode emits them: a real build's
+/// synthesized source must not grow per page.
+const BINDING_DOCS: [(&str, &str); 4] = [
+    (
+        "#let rheo-context() = ",
+        "/// rheo's view of the project for this page.\n\
+         ///\n\
+         /// Fields: `handle` (this page's handle), `spine` (the page tree), \
+         `spine-flat` (every page as `(handle, path, title)`), `metadata-of` \
+         (call as `(rheo-context().metadata-of)(handle)`; needs `#context`), \
+         `target` and `ext` (absent for PDF).\n\
+         ///\n\
+         /// -> dictionary\n",
+    ),
+    (
+        "#let rheo-metadata(handle) = ",
+        "/// Another page's `#set document(...)` values as a dictionary.\n\
+         /// Needs `#context`; `(:)` when that page sets none.\n",
+    ),
+    (
+        "#let rheo-index() = ",
+        "/// Renders this directory's index as a list of links. A \
+         `#let rheo-index() = ...` in `[spine] prelude` overrides it.\n",
+    ),
+    (
+        "#let target() = ",
+        "/// The output format rheo is compiling for, e.g. `\"html\"`. Under the \
+         language server always `\"html\"`.\n",
+    ),
+];
+
+/// The fields of rheo's format-global context that `sys.inputs` carries apart,
+/// under `rheo-spine`.
+pub const SPINE_FIELDS: [&str; 2] = ["spine", "spine-flat"];
+
+/// rheo's own template modules: the path a build serves each at, and its text.
+pub const TEMPLATE_MODULES: [(&str, &str); 2] = [
+    (METADATA_MODULE_PATH, include_str!("../typ/metadata.typ")),
+    (RHEO_TEMPLATE_MODULE_PATH, include_str!("../typ/rheo.typ")),
+];
+
+/// The one line in each of `typ/rheo.typ` and `typ/metadata.typ` reading the
+/// context, and the one reading the spine; every other read goes through them.
+const CONTEXT_FROM_INPUTS: &str = r#"#let _rheo-ctx = sys.inputs.at("rheo-context", default: (:))"#;
+const SPINE_FROM_INPUTS: &str = r#"#let _rheo-spine(key) = { let s = sys.inputs.at("rheo-spine", default: none); if s == none { none } else { s.get(key) } }"#;
+
+/// rheo's format-global context written into Typst text as literals, for a
+/// compiler that cannot be handed rheo's `sys.inputs` (`--input` carries only
+/// strings).
+pub struct InlineContext {
+    /// Replaces [`CONTEXT_FROM_INPUTS`].
+    context: String,
+    /// Replaces [`SPINE_FROM_INPUTS`].
+    spine: String,
+}
+
+impl InlineContext {
+    /// From the same `VirtualSpine::global_context` a build seeds onto
+    /// `sys.inputs`, split the same way.
+    pub fn new(global: &TypstLiteral) -> Self {
+        let (context, spine) = global
+            .partition_fields(&SPINE_FIELDS)
+            .unwrap_or_else(|| (global.clone(), TypstLiteral::Dict(Vec::new())));
+        Self {
+            context: format!("#let _rheo-ctx = {}", context.serialize()),
+            spine: format!(
+                "#let _rheo-spine(key) = {}.at(key, default: none)",
+                spine.serialize()
+            ),
+        }
+    }
+
+    /// `text` with each read of the context or spine off `sys.inputs` pointed
+    /// at the literals instead.
+    fn inline(&self, text: &str) -> String {
+        Self::document(
+            &Self::relocate(text)
+                .replace(CONTEXT_FROM_INPUTS, &self.context)
+                .replace(SPINE_FROM_INPUTS, &self.spine)
+                .replace(CONTEXT_READ, "_rheo-ctx")
+                .replace(SPINE_READ, "_rheo-spine"),
+        )
+    }
+
+    /// Where a language server's compiler finds the template module a build
+    /// serves at `path`.
+    pub fn module_path(path: &str) -> String {
+        format!("{LSP_SUPPORT_DIR}/{path}")
+    }
+
+    /// `text` with each root-absolute import of a template module pointed at
+    /// [`Self::module_path`]. Rewritten here rather than threaded through
+    /// [`TypstStmt`]: a vertebra's injection is rendered once, mode-agnostic,
+    /// at spine time, and the templates import each other in their own text.
+    fn relocate(text: &str) -> String {
+        TEMPLATE_MODULES
+            .iter()
+            .fold(text.to_string(), |text, (path, _)| {
+                text.replace(
+                    &format!("\"/{path}\""),
+                    &format!("\"/{}\"", Self::module_path(path)),
+                )
+            })
+    }
+
+    /// `text` with each line opening a known binding prefixed by its doc
+    /// comment; a head mentioned mid-line or in a `//` comment is left alone.
+    fn document(text: &str) -> String {
+        text.split_inclusive('\n')
+            .map(|line| {
+                let doc = BINDING_DOCS.iter().find(|(head, _)| line.starts_with(head));
+                doc.map_or(line.to_string(), |(_, doc)| format!("{doc}{line}"))
+            })
+            .collect()
+    }
+
+    /// The bindings [`Self::inline`] leaves a vertebra's own
+    /// `rheo-context()` reading, which no template defines in its scope.
+    fn bindings(&self) -> String {
+        format!("{}\n{}\n", self.context, self.spine)
+    }
+}
+
 /// The Typst rheo injects around one compile's files.
 pub struct SourceInjector<'a> {
     /// The rheo output format this compile targets. Only then is the
@@ -43,6 +169,9 @@ pub struct SourceInjector<'a> {
     plugin_library: Option<&'a str>,
     /// Per-vertebra prelude/epilogue, keyed by the file's bundle-relative path.
     injections: &'a HashMap<String, VertebraInjection>,
+    /// Set, every read of rheo's context and spine is written as a literal
+    /// rather than read off `sys.inputs`.
+    inline_context: Option<&'a InlineContext>,
 }
 
 impl<'a> SourceInjector<'a> {
@@ -55,7 +184,44 @@ impl<'a> SourceInjector<'a> {
             polyfill_target,
             plugin_library,
             injections,
+            inline_context: None,
         }
+    }
+
+    pub fn with_inline_context(self, inline_context: Option<&'a InlineContext>) -> Self {
+        Self {
+            inline_context,
+            ..self
+        }
+    }
+
+    /// `text` as this injector writes rheo's own Typst: verbatim, unless the
+    /// context is inlined.
+    fn own(&self, text: &str) -> String {
+        match self.inline_context {
+            Some(inline) => inline.inline(text),
+            None => text.to_string(),
+        }
+    }
+
+    /// The template module served at `path`, if any: at its build path, or
+    /// under [`LSP_SUPPORT_DIR`] when the context is inlined.
+    pub fn template_at(&self, path: &str) -> Option<Synthesized> {
+        TEMPLATE_MODULES
+            .iter()
+            .find(|(module, _)| match self.inline_context {
+                Some(_) => InlineContext::module_path(module) == path,
+                None => *module == path,
+            })
+            .map(|(_, text)| self.template(text))
+    }
+
+    /// One of rheo's own template modules, served whole.
+    fn template(&self, text: &str) -> Synthesized {
+        let text = self.own(text);
+        let mut map = SourceMap::default();
+        map.push_injected(text.len());
+        Synthesized { text, map }
     }
 
     /// The bundle main: polyfill, the `rheo.typ` template, the bundle-root
@@ -72,12 +238,15 @@ impl<'a> SourceInjector<'a> {
     /// attributing marrow within it; it is shifted onto the tail of the
     /// scaffolding this method generates ahead of `body`.
     pub fn main(&self, body: &str, body_map: &SourceMap) -> Synthesized {
-        let stmts = vec![
-            self.polyfill(),
+        let template = TypstBlock(vec![
             TypstStmt::Raw(include_str!("../typ/rheo.typ").to_string()),
             TypstStmt::MetadataHelper,
             TypstStmt::MetadataAllHelper,
             TypstStmt::HandleTitleHelper,
+        ]);
+        let stmts = vec![
+            self.polyfill(),
+            TypstStmt::Raw(self.own(&template.to_string())),
             TypstStmt::Raw(self.plugin_library.unwrap_or_default().to_string()),
             TypstStmt::Raw("#show: rheo_template".to_string()),
         ];
@@ -95,7 +264,11 @@ impl<'a> SourceInjector<'a> {
     /// an `#include`) is returned untouched but for the polyfill.
     pub fn vertebra(&self, rel_path: &str, body: &str) -> Synthesized {
         let injection = self.injections.get(rel_path);
-        let generated = injection.map(|i| i.generated.as_str()).unwrap_or_default();
+        let generated: Cow<str> = match (injection, self.inline_context) {
+            (Some(i), Some(inline)) => (inline.bindings() + &inline.inline(&i.generated)).into(),
+            (Some(i), None) => i.generated.as_str().into(),
+            (None, _) => "".into(),
+        };
         let project_prelude = injection.and_then(|i| i.project_prelude.as_ref());
         let epilogue = injection.map(|i| i.epilogue.as_str()).unwrap_or_default();
         let file = || AuthoredFile {
@@ -148,6 +321,10 @@ impl<'a> SourceInjector<'a> {
         TypstStmt::Raw(
             self.polyfill_target
                 .map(target_polyfill)
+                .map(|text| match self.inline_context {
+                    Some(_) => InlineContext::document(&text),
+                    None => text,
+                })
                 .unwrap_or_default(),
         )
     }
@@ -266,6 +443,84 @@ mod tests {
             .expect("resolves");
         assert_eq!(file.name, "content/a.typ");
         assert_eq!(range, "= Title".find("Title").unwrap()..7);
+    }
+
+    /// Inlining replaces whole lines, so a template edit that changes one
+    /// would silently leave it reading `sys.inputs`.
+    #[test]
+    fn each_template_reads_sys_inputs_on_exactly_the_two_binding_lines() {
+        for template in [
+            include_str!("../typ/rheo.typ"),
+            include_str!("../typ/metadata.typ"),
+        ] {
+            assert_eq!(template.matches(CONTEXT_FROM_INPUTS).count(), 1);
+            assert_eq!(template.matches(SPINE_FROM_INPUTS).count(), 1);
+            let reads = template
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .filter(|l| {
+                    l.contains("sys.inputs.at(\"rheo-context\"") || l.contains("rheo-spine\"")
+                })
+                .count();
+            assert_eq!(reads, 2);
+        }
+    }
+
+    #[test]
+    fn inlined_context_leaves_no_context_or_spine_read_on_sys_inputs() {
+        let map = injections(&[(
+            "content/a.typ",
+            VertebraInjection {
+                generated: TypstStmt::ContextBinding { handle: "a".into() }.to_string(),
+                project_prelude: None,
+                epilogue: String::new(),
+            },
+        )]);
+        let inline = InlineContext::new(&TypstLiteral::Dict(vec![
+            ("target".to_string(), TypstLiteral::str("html")),
+            ("spine-flat".to_string(), TypstLiteral::Array(vec![])),
+        ]));
+        let injector =
+            SourceInjector::new(Some("html"), None, &map).with_inline_context(Some(&inline));
+        let texts = [
+            injector.main("body", &SourceMap::default()).text,
+            injector.vertebra("content/a.typ", "= A").text,
+            injector.template(include_str!("../typ/metadata.typ")).text,
+        ];
+        for text in texts {
+            assert!(!text.contains("sys.inputs.rheo-context"));
+            assert!(!text.contains("sys.inputs.rheo-spine"));
+            assert!(!text.contains("sys.inputs.at(\"rheo-context\""));
+            assert!(!text.contains("sys.inputs.at(\"rheo-spine\""));
+        }
+        let vertebra = injector.vertebra("content/a.typ", "= A").text;
+        assert!(vertebra.contains("#let _rheo-ctx = (target: \"html\")"));
+        assert!(
+            vertebra.contains("#let _rheo-spine(key) = (spine-flat: ()).at(key, default: none)")
+        );
+    }
+
+    #[test]
+    fn inline_mode_documents_bindings_and_a_real_build_does_not() {
+        let map = injections(&[(
+            "content/a.typ",
+            VertebraInjection {
+                generated: TypstStmt::ContextBinding { handle: "a".into() }.to_string(),
+                project_prelude: None,
+                epilogue: String::new(),
+            },
+        )]);
+        let inline = InlineContext::new(&TypstLiteral::Dict(vec![]));
+        let documented = SourceInjector::new(Some("html"), None, &map)
+            .with_inline_context(Some(&inline))
+            .vertebra("content/a.typ", "= A")
+            .text;
+        assert!(documented.contains("/// -> dictionary\n#let rheo-context() = "));
+        assert!(documented.contains("language server always `\"html\"`.\n#let target() = "));
+        let real = SourceInjector::new(Some("html"), None, &map)
+            .vertebra("content/a.typ", "= A")
+            .text;
+        assert!(!real.contains("///"));
     }
 
     /// A partial with no injection under a format that needs no polyfill is

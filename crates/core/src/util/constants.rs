@@ -59,6 +59,16 @@ pub const METADATA_MODULE_PATH: &str = "typ/metadata.typ";
 /// duplicating it, the same way `METADATA_MODULE_PATH` does for the metadata
 /// helpers.
 pub const RHEO_TEMPLATE_MODULE_PATH: &str = "typ/rheo.typ";
+
+/// Project-relative virtual path a bundle world serves its synthesized main at.
+pub const BUNDLE_MAIN_PATH: &str = "rheo_spine.typ";
+
+/// rheo's own directory inside a project, never scanned for Typst.
+pub const RHEO_DIR: &str = ".rheo";
+
+/// Project-relative directory a language server writes rheo's support files
+/// to, so its own compiler finds the modules inline-mode text imports.
+pub const LSP_SUPPORT_DIR: &str = ".rheo/lsp";
 pub const PDF_EXT: &str = ".pdf";
 pub const HTML_EXT: &str = ".html";
 pub const XHTML_EXT: &str = ".xhtml";

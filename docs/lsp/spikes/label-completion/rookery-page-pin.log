@@ -1,0 +1,12 @@
+# tinymist initialize ok: True
+# pinMain -> null
+# diagnostics (last per file): {
+ "index.typ": [
+  "unknown variable: idea"
+ ]
+}
+
+## completion after 'See @idea:' at {'line': 17, 'character': 10}: 0 items; error=None
+kinds: {}
+
+## definition at '@idea:lack-vi-26-27' {'line': 1, 'character': 71}: [] error=None

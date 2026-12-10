@@ -3,9 +3,10 @@
 # watch-bench.sh — measures rheo watch's rebuild latency on a real project.
 #
 # What it measures: a cold `rheo compile`, then a `rheo watch` session driven
-# through three scripted edits (unchanged bytes, a leaf vertebra body edit, an
+# through three scripted edits (unchanged bytes — asserted to fire no rebuild —, a leaf vertebra body edit, an
 # asset-only change), three repeats each, reporting the per-rebuild wall time
-# rheo's own INFO summary line gives ("N page(s), ... in <dur>"). Per-edit
+# rheo's own INFO summary line gives ("N page(s), ... in <dur>"), or for a
+# narrowed rebuild the log's own timestamps (see wait_for_summary). Per-edit
 # rebuild latency is what this harness optimises for; the cold number is
 # recorded for reference only and may regress in the rebuild's favour.
 #
@@ -33,6 +34,7 @@ BIN="$CARGO_TARGET_DIR/release/rheo"
 STARTUP_TIMEOUT_S="${WATCH_BENCH_STARTUP_TIMEOUT:-120}"
 EDIT_TIMEOUT_S="${WATCH_BENCH_EDIT_TIMEOUT:-60}"
 REPEATS=3
+TOUCH_QUIET_S="${WATCH_BENCH_TOUCH_QUIET:-5}"
 
 die() {
 	echo "watch-bench: $*" >&2
@@ -94,10 +96,12 @@ find_vertebra() {
 
 find_asset() {
 	local project="$1"
+	# Must sit under a path the project's rheo.toml copies, or watch ignores it.
 	local dir="$project/static"
+	[[ -d "$dir" ]] || dir="$project/nest/blog/static"
 	[[ -d "$dir" ]] || dir="$project"
 	local f
-	f=$(find "$dir" -type f \( -iname '*.pdf' -o -iname '*.mp4' \) -not -path '*/build/*' 2>/dev/null | head -n1)
+	f=$(find "$dir" -type f \( -iname '*.pdf' -o -iname '*.mp4' \) -not -path '*/build/*' 2>/dev/null | sort | head -n1)
 	if [[ -z "$f" ]]; then
 		f=$(find "$dir" -type f -not -path '*/build/*' 2>/dev/null | head -n1)
 	fi
@@ -112,7 +116,7 @@ ASSET_FILE="$(find_asset "$PROJECT")"
 cp "$VERTEBRA_FILE" "$BACKUP_DIR/vertebra"
 cp "$ASSET_FILE" "$BACKUP_DIR/asset"
 
-NOTE_FILE_REL="${WATCH_BENCH_NOTE_VERTEBRA:-writing/weeknotes/26w37.typ}"
+NOTE_FILE_REL="${WATCH_BENCH_NOTE_VERTEBRA:-nest/weeknotes/26w37.typ}"
 NOTE_FILE="$PROJECT/$NOTE_FILE_REL"
 if [[ -f "$NOTE_FILE" ]]; then
 	cp "$NOTE_FILE" "$BACKUP_DIR/note"
@@ -143,20 +147,32 @@ duration_from_line() {
 	ms_from_duration "$dur"
 }
 
-# Waits for a new INFO summary line to appear in $LOGFILE after line
-# $start_lines, up to $timeout_s seconds. Prints the line and returns 0, or
-# returns 1 on timeout — a rebuild that never fires is a harness failure, not
-# a number to report.
+# Waits for a rebuild to finish in $LOGFILE after line $start_lines, up to
+# $timeout_s seconds. Prints its wall time in ms and returns 0, or returns 1
+# on timeout — a rebuild that never fires is a harness failure, not a number
+# to report. A full rebuild ends in an INFO summary line carrying its own
+# "in <dur>"; a narrowed one logs only "narrowed: ..." with no duration, so
+# its time is the log's uptime stamp there minus the stamp on the batch's
+# "files changed" line.
 wait_for_summary() {
 	local start_lines="$1" timeout_s="$2"
 	local max_iters=$((timeout_s * 5))
-	local i cur_lines line
+	local i cur_lines seg line ms
 	for ((i = 0; i < max_iters; i++)); do
 		cur_lines="$(wc -l <"$LOGFILE" 2>/dev/null || echo 0)"
 		if ((cur_lines > start_lines)); then
-			line="$(tail -n "+$((start_lines + 1))" "$LOGFILE" | grep -E 'INFO.*page\(s\).*in ' | tail -n1 || true)"
+			seg="$(tail -n "+$((start_lines + 1))" "$LOGFILE")"
+			line="$(grep -E 'INFO.*(page\(s\).* in |narrowed: )' <<<"$seg" | tail -n1 || true)"
 			if [[ -n "$line" ]]; then
-				printf '%s\n' "$line"
+				if [[ "$line" == *'narrowed: '* ]]; then
+					ms="$(awk '
+						/INFO.*files changed/ { split($1, a, "s"); t0 = a[1] }
+						/INFO.*narrowed: /     { split($1, a, "s"); t1 = a[1] }
+						END { printf "%.0f", (t1 - t0) * 1000 }' <<<"$seg")"
+				else
+					ms="$(duration_from_line "$line")"
+				fi
+				echo "$ms"
 				return 0
 			fi
 		fi
@@ -194,10 +210,9 @@ run_scenario() {
 	for ((run = 1; run <= REPEATS; run++)); do
 		start_lines="$(wc -l <"$LOGFILE")"
 		"$edit_fn" "$run"
-		if ! line="$(wait_for_summary "$start_lines" "$EDIT_TIMEOUT_S")"; then
+		if ! ms="$(wait_for_summary "$start_lines" "$EDIT_TIMEOUT_S")"; then
 			die "scenario=$name run=$run: no rebuild fired within ${EDIT_TIMEOUT_S}s — the watcher ignored the edit, coalesced it away, or hit a compile error; see $LOGFILE"
 		fi
-		ms="$(duration_from_line "$line")"
 		runs_ms+=("$ms")
 	done
 	local sorted
@@ -228,7 +243,26 @@ edit_note() {
 	echo "// watch-bench note edit $run" >>"$NOTE_FILE"
 }
 
-RESULT_TOUCH="$(run_scenario touch edit_touch)"
+# A touch changes no bytes, so after one priming save (the first sighting of a
+# path always rebuilds) it must fire no rebuild at all.
+run_touch_scenario() {
+	local start_lines line
+	start_lines="$(wc -l <"$LOGFILE")"
+	edit_touch
+	wait_for_summary "$start_lines" "$EDIT_TIMEOUT_S" >/dev/null \
+		|| die "scenario=touch: priming save fired no rebuild within ${EDIT_TIMEOUT_S}s; see $LOGFILE"
+	sleep 1
+	for ((run = 1; run <= REPEATS; run++)); do
+		start_lines="$(wc -l <"$LOGFILE")"
+		edit_touch
+		if line="$(wait_for_summary "$start_lines" "$TOUCH_QUIET_S")"; then
+			die "scenario=touch run=$run: a byte-identical touch still rebuilt (${line}ms)"
+		fi
+	done
+	echo "scenario=touch skipped-rebuild=yes"
+}
+
+RESULT_TOUCH="$(run_touch_scenario)"
 cp "$BACKUP_DIR/vertebra" "$VERTEBRA_FILE"
 
 RESULT_VERTEBRA="$(run_scenario vertebra-edit edit_vertebra)"

@@ -6,11 +6,14 @@
 //! to [`BuildOptions`] and calls [`Build::prepare`] then [`Build::run`].
 
 use crate::assets::AssetResolver;
+use crate::buffers::Buffers;
+use crate::check_session::{Baseline, CheckPath, CheckSession, Stamps};
 use crate::compile::export_bundle;
 use crate::config::{NarrowMode, PluginSection};
 use crate::diagnostics::DiagnosticReport;
 use crate::diagnostics::results::CompilationResults;
 use crate::diagnostics::timing::{BuildTiming, phase};
+use crate::labels::LabelIndex;
 use crate::output::OutputConfig;
 use crate::packages::PackageIndex;
 use crate::plugins::{CastVertebra, FormatPlugin, PluginContext, TypstFormat, spine_layout_for};
@@ -19,8 +22,9 @@ use crate::reticulate::bundle_source::MarrowSource;
 use crate::reticulate::document_meta::DocumentMeta;
 use crate::reticulate::handle::Handle;
 use crate::reticulate::spine::{FormatContext, SpineLayout, SpinePrelude, SpineScan, VirtualSpine};
+use crate::synth::source_injector::{InlineContext, TEMPLATE_MODULES};
 use crate::transclude::{ContentTransclusion, ControlAssetKind, ControlAssets};
-use crate::world::RheoWorld;
+use crate::world::{LspPage, RheoWorld};
 use crate::{RESERVED_LIGAMENT_LABEL_PREFIX, Result, RheoError};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -149,6 +153,12 @@ pub struct Build {
     /// in-memory `VirtualFs` so it serves them from disk instead. `None`
     /// after a full build.
     narrowed_outputs: Mutex<Option<Vec<String>>>,
+    /// Content hash of each watched path's bytes as last seen in a change
+    /// set, so a save that rewrites identical bytes is not rebuilt.
+    seen_bytes: Mutex<HashMap<PathBuf, u64>>,
+    /// Whether the last [`Build::rebuild_observed`] did nothing because every
+    /// changed path was byte-identical to what it last saw.
+    rebuild_skipped: std::sync::atomic::AtomicBool,
     /// Per plugin name, the relative page paths written since the last
     /// successful full [`Build::run`] (which replaces the set with its own);
     /// the next full run prunes what drops out of it. Every narrowed round
@@ -222,14 +232,14 @@ impl RebuildPath {
 /// attaches nobody binds narrows; one that others bind narrows only once its
 /// last edit is known to have left its attaches unchanged.
 #[derive(Debug, Default)]
-struct AutoNarrow {
+pub(crate) struct AutoNarrow {
     last_edit_changed_attaches: HashMap<Handle, bool>,
 }
 
 impl AutoNarrow {
     /// The full-rebuild reason naming one changed page that may not narrow,
     /// or `None` when every page in `changed` may.
-    fn blocker(&self, changed: &HashSet<Handle>, cached: &Ligaments) -> Option<String> {
+    pub(crate) fn blocker(&self, changed: &HashSet<Handle>, cached: &Ligaments) -> Option<String> {
         changed.iter().find_map(|h| {
             let keys = &cached.per_page.get(h)?.attaches;
             let binders = cached
@@ -252,7 +262,12 @@ impl AutoNarrow {
 
     /// Remember, per page in `changed`, whether its attaches moved between
     /// `before` and `after` this rebuild.
-    fn record(&mut self, changed: &HashSet<Handle>, before: &Ligaments, after: &Ligaments) {
+    pub(crate) fn record(
+        &mut self,
+        changed: &HashSet<Handle>,
+        before: &Ligaments,
+        after: &Ligaments,
+    ) {
         let attaches = |lig: &Ligaments, h| {
             lig.per_page
                 .get(h)
@@ -288,6 +303,31 @@ enum NarrowOutcome {
         pruned: Vec<String>,
     },
     ThresholdExceeded(String),
+}
+
+/// What [`Build::chase`] runs per round: compile the handles against the
+/// ligament cache, returning what they harvested, or `None` if that failed.
+type ChaseRound<'a> = dyn FnMut(&HashSet<Handle>, &Ligaments) -> Result<Option<Ligaments>> + 'a;
+
+/// How [`Build::chase`] ended.
+enum Chase {
+    /// No round found a new dependent: the rounds run, every handle compiled
+    /// in order, and the final ligament cache.
+    Settled {
+        rounds: usize,
+        order: Vec<Handle>,
+        ligaments: Ligaments,
+    },
+    /// A round's dependents crossed the threshold or the rounds never settled.
+    Exceeded(String),
+    /// A round's compile failed, leaving nothing to chase from.
+    Aborted,
+}
+
+/// One narrowed compile of a check; see [`Build::check_round`].
+struct CheckRound {
+    report: DiagnosticReport,
+    compiled: Option<(LabelIndex, Ligaments)>,
 }
 
 /// The result of [`Build::compile_spine`]: the built spine, the compiled
@@ -357,6 +397,9 @@ type MintOwners = HashMap<String, Handle>;
 
 /// Label of the metadata `rheo-document(owner:)` emits inside a minted page.
 const MINT_OWNER_LABEL: &str = "rheo-mint:owner";
+
+/// The reserved prefix of every `rheo-mint:` label.
+pub(crate) const MINT_LABEL_PREFIX: &str = "rheo-mint:";
 
 /// Everything [`Build::harvest`] reads off one compiled bundle.
 struct Harvest {
@@ -437,6 +480,113 @@ struct MouldedBundle {
     rheo_context: Arc<HashMap<String, crate::reticulate::VertebraInjection>>,
     bundle_source: Option<String>,
     reset_footnotes: bool,
+}
+
+/// [`Build::prepare_spine`]'s result: a plugin's spine, moulded and ready to
+/// compile, with the format values its context carries.
+struct PreparedSpine {
+    virtual_spine: VirtualSpine,
+    moulded: MouldedBundle,
+    target: Option<&'static str>,
+    ext: Option<&'static str>,
+}
+
+/// A project prepared once for a format, serving language-server page
+/// syntheses; see [`Build::lsp_session`].
+pub struct LspSession {
+    build: Arc<Build>,
+    plugin: usize,
+    prepared: PreparedSpine,
+    resolver: Arc<crate::packages::PackageResolver>,
+}
+
+impl LspSession {
+    /// The build this session synthesizes from.
+    pub fn build(&self) -> &Arc<Build> {
+        &self.build
+    }
+
+    /// `path` (project-relative) synthesized as [`Build::synthesize_for_lsp`]
+    /// does, with `buffers` read in place of the files they name.
+    pub fn page(&self, path: &str, buffers: &Buffers) -> Result<LspPage> {
+        self.world(buffers)?.lsp_page(path)
+    }
+
+    /// The project-relative path of every vertebra the bundle main includes,
+    /// in spine order. A vertebra `auto_index` synthesized has no file on disk.
+    pub fn pages(&self) -> impl Iterator<Item = &str> {
+        self.prepared
+            .virtual_spine
+            .vertebrae
+            .iter()
+            .map(|v| v.rel_path.as_str())
+    }
+
+    /// Each vertebra's project-relative path with its canonical handle, when
+    /// rheo emits that handle (not when an author's own label holds the name).
+    pub fn vertebrae(&self) -> impl Iterator<Item = (&str, Option<&Handle>)> {
+        self.prepared
+            .virtual_spine
+            .vertebrae
+            .iter()
+            .map(|v| (v.rel_path.as_str(), v.emit_handle.then_some(&v.handle)))
+    }
+
+    /// Every file the language server writes for its own compiler: rheo's
+    /// template modules under [`LSP_SUPPORT_DIR`], each as a project-relative
+    /// path and its inline-mode text.
+    pub fn support_files(&self) -> Result<Vec<(String, String)>> {
+        let world = self.world(&Buffers::default())?;
+        TEMPLATE_MODULES
+            .iter()
+            .map(|(module, _)| InlineContext::module_path(module))
+            .map(|path| Ok((path.clone(), world.lsp_page(&path)?.text)))
+            .collect()
+    }
+
+    /// The bundle re-moulded with the `[spine] prelude` text `buffers` holds,
+    /// when it differs from the one this session prepared with.
+    fn remoulded(&self, buffers: &Buffers) -> Option<MouldedBundle> {
+        let spine = &self.prepared.virtual_spine;
+        let prelude = spine.vertebra_prelude.as_ref()?;
+        let text = buffers.get(&self.build.project.root.join(&prelude.path))?;
+        (*text != prelude.text).then(|| {
+            let spine = spine.clone().with_vertebra_prelude(Some(SpinePrelude {
+                path: prelude.path.clone(),
+                text: text.clone(),
+            }));
+            self.build
+                .mould_bundle(&spine, self.build.plugins[self.plugin].as_ref())
+        })
+    }
+
+    fn world(&self, buffers: &Buffers) -> Result<RheoWorld> {
+        let remoulded = self.remoulded(buffers);
+        self.build.bundle_world(
+            self.build.plugins[self.plugin].as_ref(),
+            remoulded.as_ref().unwrap_or(&self.prepared.moulded),
+            self.prepared.global_context(&HashMap::new()),
+            &self.resolver,
+            true,
+            buffers,
+            self.build.incoming_ligaments.lock().clone(),
+        )
+    }
+}
+
+impl PreparedSpine {
+    /// The format-global context a compile of this spine is handed.
+    fn global_context(
+        &self,
+        title_overrides: &HashMap<String, String>,
+    ) -> crate::synth::typst_literal::TypstLiteral {
+        self.virtual_spine.global_context(FormatContext {
+            target: self.target,
+            ext: self.ext,
+            reset_footnotes: self.moulded.reset_footnotes,
+            title_overrides,
+        })
+    }
 }
 
 /// One plugin's resolved asset context — its output directory, its config
@@ -540,6 +690,8 @@ impl Build {
             ligaments: Mutex::new(Ligaments::default()),
             incoming_ligaments: Mutex::new(None),
             narrowed_outputs: Mutex::new(None),
+            seen_bytes: Mutex::new(HashMap::new()),
+            rebuild_skipped: std::sync::atomic::AtomicBool::new(false),
             written_pages: Mutex::new(HashMap::new()),
             mint_owners: Mutex::new(HashMap::new()),
             narrowed_pruned: Mutex::new(Vec::new()),
@@ -718,6 +870,37 @@ impl Build {
         self.narrowed_outputs.lock().take()
     }
 
+    /// Whether the last [`Build::rebuild_observed`] skipped compiling because
+    /// no changed path's bytes differed from the last ones it saw; the caller
+    /// then has nothing to push or reload.
+    pub fn rebuild_skipped(&self) -> bool {
+        self.rebuild_skipped
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Drops the paths whose bytes match what was last seen for them, and
+    /// records the current hash of every path that still exists. A path seen
+    /// for the first time, unreadable, or deleted is kept.
+    fn changed_bytes(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut seen = self.seen_bytes.lock();
+        paths
+            .iter()
+            .filter(|path| match std::fs::read(path) {
+                Ok(bytes) => {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    bytes.hash(&mut hasher);
+                    seen.insert((*path).clone(), hasher.finish()) != Some(hasher.finish())
+                }
+                Err(_) => {
+                    seen.remove(*path);
+                    true
+                }
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Take the relative page paths the last narrowed [`Build::rebuild`]
     /// deleted because a recompiled vertebra stopped minting them, leaving
     /// the list empty. Always empty after a full build.
@@ -765,6 +948,22 @@ impl Build {
         Arc::new(crate::packages::PackageResolver::new(
             &self.project.config.packages,
         ))
+    }
+
+    /// Every package `typ_files` import, transitively, resolved (and
+    /// pre-warmed when `auto_detect`), with the resolver that found them.
+    fn resolve_packages(
+        &self,
+        typ_files: &[PathBuf],
+        auto_detect: bool,
+    ) -> Result<(PackageIndex, Arc<crate::packages::PackageResolver>)> {
+        self.timed(phase::PACKAGES, None, || {
+            let resolver = self.package_resolver();
+            let package_imports =
+                crate::packages::scan_transitive_package_imports(typ_files, &resolver);
+            let packages = prewarm_and_resolve(&package_imports, auto_detect, &resolver)?;
+            Ok((packages, resolver))
+        })
     }
 
     fn auto_detects_packages(&self) -> bool {
@@ -838,40 +1037,17 @@ impl Build {
         packages: &PackageIndex,
         resolver: &Arc<crate::packages::PackageResolver>,
     ) -> Result<CompiledSpine> {
-        let SpineScanResult {
-            scan,
-            layout,
-            title,
-            prelude,
-        } = self.timed(phase::SPINE_SCAN, Some(plugin.name()), || {
-            self.resolve_spine_scan(plugin, plugin_section, content_dir)
-        })?;
-        let marrow_ctx = self.timed(phase::MARROW, Some(plugin.name()), || {
-            self.resolve_marrow(plugin, plugin_section, content_dir, packages)
-        })?;
-
-        let virtual_spine = self.build_virtual_spine(
-            scan,
-            layout,
-            title,
-            prelude,
-            marrow_ctx.marrow,
-            marrow_ctx.marrow_prologue,
+        let prepared = self.prepare_spine(
+            plugin,
+            plugin_section,
+            content_dir,
+            packages,
+            &Buffers::default(),
         )?;
-
-        let moulded = self.timed(phase::MOULD, Some(plugin.name()), || {
-            self.mould_bundle(&virtual_spine, plugin)
-        });
-
         let mut pass = self.compile_bundle_once(
             plugin,
-            &moulded,
-            virtual_spine.global_context(FormatContext {
-                target: marrow_ctx.target,
-                ext: marrow_ctx.ext,
-                reset_footnotes: moulded.reset_footnotes,
-                title_overrides: &HashMap::new(),
-            }),
+            &prepared.moulded,
+            prepared.global_context(&HashMap::new()),
             resolver,
         )?;
 
@@ -889,17 +1065,13 @@ impl Build {
         // rich content — for every vertebra whose beacon already resolves
         // correctly (see `docs/limitations.md`).
         if self.metadata_two_pass {
-            let title_overrides = Self::title_overrides_for_mismatch(&virtual_spine, &pass);
+            let title_overrides =
+                Self::title_overrides_for_mismatch(&prepared.virtual_spine, &pass);
             if !title_overrides.is_empty() {
                 pass = self.compile_bundle_once(
                     plugin,
-                    &moulded,
-                    virtual_spine.global_context(FormatContext {
-                        target: marrow_ctx.target,
-                        ext: marrow_ctx.ext,
-                        reset_footnotes: moulded.reset_footnotes,
-                        title_overrides: &title_overrides,
-                    }),
+                    &prepared.moulded,
+                    prepared.global_context(&title_overrides),
                     resolver,
                 )?;
             }
@@ -907,6 +1079,11 @@ impl Build {
 
         // Harvested from whichever pass is final (the gated second pass, when
         // it ran). See `Ligaments`.
+        let PreparedSpine {
+            virtual_spine,
+            moulded,
+            ..
+        } = prepared;
         let known_handles: HashSet<Handle> = virtual_spine
             .vertebrae
             .iter()
@@ -928,6 +1105,341 @@ impl Build {
         })
     }
 
+    /// `path` as a language server hands it to its own Typst compiler under
+    /// `format`: synthesized as a build would, but with rheo's context written
+    /// into the text rather than read off `sys.inputs`. `path` is
+    /// project-relative; the bundle main is `rheo_spine.typ`. Single-pass, so
+    /// the context never carries title overrides. `buffers` are read in place
+    /// of the files they name.
+    pub fn synthesize_for_lsp(
+        self: &Arc<Self>,
+        format: &str,
+        path: &str,
+        buffers: &Buffers,
+    ) -> Result<LspPage> {
+        self.lsp_session(format, buffers)?.page(path, buffers)
+    }
+
+    /// The project prepared once for `format` — packages, spine, marrow,
+    /// mould, global context — so many pages can be synthesized cheaply. It
+    /// shares the build, so it outlives the caller's handle; `buffers` are read for the prelude
+    /// and marrow only, so a change to those, to `rheo.toml`, or to the set
+    /// of pages needs a new session.
+    pub fn lsp_session(self: &Arc<Self>, format: &str, buffers: &Buffers) -> Result<LspSession> {
+        let plugin = self
+            .plugins
+            .iter()
+            .position(|p| p.name() == format)
+            .ok_or_else(|| {
+                RheoError::project_config(format!("format {format} is not selected for this build"))
+            })?;
+        let (prepared, resolver) = self.prepare_plugin(self.plugins[plugin].as_ref(), buffers)?;
+        Ok(LspSession {
+            build: Arc::clone(self),
+            plugin,
+            prepared,
+            resolver,
+        })
+    }
+
+    /// Every diagnostic and label a compile of the project reports, with
+    /// `buffers` read in place of the files they name; a compile that fails
+    /// has no labels. Compiles one format (HTML when selected, else the
+    /// first) in full and writes nothing.
+    pub fn check(&self, buffers: &Buffers) -> Result<(DiagnosticReport, LabelIndex)> {
+        self.check_in(&mut CheckSession::default(), buffers)
+    }
+
+    /// [`Build::check`], recompiling only the pages `buffers` and the files on
+    /// disk changed since `session`'s last check, plus their ligament
+    /// dependents, the way a `watch` rebuild narrows; the rest of the result
+    /// is the last check's. Compiles in full when there is no previous
+    /// check, when narrowing is off, or when the change reaches more than
+    /// pages (`rheo.toml`, the prelude, marrow, the set of pages).
+    pub fn check_in(
+        &self,
+        session: &mut CheckSession,
+        buffers: &Buffers,
+    ) -> Result<(DiagnosticReport, LabelIndex)> {
+        let plugin = self
+            .plugins
+            .iter()
+            .find(|p| p.name() == "html")
+            .or_else(|| self.plugins.first())
+            .ok_or_else(|| RheoError::project_config("no format is selected for this build"))?;
+        let plugin = plugin.as_ref();
+        let stamps = Stamps::of(
+            self.project
+                .current_typ_files()?
+                .into_iter()
+                .chain(self.project.config_path.clone()),
+        );
+        let (prepared, resolver) = self.prepare_plugin(plugin, buffers)?;
+        let content_dir = resolve_effective_content_dir(&self.project);
+        let content_dir = content_dir
+            .strip_prefix(&self.project.root)
+            .unwrap_or(&content_dir);
+
+        if let Some(done) = self.check_narrowed(
+            plugin,
+            session,
+            &prepared.virtual_spine,
+            &resolver,
+            (buffers, stamps.clone()),
+        )? {
+            return Ok(done);
+        }
+
+        let world = self.bundle_world(
+            plugin,
+            &prepared.moulded,
+            prepared.global_context(&HashMap::new()),
+            &resolver,
+            false,
+            buffers,
+            None,
+        )?;
+        let spine = &prepared.virtual_spine;
+        let handles: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
+        // A failed compile's errors are already in the world's report.
+        let compiled = self
+            .timed(phase::TYPST_COMPILE, Some(plugin.name()), || {
+                world.compile_bundle()
+            })
+            .ok()
+            .map(|bundle| {
+                let labels =
+                    LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir);
+                (labels, Self::harvest(&bundle, &handles).ligaments)
+            });
+        let report = world.take_diagnostics();
+        let labels = compiled.as_ref().map(|(labels, _)| labels.clone());
+        session.baseline = compiled.map(|(labels, ligaments)| Baseline {
+            buffers: buffers.clone(),
+            stamps,
+            handles,
+            ligaments,
+            labels,
+            report: report.clone(),
+        });
+        Ok((report, labels.unwrap_or_default()))
+    }
+
+    /// [`Build::check_in`]'s narrowed path: `None` when it declines, naming
+    /// why in `session`.
+    fn check_narrowed(
+        &self,
+        plugin: &dyn FormatPlugin,
+        session: &mut CheckSession,
+        spine: &VirtualSpine,
+        resolver: &Arc<crate::packages::PackageResolver>,
+        (buffers, stamps): (&Buffers, Stamps),
+    ) -> Result<Option<(DiagnosticReport, LabelIndex)>> {
+        let mut decline = |reason: &str| {
+            debug!(reason, "checking the whole project");
+            session.last = CheckPath::Full(reason.to_string());
+            Ok(None)
+        };
+        let Some(mut base) = session.baseline.take() else {
+            return decline("no previous check to narrow from");
+        };
+        if plugin.assembles_whole_spine() {
+            return decline("the format assembles the whole spine into one file");
+        }
+        let handles: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
+        if handles != base.handles {
+            return decline("the set of pages changed");
+        }
+        let changed_files = base.changed_files(buffers, &stamps);
+        if changed_files.is_empty() {
+            base.buffers = buffers.clone();
+            base.stamps = stamps;
+            let done = (base.report.clone(), base.labels.clone());
+            session.baseline = Some(base);
+            session.last = CheckPath::Unchanged;
+            return Ok(Some(done));
+        }
+        let changed = match Self::dispatch_decision(
+            spine,
+            &changed_files,
+            &self.project.root,
+            true,
+            self.project.config.narrowed_rebuilds_enabled(),
+        ) {
+            RebuildDecision::Narrow(changed) => changed,
+            RebuildDecision::Full(reason) => return decline(&reason),
+        };
+        if self.project.config.narrow_mode() == NarrowMode::Auto
+            && let Some(reason) = session.auto.blocker(&changed, &base.ligaments)
+        {
+            return decline(&reason);
+        }
+
+        let (mut report, mut labels) = (base.report.clone(), base.labels.clone());
+        let files = |handles: &HashSet<Handle>| -> HashSet<String> {
+            spine
+                .vertebrae
+                .iter()
+                .filter(|v| handles.contains(&v.handle))
+                .map(|v| v.rel_path.clone())
+                .collect()
+        };
+        let chased = self.chase(
+            spine.vertebrae.len(),
+            &changed,
+            base.ligaments.clone(),
+            &mut |round, cached| {
+                let fresh = self.check_round(plugin, spine, round, cached, resolver, buffers)?;
+                let files = files(round);
+                report = report.replaced_by(fresh.report, &files);
+                Ok(fresh.compiled.map(|(round_labels, ligaments)| {
+                    labels = labels.replaced_by(round_labels, round, &files);
+                    ligaments
+                }))
+            },
+            &mut |_| {},
+        )?;
+        let (path, ligaments) = match chased {
+            Chase::Exceeded(reason) => return decline(&reason),
+            Chase::Settled {
+                rounds,
+                order,
+                ligaments,
+            } => {
+                session.auto.record(&changed, &base.ligaments, &ligaments);
+                (
+                    CheckPath::Narrowed {
+                        rounds,
+                        handles: order,
+                    },
+                    ligaments,
+                )
+            }
+            Chase::Aborted => (
+                CheckPath::Narrowed {
+                    rounds: 1,
+                    handles: changed.iter().cloned().collect(),
+                },
+                base.ligaments,
+            ),
+        };
+        let done = (
+            report.clone(),
+            if report.has_errors() {
+                LabelIndex::default()
+            } else {
+                labels.clone()
+            },
+        );
+        session.baseline = Some(Baseline {
+            buffers: buffers.clone(),
+            stamps,
+            handles,
+            ligaments,
+            labels,
+            report,
+        });
+        session.last = path;
+        Ok(Some(done))
+    }
+
+    /// One compile of only `subset`, for a check: its diagnostics, and when
+    /// it succeeded its labels and harvested ligaments.
+    fn check_round(
+        &self,
+        plugin: &dyn FormatPlugin,
+        spine: &VirtualSpine,
+        subset: &HashSet<Handle>,
+        cached: &Ligaments,
+        resolver: &Arc<crate::packages::PackageResolver>,
+        buffers: &Buffers,
+    ) -> Result<CheckRound> {
+        let (moulded, context) = self.subset_inputs(plugin, spine, subset);
+        let world = self.bundle_world(
+            plugin,
+            &moulded,
+            context,
+            resolver,
+            false,
+            buffers,
+            Some(cached.clone()),
+        )?;
+        let content_dir = resolve_effective_content_dir(&self.project);
+        let content_dir = content_dir
+            .strip_prefix(&self.project.root)
+            .unwrap_or(&content_dir);
+        let known: HashSet<Handle> = spine.vertebrae.iter().map(|v| v.handle.clone()).collect();
+        let compiled = self
+            .timed(phase::TYPST_COMPILE, Some(plugin.name()), || {
+                world.compile_bundle()
+            })
+            .ok()
+            .map(|bundle| {
+                (
+                    LabelIndex::from_bundle(&bundle, &world, &spine.vertebrae, content_dir),
+                    Self::harvest(&bundle, &known).ligaments,
+                )
+            });
+        Ok(CheckRound {
+            report: world.take_diagnostics(),
+            compiled,
+        })
+    }
+
+    /// Packages and the prepared single-pass spine for `plugin`: everything
+    /// short of building a world.
+    fn prepare_plugin(
+        &self,
+        plugin: &dyn FormatPlugin,
+        buffers: &Buffers,
+    ) -> Result<(PreparedSpine, Arc<crate::packages::PackageResolver>)> {
+        let default_section = PluginSection::default();
+        let plugin_section = self
+            .project
+            .config
+            .plugin_sections
+            .get(plugin.name())
+            .unwrap_or(&default_section);
+        let typ_files = self.project.current_typ_files()?;
+        let (packages, resolver) =
+            self.resolve_packages(&typ_files, plugin_section.auto_detect_packages.get())?;
+        let content_dir = resolve_effective_content_dir(&self.project);
+        let prepared =
+            self.prepare_spine(plugin, plugin_section, &content_dir, &packages, buffers)?;
+        Ok((prepared, resolver))
+    }
+
+    /// Scan, assemble and mould `plugin`'s spine: everything short of
+    /// compiling it.
+    fn prepare_spine(
+        &self,
+        plugin: &dyn FormatPlugin,
+        plugin_section: &PluginSection,
+        content_dir: &Path,
+        packages: &PackageIndex,
+        buffers: &Buffers,
+    ) -> Result<PreparedSpine> {
+        let scan = self.timed(phase::SPINE_SCAN, Some(plugin.name()), || {
+            self.resolve_spine_scan(plugin, plugin_section, content_dir, buffers)
+        })?;
+        let marrow_ctx = self.timed(phase::MARROW, Some(plugin.name()), || {
+            self.resolve_marrow(plugin, plugin_section, content_dir, packages, buffers)
+        })?;
+
+        let virtual_spine =
+            self.build_virtual_spine(scan, marrow_ctx.marrow, marrow_ctx.marrow_prologue, buffers)?;
+
+        let moulded = self.timed(phase::MOULD, Some(plugin.name()), || {
+            self.mould_bundle(&virtual_spine, plugin)
+        });
+        Ok(PreparedSpine {
+            virtual_spine,
+            moulded,
+            target: marrow_ctx.target,
+            ext: marrow_ctx.ext,
+        })
+    }
+
     /// Merge the spine config and scan `content_dir` for `plugin`'s spine —
     /// the base spine (directory scan, or a one-node flat spine for a
     /// single-file project), customized by the three config knobs (exclude,
@@ -937,6 +1449,7 @@ impl Build {
         plugin: &dyn FormatPlugin,
         plugin_section: &PluginSection,
         content_dir: &Path,
+        buffers: &Buffers,
     ) -> Result<SpineScanResult> {
         let spine = crate::config::Spine::merged_over(
             plugin_section.spine.as_ref(),
@@ -977,7 +1490,7 @@ impl Build {
             None => None,
             Some(rel) => {
                 let path = content_dir.join(rel);
-                let text = std::fs::read_to_string(&path).map_err(|e| {
+                let text = buffers.read_to_string(&path).map_err(|e| {
                     RheoError::io(e, format!("reading spine prelude '{}'", path.display()))
                 })?;
                 // The project-relative display path — what every other
@@ -1024,6 +1537,7 @@ impl Build {
         plugin_section: &PluginSection,
         content_dir: &Path,
         packages: &PackageIndex,
+        buffers: &Buffers,
     ) -> Result<MarrowContext> {
         let target = plugin.rheo_target();
         let ext = target.map(|_| plugin.extension());
@@ -1050,14 +1564,16 @@ impl Build {
                 (crate::MARROW_PROLOGUE_FILE, &mut marrow_prologue),
                 (crate::MARROW_EPILOGUE_FILE, &mut marrow),
             ] {
-                if let Some(source) = read_marrow_at(&self.project.root, &content_dir.join(name))? {
+                if let Some(source) =
+                    read_marrow_at(&self.project.root, &content_dir.join(name), buffers)?
+                {
                     into.push(source);
                     explicit = true;
                 }
             }
             if !explicit {
                 let bare = content_dir.join(self.project.config.marrow_file());
-                if let Some(source) = read_marrow_at(&self.project.root, &bare)? {
+                if let Some(source) = read_marrow_at(&self.project.root, &bare, buffers)? {
                     match self.project.config.marrow_is_epilogue() {
                         true => marrow.push(source),
                         false => marrow_prologue.push(source),
@@ -1074,18 +1590,21 @@ impl Build {
         })
     }
 
-    /// Build and collision-check the `VirtualSpine` from a resolved scan,
-    /// layout, title, and marrow.
+    /// Build and collision-check the `VirtualSpine` from a resolved scan
+    /// and marrow.
     fn build_virtual_spine(
         &self,
-        scan: SpineScan,
-        layout: SpineLayout,
-        title: Option<String>,
-        prelude: Option<SpinePrelude>,
+        SpineScanResult {
+            scan,
+            layout,
+            title,
+            prelude,
+        }: SpineScanResult,
         marrow: Vec<MarrowSource>,
         marrow_prologue: Vec<MarrowSource>,
+        buffers: &Buffers,
     ) -> Result<VirtualSpine> {
-        let virtual_spine = VirtualSpine::build(scan, &self.project.root, layout)?
+        let virtual_spine = VirtualSpine::build_with(scan, &self.project.root, layout, buffers)?
             .with_title(title)
             .with_vertebra_prelude(prelude)
             .with_marrow(marrow)
@@ -1146,16 +1665,20 @@ impl Build {
             .collect()
     }
 
-    /// Compile the moulded bundle main once — the shared step behind both the
-    /// ordinary single pass and the gated second pass of `compile_spine`.
-    fn compile_bundle_once(
+    /// The world `plugin` compiles `moulded` in, its context seeded onto
+    /// `sys.inputs` or, with `inline_context`, written into the served text.
+    #[allow(clippy::too_many_arguments)]
+    fn bundle_world(
         &self,
         plugin: &dyn FormatPlugin,
         moulded: &MouldedBundle,
         global_context: crate::synth::typst_literal::TypstLiteral,
         resolver: &Arc<crate::packages::PackageResolver>,
-    ) -> Result<CompiledBundlePass> {
-        let world = RheoWorld::new_for_bundle(
+        inline_context: bool,
+        buffers: &Buffers,
+        ligaments: Option<Ligaments>,
+    ) -> Result<RheoWorld> {
+        RheoWorld::new_for_bundle(
             &self.project.root,
             moulded.main.clone(),
             crate::world::WorldSpec {
@@ -1167,7 +1690,7 @@ impl Build {
                 fonts: Some(self.fonts()),
                 user_inputs: self.inputs.clone(),
                 packages: Some(Arc::clone(resolver)),
-                ligaments: self.incoming_ligaments.lock().clone(),
+                ligaments,
                 image_assets: plugin.name() == "html"
                     && self
                         .project
@@ -1175,8 +1698,30 @@ impl Build {
                         .plugin_section(plugin.name())
                         .image_assets
                         .get(),
+                inline_context,
+                buffers: buffers.relative_to(&self.project.root),
                 ..Default::default()
             },
+        )
+    }
+
+    /// Compile the moulded bundle main once — the shared step behind both the
+    /// ordinary single pass and the gated second pass of `compile_spine`.
+    fn compile_bundle_once(
+        &self,
+        plugin: &dyn FormatPlugin,
+        moulded: &MouldedBundle,
+        global_context: crate::synth::typst_literal::TypstLiteral,
+        resolver: &Arc<crate::packages::PackageResolver>,
+    ) -> Result<CompiledBundlePass> {
+        let world = self.bundle_world(
+            plugin,
+            moulded,
+            global_context,
+            resolver,
+            false,
+            &Buffers::default(),
+            self.incoming_ligaments.lock().clone(),
         )?;
         self.enable_typst_instrumentation();
         // Drained whether or not the compile succeeded: a failed pass's
@@ -1532,17 +2077,8 @@ impl Build {
             .plugin_sections
             .get(serving_plugin.name())
             .unwrap_or(&default_section);
-        let (packages, package_resolver) = self.timed(phase::PACKAGES, None, || {
-            let resolver = self.package_resolver();
-            let package_imports =
-                crate::packages::scan_transitive_package_imports(&typ_files, &resolver);
-            let packages = prewarm_and_resolve(
-                &package_imports,
-                plugin_section.auto_detect_packages.get(),
-                &resolver,
-            )?;
-            Ok::<_, RheoError>((packages, resolver))
-        })?;
+        let (packages, package_resolver) =
+            self.resolve_packages(&typ_files, plugin_section.auto_detect_packages.get())?;
 
         // Resolving copies CSS/JS to disk too, so the dev server can serve them
         // as a fallback for requests the VirtualFs does not satisfy. A failure
@@ -1799,15 +2335,8 @@ impl Build {
         // Scan .typ files for package imports once, and resolve each imported
         // package (a directory probe plus a `typst.toml` parse) once — both
         // shared across every plugin in this build.
-        let packages = self.timed(phase::PACKAGES, None, || {
-            let resolver = self.package_resolver();
-            let package_imports =
-                crate::packages::scan_transitive_package_imports(&typ_files, &resolver);
-            let packages =
-                prewarm_and_resolve(&package_imports, self.auto_detects_packages(), &resolver)?;
-            Ok::<_, RheoError>((packages, resolver))
-        })?;
-        let (packages, package_resolver) = packages;
+        let (packages, package_resolver) =
+            self.resolve_packages(&typ_files, self.auto_detects_packages())?;
 
         let content_dir = resolve_effective_content_dir(&self.project);
 
@@ -1965,26 +2494,53 @@ impl Build {
         changed_paths: &[PathBuf],
         on_round: &mut dyn FnMut(&[String]),
     ) -> Result<CompilationResults> {
+        *self.narrowed_outputs.lock() = None;
+        self.narrowed_pruned.lock().clear();
+        self.rebuild_skipped
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let changed_owned;
+        let mut changed_paths = changed_paths;
+        if !changed_paths.is_empty() {
+            changed_owned = self.changed_bytes(changed_paths);
+            if changed_owned.is_empty() {
+                debug!("changed files are byte-identical to the last seen, skipping rebuild");
+                self.rebuild_skipped
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(CompilationResults::new());
+            }
+            changed_paths = &changed_owned;
+        }
+        let result = self.rebuild_changed(changed_paths, on_round);
+        if result
+            .as_ref()
+            .map_or(true, CompilationResults::has_failures)
+        {
+            let mut seen = self.seen_bytes.lock();
+            for p in changed_paths {
+                seen.remove(p);
+            }
+        }
+        result
+    }
+
+    /// The rebuild proper, after the byte-identical skip check.
+    fn rebuild_changed(
+        &self,
+        changed_paths: &[PathBuf],
+        on_round: &mut dyn FnMut(&[String]),
+    ) -> Result<CompilationResults> {
         let typ_files = self.project.current_typ_files()?;
         if typ_files.is_empty() {
             return Err(RheoError::project_config("no .typ files found in project"));
         }
-        *self.narrowed_outputs.lock() = None;
-        self.narrowed_pruned.lock().clear();
         if changed_paths.is_empty() {
             return self.run();
         }
 
         let content_dir = resolve_effective_content_dir(&self.project);
         let default_section = PluginSection::default();
-        let (packages, package_resolver) = self.timed(phase::PACKAGES, None, || {
-            let resolver = self.package_resolver();
-            let package_imports =
-                crate::packages::scan_transitive_package_imports(&typ_files, &resolver);
-            let packages =
-                prewarm_and_resolve(&package_imports, self.auto_detects_packages(), &resolver)?;
-            Ok::<_, RheoError>((packages, resolver))
-        })?;
+        let (packages, package_resolver) =
+            self.resolve_packages(&typ_files, self.auto_detects_packages())?;
 
         let warm = self.has_built.load(std::sync::atomic::Ordering::Relaxed);
 
@@ -2003,19 +2559,24 @@ impl Build {
         let mut plans: Vec<Plan> = Vec::with_capacity(self.plugins.len());
         let mut fallback: Option<String> = None;
 
+        let buffers = Buffers::default();
         for plugin in &self.plugins {
             let ctx =
                 self.plugin_asset_context(plugin.as_ref(), &packages, &default_section, true)?;
-            let scan = self.resolve_spine_scan(plugin.as_ref(), ctx.section, &content_dir)?;
-            let marrow_ctx =
-                self.resolve_marrow(plugin.as_ref(), ctx.section, &content_dir, &packages)?;
+            let scan =
+                self.resolve_spine_scan(plugin.as_ref(), ctx.section, &content_dir, &buffers)?;
+            let marrow_ctx = self.resolve_marrow(
+                plugin.as_ref(),
+                ctx.section,
+                &content_dir,
+                &packages,
+                &buffers,
+            )?;
             let virtual_spine = self.build_virtual_spine(
-                scan.scan,
-                scan.layout,
-                scan.title,
-                scan.prelude,
+                scan,
                 marrow_ctx.marrow,
                 marrow_ctx.marrow_prologue,
+                &buffers,
             )?;
 
             if fallback.is_none() && plugin.assembles_whole_spine() {
@@ -2219,13 +2780,11 @@ impl Build {
         RebuildDecision::Narrow(handles)
     }
 
-    /// Run one plugin's narrowed-compile fixpoint loop (decisions 4-6):
-    /// compile the changed handles, harvest, diff attaches against the
-    /// cached ligaments to find which bound keys moved, compile the
-    /// dependents, repeat until a round finds nothing new. Returns the
-    /// total round count and every handle recompiled across every round on
-    /// success, or a fallback reason (decision 6's threshold) that aborts
-    /// the WHOLE rebuild to a full one.
+    /// Run one plugin's narrowed-compile fixpoint loop (decisions 4-6): see
+    /// [`Build::chase`]. Each round compiles its handles and writes their
+    /// outputs. Returns the total round count and every handle recompiled
+    /// across every round on success, or a fallback reason (decision 6's
+    /// threshold) that aborts the WHOLE rebuild to a full one.
     #[allow(clippy::too_many_arguments)]
     fn narrow_one_plugin(
         &self,
@@ -2236,25 +2795,103 @@ impl Build {
         package_resolver: &Arc<crate::packages::PackageResolver>,
         on_round: &mut dyn FnMut(&[String]),
     ) -> Result<NarrowOutcome> {
-        let total_vertebrae = virtual_spine.vertebrae.len();
-        let threshold = (total_vertebrae as f64 * NARROWED_REBUILD_DEPENDENT_FRACTION)
-            .floor()
-            .max(1.0);
-
         let equation_style = Self::existing_equation_style(plugin, ctx, virtual_spine);
-        let mut cached = self.ligaments();
-        let mut round_handles = changed.clone();
-        let mut seen: HashSet<Handle> = HashSet::new();
-        let mut order: Vec<Handle> = Vec::new();
-        let mut rounds = 0usize;
         let mut written: Vec<String> = Vec::new();
         let mut emitted_pages: HashSet<String> = HashSet::new();
         let mut minted: MintOwners = MintOwners::new();
 
+        let chased = self.chase(
+            virtual_spine.vertebrae.len(),
+            changed,
+            self.ligaments(),
+            &mut |round_handles, cached| {
+                self.begin_rebuild_timings(false);
+                let (
+                    pass,
+                    Harvest {
+                        ligaments: harvested,
+                        mint_owners,
+                    },
+                ) = self.compile_bundle_subset(
+                    plugin,
+                    virtual_spine,
+                    round_handles,
+                    cached.clone(),
+                    package_resolver,
+                )?;
+                minted.extend(mint_owners);
+
+                let (this_round_written, this_round_pages) = self.write_subset_outputs(
+                    plugin,
+                    ctx,
+                    virtual_spine,
+                    pass,
+                    equation_style.as_deref(),
+                )?;
+                // Every round, not only at the fixpoint: a later round's
+                // `ThresholdExceeded` falls back to a full run, which must still
+                // prune what this round wrote.
+                self.written_pages
+                    .lock()
+                    .entry(plugin.name().to_string())
+                    .or_default()
+                    .extend(this_round_pages.iter().cloned());
+                emitted_pages.extend(this_round_pages);
+                for path in &this_round_written {
+                    if !written.contains(path) {
+                        written.push(path.clone());
+                    }
+                }
+                on_round(&this_round_written);
+                Ok(Some(harvested))
+            },
+            &mut |cached| *self.ligaments.lock() = cached.clone(),
+        )?;
+
+        Ok(match chased {
+            Chase::Settled { rounds, order, .. } => {
+                let seen: HashSet<Handle> = order.iter().cloned().collect();
+                let pruned = self.prune_narrowed(plugin, ctx, &seen, &emitted_pages, minted);
+                NarrowOutcome::Fixpoint {
+                    rounds,
+                    handles: order,
+                    written,
+                    pruned,
+                }
+            }
+            Chase::Exceeded(reason) => NarrowOutcome::ThresholdExceeded(reason),
+            Chase::Aborted => unreachable!("a writing round never aborts"),
+        })
+    }
+
+    /// The narrowed fixpoint: `round` compiles a set of handles against the
+    /// ligament cache and returns what they harvested, `None` when the
+    /// compile failed and the chase must stop. The attaches that moved
+    /// between the cache and the harvest name the keys whose binders are the
+    /// next round's handles, until a round finds nothing new. `store` sees
+    /// the cache after every round. `total_vertebrae` sets decision 6's
+    /// threshold.
+    fn chase(
+        &self,
+        total_vertebrae: usize,
+        changed: &HashSet<Handle>,
+        mut cached: Ligaments,
+        round: &mut ChaseRound<'_>,
+        store: &mut dyn FnMut(&Ligaments),
+    ) -> Result<Chase> {
+        let threshold = (total_vertebrae as f64 * NARROWED_REBUILD_DEPENDENT_FRACTION)
+            .floor()
+            .max(1.0);
+
+        let mut round_handles = changed.clone();
+        let mut seen: HashSet<Handle> = HashSet::new();
+        let mut order: Vec<Handle> = Vec::new();
+        let mut rounds = 0usize;
+
         loop {
             rounds += 1;
             if rounds > NARROWED_REBUILD_MAX_ROUNDS {
-                return Ok(NarrowOutcome::ThresholdExceeded(format!(
+                return Ok(Chase::Exceeded(format!(
                     "narrowed rebuild did not settle within {NARROWED_REBUILD_MAX_ROUNDS} rounds"
                 )));
             }
@@ -2264,44 +2901,9 @@ impl Build {
                 }
             }
 
-            self.begin_rebuild_timings(false);
-            let (
-                pass,
-                Harvest {
-                    ligaments: harvested,
-                    mint_owners,
-                },
-            ) = self.compile_bundle_subset(
-                plugin,
-                virtual_spine,
-                &round_handles,
-                cached.clone(),
-                package_resolver,
-            )?;
-            minted.extend(mint_owners);
-
-            let (this_round_written, this_round_pages) = self.write_subset_outputs(
-                plugin,
-                ctx,
-                virtual_spine,
-                pass,
-                equation_style.as_deref(),
-            )?;
-            // Every round, not only at the fixpoint: a later round's
-            // `ThresholdExceeded` falls back to a full run, which must still
-            // prune what this round wrote.
-            self.written_pages
-                .lock()
-                .entry(plugin.name().to_string())
-                .or_default()
-                .extend(this_round_pages.iter().cloned());
-            emitted_pages.extend(this_round_pages);
-            for path in &this_round_written {
-                if !written.contains(path) {
-                    written.push(path.clone());
-                }
-            }
-            on_round(&this_round_written);
+            let Some(harvested) = round(&round_handles, &cached)? else {
+                return Ok(Chase::Aborted);
+            };
 
             let mut changed_keys: HashSet<String> = HashSet::new();
             for handle in &round_handles {
@@ -2315,37 +2917,29 @@ impl Build {
                 }
             }
 
-            *self.ligaments.lock() = cached.clone();
+            store(&cached);
 
-            if changed_keys.is_empty() {
-                let pruned = self.prune_narrowed(plugin, ctx, &seen, &emitted_pages, minted);
-                return Ok(NarrowOutcome::Fixpoint {
-                    rounds,
-                    handles: order,
-                    written,
-                    pruned,
-                });
-            }
-
-            let dependents: HashSet<Handle> = cached
-                .per_page
-                .iter()
-                .filter(|(h, _)| !round_handles.contains(*h))
-                .filter(|(_, lig)| lig.binds.iter().any(|b| bind_matches(b, &changed_keys)))
-                .map(|(h, _)| h.clone())
-                .collect();
+            let dependents: HashSet<Handle> = if changed_keys.is_empty() {
+                HashSet::new()
+            } else {
+                cached
+                    .per_page
+                    .iter()
+                    .filter(|(h, _)| !round_handles.contains(*h))
+                    .filter(|(_, lig)| lig.binds.iter().any(|b| bind_matches(b, &changed_keys)))
+                    .map(|(h, _)| h.clone())
+                    .collect()
+            };
 
             if dependents.is_empty() {
-                let pruned = self.prune_narrowed(plugin, ctx, &seen, &emitted_pages, minted);
-                return Ok(NarrowOutcome::Fixpoint {
+                return Ok(Chase::Settled {
                     rounds,
-                    handles: order,
-                    written,
-                    pruned,
+                    order,
+                    ligaments: cached,
                 });
             }
             if dependents.len() as f64 > threshold {
-                return Ok(NarrowOutcome::ThresholdExceeded(format!(
+                return Ok(Chase::Exceeded(format!(
                     "dependent set ({} vertebra(e)) exceeded the {:.0}% narrowed-rebuild threshold",
                     dependents.len(),
                     NARROWED_REBUILD_DEPENDENT_FRACTION * 100.0
@@ -2440,6 +3034,39 @@ impl Build {
             .collect()
     }
 
+    /// What a compile of only `subset` of `virtual_spine` (marrow still
+    /// spliced in full) is handed: the moulded bundle and its global context.
+    fn subset_inputs(
+        &self,
+        plugin: &dyn FormatPlugin,
+        virtual_spine: &VirtualSpine,
+        subset: &HashSet<Handle>,
+    ) -> (MouldedBundle, crate::synth::typst_literal::TypstLiteral) {
+        let moulded = virtual_spine.mould_subset(subset);
+        let reset_footnotes = self
+            .project
+            .config
+            .plugin_section(plugin.name())
+            .reset_footnotes
+            .get();
+        let bundle = MouldedBundle {
+            main: moulded.main,
+            main_map: moulded.main_map,
+            sources: Arc::new(moulded.sources),
+            rheo_context: Arc::new(virtual_spine.vertebra_injections()),
+            bundle_source: None,
+            reset_footnotes,
+        };
+        let target = plugin.rheo_target();
+        let context = virtual_spine.global_context(FormatContext {
+            target,
+            ext: target.map(|_| plugin.extension()),
+            reset_footnotes,
+            title_overrides: &HashMap::new(),
+        });
+        (bundle, context)
+    }
+
     /// Compile only `subset` of `virtual_spine` (marrow still spliced in
     /// full), feeding `incoming` onto `sys.inputs.rheo-ligaments`, and
     /// harvest the result. The shared step behind every round of
@@ -2452,41 +3079,14 @@ impl Build {
         incoming: Ligaments,
         resolver: &Arc<crate::packages::PackageResolver>,
     ) -> Result<(CompiledBundlePass, Harvest)> {
-        let moulded = virtual_spine.mould_subset(subset);
-        let rheo_context = virtual_spine.vertebra_injections();
-        let reset_footnotes = self
-            .project
-            .config
-            .plugin_section(plugin.name())
-            .reset_footnotes
-            .get();
-        let moulded_bundle = MouldedBundle {
-            main: moulded.main,
-            main_map: moulded.main_map,
-            sources: Arc::new(moulded.sources),
-            rheo_context: Arc::new(rheo_context),
-            bundle_source: None,
-            reset_footnotes,
-        };
+        let (moulded_bundle, global_context) = self.subset_inputs(plugin, virtual_spine, subset);
 
         // The feed is the whole cache, whichever pages compile, so the library
         // hashes the same every round. A recompiled page's fed copy can be
         // stale; the reader (rookery's `_reg-final`) drops it.
         self.set_incoming_ligaments(incoming);
 
-        let target = plugin.rheo_target();
-        let ext = target.map(|_| plugin.extension());
-        let pass = self.compile_bundle_once(
-            plugin,
-            &moulded_bundle,
-            virtual_spine.global_context(FormatContext {
-                target,
-                ext,
-                reset_footnotes,
-                title_overrides: &HashMap::new(),
-            }),
-            resolver,
-        )?;
+        let pass = self.compile_bundle_once(plugin, &moulded_bundle, global_context, resolver)?;
 
         let known_handles: HashSet<Handle> = virtual_spine
             .vertebrae
@@ -2796,8 +3396,8 @@ fn rebuild_trace_filename(idx: usize, devserver: bool) -> String {
 /// was read from; `None` when it does not exist. Any other read error is
 /// fatal — a marrow present but unreadable would otherwise mint none of the
 /// pages it exists to mint, on a green build.
-fn read_marrow_at(root: &Path, path: &Path) -> Result<Option<MarrowSource>> {
-    match std::fs::read_to_string(path) {
+fn read_marrow_at(root: &Path, path: &Path, buffers: &Buffers) -> Result<Option<MarrowSource>> {
+    match buffers.read_to_string(path) {
         Ok(text) => {
             let origin = pathdiff::diff_paths(path, root)
                 .unwrap_or_else(|| path.to_path_buf())
@@ -2921,6 +3521,7 @@ fn resolve_font_dirs(project: &ProjectConfig, cli_font_dirs: &[PathBuf]) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BUNDLE_MAIN_PATH;
     use std::sync::Mutex;
     use typst::foundations::{Repr, Value};
 
@@ -4521,6 +5122,80 @@ mod tests {
         assert_eq!(full_rounds, 0, "the full path never calls on_round");
     }
 
+    /// A watch change set whose bytes are identical to the last seen skips
+    /// the rebuild; changed, deleted and first-seen paths rebuild.
+    #[test]
+    fn rebuild_skips_byte_identical_change_sets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = ["a", "b"];
+        for n in names {
+            write_vertebra(root, n, &format!("= {n}\n"));
+        }
+        let captured = Arc::new(Captured::default());
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(captured));
+        let build = Build::prepare(
+            ligaments_project(root, &names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        build.run().expect("initial full build");
+
+        let a = root.join("content/a.typ");
+        let rebuilds = |paths: &[PathBuf]| {
+            build.rebuild(paths).expect("rebuild");
+            !build.rebuild_skipped()
+        };
+        assert!(
+            rebuilds(std::slice::from_ref(&a)),
+            "first sighting rebuilds"
+        );
+        assert!(
+            !rebuilds(std::slice::from_ref(&a)),
+            "identical re-save is skipped"
+        );
+        write_vertebra(root, "a", "= a changed\n");
+        assert!(rebuilds(std::slice::from_ref(&a)), "changed bytes rebuild");
+        assert!(!rebuilds(std::slice::from_ref(&a)), "then identical skips");
+        std::fs::remove_file(&a).expect("delete");
+        assert!(rebuilds(std::slice::from_ref(&a)), "deleted path rebuilds");
+        assert!(rebuilds(&[]), "empty set still means a full run");
+    }
+
+    /// A rebuild that fails must not leave its bytes marked seen, or the next
+    /// identical save is skipped and the failure never re-shown.
+    #[test]
+    fn rebuild_after_a_failure_is_not_skipped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = ["a", "b"];
+        for n in names {
+            write_vertebra(root, n, &format!("= {n}\n"));
+        }
+        let captured = Arc::new(Captured::default());
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(captured));
+        let build = Build::prepare(
+            ligaments_project(root, &names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build");
+        build.run().expect("initial full build");
+
+        let a = root.join("content/a.typ");
+        write_vertebra(root, "a", "#panic(\"x\")\n");
+        let failed = build
+            .rebuild(std::slice::from_ref(&a))
+            .map_or(true, |r| r.has_failures());
+        assert!(failed, "the broken page fails the rebuild");
+        let _ = build.rebuild(std::slice::from_ref(&a));
+        assert!(
+            !build.rebuild_skipped(),
+            "unchanged bytes retry after a failure"
+        );
+    }
+
     /// typst-html puts the equation CSS on every page of a compile with math
     /// anywhere; a narrowed rebuild of a math-free page must keep it.
     #[test]
@@ -5185,5 +5860,672 @@ mod tests {
             "the full run must prune the page the narrowed rebuild minted"
         );
         assert!(page("minted/index.html").exists());
+    }
+
+    fn checked(
+        root: &Path,
+        names: &[&str],
+        buffers: &[(&str, &str)],
+    ) -> (DiagnosticReport, LabelIndex) {
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        Build::prepare(
+            ligaments_project(root, names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build")
+        .check(
+            &buffers
+                .iter()
+                .map(|(rel, text)| (root.join(rel), text.to_string()))
+                .collect(),
+        )
+        .expect("check")
+    }
+
+    fn errors_in((report, _): &(DiagnosticReport, LabelIndex)) -> Vec<String> {
+        report
+            .diagnostics()
+            .iter()
+            .filter(|d| d.severity == crate::diagnostics::Severity::Error)
+            .map(|d| {
+                d.span
+                    .as_ref()
+                    .map_or_else(String::new, |s| report.files()[s.file].name.clone())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn check_reports_an_error_in_a_buffered_vertebra() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n");
+
+        let report = checked(root, &["a", "b"], &[("content/a.typ", "#nope()\n")]);
+        assert_eq!(errors_in(&report), ["content/a.typ"]);
+        assert!(!root.join("build").exists(), "check must write nothing");
+    }
+
+    #[test]
+    fn check_without_buffers_reads_disk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n");
+
+        assert!(errors_in(&checked(root, &["a", "b"], &[])).is_empty());
+        assert!(!root.join("build").exists(), "check must write nothing");
+    }
+
+    #[test]
+    fn check_reads_a_buffered_import() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "#import \"/lib.typ\": x\n#x\n");
+        std::fs::write(root.join("lib.typ"), "#let x = 1\n").expect("write lib");
+
+        assert!(errors_in(&checked(root, &["a"], &[])).is_empty());
+        let report = checked(root, &["a"], &[("lib.typ", "#let x = nope\n")]);
+        assert_eq!(errors_in(&report), ["lib.typ"]);
+    }
+
+    /// Typst stops evaluating at its first error, so of two broken pages only
+    /// one is reported.
+    #[test]
+    fn check_of_two_broken_pages_reports_one_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "#nope-a()\n");
+        write_vertebra(root, "b", "#nope-b()\n");
+
+        assert_eq!(errors_in(&checked(root, &["a", "b"], &[])).len(), 1);
+    }
+
+    fn lsp_text(root: &Path, buffers: &[(&str, &str)]) -> String {
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let mut project = ligaments_project(root, &["a"]);
+        project.config.spine = Some(crate::config::Spine {
+            prelude: Some("prelude.typ".to_string()),
+            ..Default::default()
+        });
+        Arc::new(
+            Build::prepare(project, vec![plugin], BuildOptions::default()).expect("prepare build"),
+        )
+        .synthesize_for_lsp(
+            "html",
+            "content/a.typ",
+            &buffers
+                .iter()
+                .map(|(rel, text)| (root.join(rel), text.to_string()))
+                .collect(),
+        )
+        .expect("synthesize")
+        .text
+    }
+
+    #[test]
+    fn synthesize_for_lsp_reads_a_buffered_prelude_and_page() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        std::fs::write(root.join("content/prelude.typ"), "#let on-disk = 1\n")
+            .expect("write prelude");
+
+        let disk = lsp_text(root, &[]);
+        assert!(disk.contains("#let on-disk = 1") && !disk.contains("#let buffered"));
+
+        let text = lsp_text(root, &[("content/prelude.typ", "#let buffered = 1\n")]);
+        assert!(text.contains("#let buffered = 1") && !text.contains("on-disk"));
+
+        let text = lsp_text(root, &[("content/a.typ", "= typed\n")]);
+        assert!(text.contains("= typed") && !text.contains("= a\n"));
+    }
+
+    #[test]
+    fn lsp_session_page_reads_a_buffered_prelude_without_re_preparing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        std::fs::write(root.join("content/prelude.typ"), "#let text-a = 1\n")
+            .expect("write prelude");
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let mut project = ligaments_project(root, &["a"]);
+        project.config.spine = Some(crate::config::Spine {
+            prelude: Some("prelude.typ".to_string()),
+            ..Default::default()
+        });
+        let build = Arc::new(
+            Build::prepare(project, vec![plugin], BuildOptions::default()).expect("prepare build"),
+        );
+        let session = build
+            .lsp_session("html", &Buffers::default())
+            .expect("session");
+
+        let buffered: Buffers = [(root.join("content/prelude.typ"), "#let text-b = 1\n".into())]
+            .into_iter()
+            .collect();
+        let text = session.page("content/a.typ", &buffered).expect("b").text;
+        assert!(text.contains("text-b") && !text.contains("text-a"));
+        let text = session
+            .page("content/a.typ", &Buffers::default())
+            .expect("a")
+            .text;
+        assert!(text.contains("text-a") && !text.contains("text-b"));
+    }
+
+    /// `RHEO_TIMING_ROOT=<project> RHEO_TIMING_PAGE=<project-relative page>`:
+    /// a prelude-buffered page against a re-prepare, on a real project.
+    #[test]
+    #[ignore = "timing; needs RHEO_TIMING_ROOT"]
+    fn lsp_session_buffered_prelude_page_beats_re_preparing() {
+        let (Ok(root), Ok(page)) = (
+            std::env::var("RHEO_TIMING_ROOT"),
+            std::env::var("RHEO_TIMING_PAGE"),
+        ) else {
+            return;
+        };
+        let project =
+            crate::project::ProjectConfig::from_path(Path::new(&root), None).expect("project");
+        let root = project.root.clone();
+        let rel = project
+            .config
+            .spine
+            .as_ref()
+            .and_then(|s| s.prelude.clone());
+        let prelude = project
+            .config
+            .resolve_content_dir(&root)
+            .unwrap_or_else(|| root.clone())
+            .join(rel.expect("project sets a prelude"));
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Arc::new(
+            Build::prepare(project, vec![plugin], BuildOptions::default()).expect("prepare"),
+        );
+        let none = Buffers::default();
+        let t = std::time::Instant::now();
+        let session = build.lsp_session("html", &none).expect("session");
+        eprintln!("re-prepare: {:?}", t.elapsed());
+        session.page(&page, &none).expect("warm");
+        let text = std::fs::read_to_string(&prelude).expect("read prelude");
+        for i in 0..5 {
+            let buffers: Buffers = [(prelude.clone(), format!("{text}\n// {i}\n"))]
+                .into_iter()
+                .collect();
+            let t = std::time::Instant::now();
+            session.page(&page, &buffers).expect("buffered page");
+            eprintln!("buffered page: {:?}", t.elapsed());
+        }
+    }
+
+    #[test]
+    fn lsp_session_serves_many_pages_and_sees_edits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n");
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Arc::new(
+            Build::prepare(
+                ligaments_project(root, &["a", "b"]),
+                vec![plugin],
+                BuildOptions::default(),
+            )
+            .expect("prepare build"),
+        );
+        let session = build
+            .lsp_session("html", &Buffers::default())
+            .expect("session");
+
+        let none = Buffers::default();
+        assert!(
+            session
+                .page("content/a.typ", &none)
+                .expect("a")
+                .text
+                .contains("= a")
+        );
+        assert!(
+            session
+                .page("content/b.typ", &none)
+                .expect("b")
+                .text
+                .contains("= b")
+        );
+        let edited: Buffers = [(root.join("content/a.typ"), "= typed\n".to_string())]
+            .into_iter()
+            .collect();
+        let text = session.page("content/a.typ", &edited).expect("edited").text;
+        assert!(text.contains("= typed") && !text.contains("= a\n"));
+    }
+
+    #[test]
+    fn lsp_session_imports_and_serves_support_files_under_rheo_lsp() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Arc::new(
+            Build::prepare(
+                ligaments_project(root, &["a"]),
+                vec![plugin],
+                BuildOptions::default(),
+            )
+            .expect("prepare build"),
+        );
+        let session = build
+            .lsp_session("html", &Buffers::default())
+            .expect("session");
+
+        for path in ["content/a.typ", BUNDLE_MAIN_PATH] {
+            let text = session.page(path, &Buffers::default()).expect(path).text;
+            assert!(text.contains("\"/.rheo/lsp/typ/"), "{path}");
+            assert!(!text.contains("\"/typ/"), "{path}");
+        }
+
+        let files = session.support_files().expect("support files");
+        let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [".rheo/lsp/typ/metadata.typ", ".rheo/lsp/typ/rheo.typ"]
+        );
+        for (path, text) in &files {
+            assert!(!text.contains("sys.inputs.at(\"rheo-context\""), "{path}");
+            assert!(!text.contains("\"/typ/"), "{path}");
+        }
+        assert!(files[0].1.contains("#import \"/.rheo/lsp/typ/rheo.typ\""));
+    }
+
+    #[test]
+    fn lsp_session_outlives_the_scope_that_built_it() {
+        struct Server {
+            session: LspSession,
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        let server = {
+            let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+            let build = Arc::new(
+                Build::prepare(
+                    ligaments_project(root, &["a"]),
+                    vec![plugin],
+                    BuildOptions::default(),
+                )
+                .expect("prepare build"),
+            );
+            Server {
+                session: build
+                    .lsp_session("html", &Buffers::default())
+                    .expect("session"),
+            }
+        };
+        let text = server
+            .session
+            .page("content/a.typ", &Buffers::default())
+            .expect("page")
+            .text;
+        assert!(text.contains("= a"));
+    }
+
+    #[test]
+    #[ignore = "timing"]
+    fn lsp_session_page_beats_one_shot_synthesis() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names: Vec<String> = (0..50).map(|i| format!("p{i}")).collect();
+        for n in &names {
+            write_vertebra(root, n, "= page\n");
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Arc::new(
+            Build::prepare(
+                ligaments_project(root, &refs),
+                vec![plugin],
+                BuildOptions::default(),
+            )
+            .expect("prepare build"),
+        );
+        let none = Buffers::default();
+        let session = build.lsp_session("html", &none).expect("session");
+        session.page("content/p0.typ", &none).expect("warm");
+        let n = 20;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            session.page("content/p0.typ", &none).expect("page");
+        }
+        let page = t.elapsed() / n;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            build
+                .synthesize_for_lsp("html", "content/p0.typ", &none)
+                .expect("one-shot");
+        }
+        let one_shot = t.elapsed() / n;
+        eprintln!("page {page:?} vs synthesize_for_lsp {one_shot:?}");
+        assert!(page < one_shot);
+    }
+
+    fn site_text(root: &Path, site: &crate::labels::LabelSite) -> String {
+        std::fs::read_to_string(root.join(&site.file)).expect("read site")[site.range.clone()]
+            .to_string()
+    }
+
+    #[test]
+    fn check_indexes_a_literal_label_at_its_authored_span() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "Intro text.\n\n= Intro <intro>\n");
+
+        let checked = checked(root, &["a"], &[]);
+        let label = checked.1.get("intro").expect("indexed");
+        let site = label.site.as_ref().expect("site");
+        assert_eq!(site.file, Path::new("content/a.typ"));
+        assert!(site_text(root, site).starts_with("= Intro"));
+        assert_eq!(label.page.as_ref().map(Handle::as_str), Some("a"));
+    }
+
+    #[test]
+    fn check_indexes_a_code_minted_label_at_the_authors_string() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("lib.typ"),
+            "#let mk(id) = [#figure([], kind: \"x\", supplement: none)#label(\"ns:\" + id)]\n",
+        )
+        .expect("write lib");
+        write_vertebra(root, "a", "#import \"/lib.typ\": mk\n#mk(\"beads\")\n");
+
+        let checked = checked(root, &["a"], &[]);
+        let site = checked.1.get("ns:beads").and_then(|l| l.site.as_ref());
+        let site = site.expect("site");
+        assert_eq!(site.file, Path::new("content/a.typ"));
+        assert_eq!(site_text(root, site), "\"beads\"");
+    }
+
+    #[test]
+    fn check_indexes_a_label_minted_from_an_authors_label_literal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("lib.typ"),
+            "#let mk(l) = [#figure([], kind: \"x\", supplement: none)#label(\"ns:\" + str(l))]\n",
+        )
+        .expect("write lib");
+        write_vertebra(root, "a", "#import \"/lib.typ\": mk\n#mk(<beads>)\n");
+
+        let checked = checked(root, &["a"], &[]);
+        let site = checked.1.get("ns:beads").and_then(|l| l.site.as_ref());
+        let site = site.expect("site");
+        assert_eq!(site.file, Path::new("content/a.typ"));
+        assert_eq!(site_text(root, site), "<beads>");
+    }
+
+    #[test]
+    fn check_indexes_a_page_handle_at_its_files_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+        write_vertebra(root, "b", "= b\n#link(<a>)[a]\n");
+
+        let checked = checked(root, &["a", "b"], &[]);
+        let site = checked.1.get("a").and_then(|l| l.site.clone());
+        assert_eq!(
+            site,
+            Some(crate::labels::LabelSite {
+                file: "content/a.typ".into(),
+                range: 0..0,
+            })
+        );
+    }
+
+    #[test]
+    fn check_leaves_reserved_labels_out_of_the_index() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= a\n");
+
+        let checked = checked(root, &["a"], &[]);
+        assert!(checked.1.iter().next().is_some());
+        assert!(
+            checked
+                .1
+                .iter()
+                .all(|l| !l.name.starts_with(crate::RESERVED_META_LABEL_PREFIX))
+        );
+    }
+
+    #[test]
+    fn check_of_a_broken_project_has_no_labels() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_vertebra(root, "a", "= A <a-head>\n#nope()\n");
+
+        let checked = checked(root, &["a"], &[]);
+        assert_eq!(errors_in(&checked), ["content/a.typ"]);
+        assert_eq!(checked.1.iter().count(), 0);
+    }
+
+    const ATTACH: &str = "#import \"/typ/rheo.typ\": rheo-ligament-attach\n";
+    const BIND: &str = "#import \"/typ/rheo.typ\": rheo-ligament-bind\n";
+
+    /// `a` binds the key `b` attaches; six fillers neither.
+    fn linked_project(root: &Path, b_value: &str) -> Vec<&'static str> {
+        write_vertebra(
+            root,
+            "a",
+            &format!("{BIND}#rheo-ligament-bind(\"k\")\n= A <a-head>\n"),
+        );
+        write_vertebra(
+            root,
+            "b",
+            &format!("{ATTACH}#rheo-ligament-attach(\"k\", [{b_value}])\n= B <b-head>\n"),
+        );
+        let fillers = ["c", "d", "e", "f", "g", "h"];
+        for filler in fillers {
+            write_vertebra(root, filler, &format!("= {filler} <{filler}-head>\n"));
+        }
+        ["a", "b"].into_iter().chain(fillers).collect()
+    }
+
+    fn check_build(root: &Path, names: &[&str]) -> Build {
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        Build::prepare(
+            ligaments_project(root, names),
+            vec![plugin],
+            BuildOptions::default(),
+        )
+        .expect("prepare build")
+    }
+
+    fn buffered(root: &Path, buffers: &[(&str, &str)]) -> Buffers {
+        buffers
+            .iter()
+            .map(|(rel, text)| (root.join(rel), text.to_string()))
+            .collect()
+    }
+
+    /// Diagnostics and labels as comparable text, order aside.
+    fn shape((report, labels): &(DiagnosticReport, LabelIndex)) -> (Vec<String>, Vec<String>) {
+        let mut diagnostics: Vec<String> = report
+            .diagnostics()
+            .iter()
+            .map(|d| {
+                let file = d.span.as_ref().map(|s| report.files()[s.file].name.clone());
+                format!("{:?} {} {file:?}", d.severity, d.message)
+            })
+            .collect();
+        let mut labels: Vec<String> = labels
+            .iter()
+            .map(|l| format!("{} {:?} {:?}", l.name, l.page, l.site))
+            .collect();
+        diagnostics.sort();
+        labels.sort();
+        (diagnostics, labels)
+    }
+
+    fn narrowed_handles(session: &CheckSession) -> Vec<String> {
+        match session.last() {
+            CheckPath::Narrowed { handles, .. } => {
+                let mut handles: Vec<String> =
+                    handles.iter().map(|h| h.as_str().to_string()).collect();
+                handles.sort();
+                handles
+            }
+            other => panic!("expected a narrowed check, got {other:?}"),
+        }
+    }
+
+    /// The narrowed check of an edit reports what a full check of the same
+    /// buffers does, diagnostics and labels both, while compiling only the
+    /// edited page and the page binding what it attaches.
+    #[test]
+    fn narrowed_check_agrees_with_a_full_check() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let build = check_build(root, &names);
+        let mut session = CheckSession::default();
+
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+        assert!(matches!(session.last(), CheckPath::Full(_)));
+
+        let edit =
+            format!("{ATTACH}#rheo-ligament-attach(\"k\", [Y])\n= B <b-head>\n= More <b-more>\n");
+        let buffers = buffered(root, &[("content/b.typ", &edit)]);
+        let narrowed = build.check_in(&mut session, &buffers).expect("narrowed");
+        assert_eq!(narrowed_handles(&session), ["a", "b"]);
+
+        let full = build.check(&buffers).expect("full");
+        assert!(full.1.get("b-more").is_some());
+        assert_eq!(shape(&narrowed), shape(&full));
+
+        let none = build
+            .check_in(&mut session, &buffers)
+            .expect("check without a change");
+        assert_eq!(session.last(), &CheckPath::Unchanged);
+        assert_eq!(shape(&none), shape(&full));
+    }
+
+    /// A page that breaks keeps its error, and the others' labels, until it
+    /// is fixed; every step matches a full check.
+    #[test]
+    fn narrowed_check_agrees_with_a_full_check_across_a_break_and_a_fix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let build = check_build(root, &names);
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        let broken = buffered(root, &[("content/c.typ", "= c <c-head>\n#nope()\n")]);
+        let narrowed = build.check_in(&mut session, &broken).expect("broken");
+        assert_eq!(narrowed_handles(&session), ["c"]);
+        assert_eq!(errors_in(&narrowed), ["content/c.typ"]);
+        assert_eq!(
+            shape(&narrowed),
+            shape(&build.check(&broken).expect("full"))
+        );
+
+        let other = buffered(
+            root,
+            &[
+                ("content/c.typ", "= c <c-head>\n#nope()\n"),
+                ("content/d.typ", "= d <d-head>\n= d2 <d-two>\n"),
+            ],
+        );
+        let narrowed = build.check_in(&mut session, &other).expect("other page");
+        assert_eq!(narrowed_handles(&session), ["d"]);
+        assert_eq!(shape(&narrowed), shape(&build.check(&other).expect("full")));
+
+        let fixed = buffered(root, &[("content/d.typ", "= d <d-head>\n= d2 <d-two>\n")]);
+        let narrowed = build.check_in(&mut session, &fixed).expect("fixed");
+        assert_eq!(narrowed_handles(&session), ["c"]);
+        assert!(errors_in(&narrowed).is_empty());
+        assert_eq!(shape(&narrowed), shape(&build.check(&fixed).expect("full")));
+        assert!(narrowed.1.get("d-two").is_some());
+    }
+
+    #[test]
+    fn check_in_compiles_in_full_when_narrowing_cannot_apply() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let build = check_build(root, &names);
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        // A file that is not a page.
+        std::fs::write(root.join("lib.typ"), "#let x = 1\n").expect("write lib");
+        let lib = buffered(root, &[("lib.typ", "#let x = 2\n")]);
+        build.check_in(&mut session, &lib).expect("lib check");
+        let CheckPath::Full(reason) = session.last() else {
+            panic!("expected a full check, got {:?}", session.last());
+        };
+        assert!(reason.contains("non-vertebra"), "{reason}");
+
+        // A page added.
+        write_vertebra(root, "i", "= i\n");
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("check after an added page");
+        assert!(matches!(session.last(), CheckPath::Full(_)));
+    }
+
+    #[test]
+    fn check_in_compiles_in_full_when_narrowing_is_off() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        let mut project = ligaments_project(root, &names);
+        project.config.watch = None;
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(project, vec![plugin], BuildOptions::default()).expect("build");
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        let edit = buffered(root, &[("content/c.typ", "= c2\n")]);
+        build.check_in(&mut session, &edit).expect("second check");
+        let CheckPath::Full(reason) = session.last() else {
+            panic!("expected a full check, got {:?}", session.last());
+        };
+        assert!(reason.contains("not enabled"), "{reason}");
+    }
+
+    #[test]
+    fn check_in_compiles_in_full_when_the_prelude_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let names = linked_project(root, "X");
+        std::fs::create_dir_all(root.join("content/_lib")).expect("lib dir");
+        std::fs::write(root.join("content/_lib/prelude.typ"), "#let p = 1\n").expect("prelude");
+        let mut project = ligaments_project(root, &names);
+        project.config.spine = Some(crate::config::Spine {
+            prelude: Some("_lib/prelude.typ".to_string()),
+            ..Default::default()
+        });
+        let plugin: Box<dyn FormatPlugin> = Box::new(CapturingPlugin(Default::default()));
+        let build = Build::prepare(project, vec![plugin], BuildOptions::default()).expect("build");
+        let mut session = CheckSession::default();
+        build
+            .check_in(&mut session, &Buffers::default())
+            .expect("first check");
+
+        let edit = buffered(root, &[("content/_lib/prelude.typ", "#let p = 2\n")]);
+        build.check_in(&mut session, &edit).expect("second check");
+        let CheckPath::Full(reason) = session.last() else {
+            panic!("expected a full check, got {:?}", session.last());
+        };
+        assert!(reason.contains("prelude"), "{reason}");
     }
 }

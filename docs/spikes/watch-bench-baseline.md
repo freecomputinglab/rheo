@@ -95,3 +95,42 @@ Page count (1768) and the other three scenarios' shape are up from the
 `note-edit` against future runs, not against `vertebra-edit`'s absolute
 numbers here. Machine load was elevated during this run (another process
 compiling concurrently), so treat every figure in this run as an upper bound.
+
+## Fourth section: byte-identical saves skip the rebuild
+
+Recorded 2026-12-09. `rheo watch` now hashes the bytes of each path in a
+change set and drops those equal to the last bytes it saw for that path, so a
+`touch`, a `:w` on an unmodified buffer, or an editor rewriting identical
+bytes fires no rebuild and no browser reload. The first save of a path after
+start-up still rebuilds once, since there is nothing to compare against.
+`scenario=touch` therefore changed from a latency to an assertion: one
+priming touch (which rebuilds), then three touches that must fire nothing
+within `WATCH_BENCH_TOUCH_QUIET` (5s) — it reports `skipped-rebuild=yes`.
+
+Two harness fixes landed with it, both because the bench no longer matched
+current rheo and the rookery:
+
+- A narrowed rebuild (`[watch] narrow = true`, as the rookery sets) logs only
+  `narrowed: N vertebra(e) ...` with no `in <dur>` summary line, so the old
+  grep never saw it. Its time is now the log's uptime stamp on that line
+  minus the stamp on the batch's `files changed` line.
+- `asset-edit` picked an arbitrary PDF the rookery's `rheo.toml` does not
+  copy, which the watcher ignores. It now prefers `nest/blog/static`, and
+  `note-edit` looks in `nest/weeknotes` (the rookery moved it).
+
+Run on a fresh copy of the rookery (2440 pages), release build from this
+checkout. The old `touch` figure is the last recorded one (2026-10-08, 1768
+pages, loaded machine), not a re-measure; the other scenarios' old figures
+are likewise from that run and were taken against a different asset and a
+smaller project, so only `touch` is a meaningful before/after.
+
+```
+cold: 28700ms
+scenario=touch skipped-rebuild=yes
+scenario=vertebra-edit runs_ms=282,283,292 median_ms=283
+scenario=asset-edit runs_ms=487,471,460 median_ms=471
+scenario=note-edit runs_ms=7000,1391,1272 median_ms=1391
+```
+
+`note-edit`'s first run (7s) pays the first-sighting rebuild of a note that
+mints pages plus a cold narrowed cache; later runs are 1.3-1.4s.

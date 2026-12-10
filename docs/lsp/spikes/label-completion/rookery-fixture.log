@@ -1,0 +1,23 @@
+# tinymist initialize ok: True
+# pinMain -> null
+# diagnostics (last per file): {
+ "refs.typ": []
+}
+
+## completion after 'See @idea:' at {'line': 3, 'character': 10}: 4 items; error=None
+kinds: {"18": 4}
+{"detail": "", "filterText": "rookery-rec", "insertTextFormat": 2, "kind": 18, "label": "rookery-rec", "labelDetails": {"description": "metadata(..)"}, "textEdit": {"newText": "rookery-rec", "range": {"end": {"character": 10, "line": 3}, "start": {"character": 5, "line": 3}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:beads", "range": {"end": {"character": 10, "line": 3}, "start": {"character": 5, "line": 3}}}}
+{"detail": "", "filterText": "rookery-edge", "insertTextFormat": 2, "kind": 18, "label": "rookery-edge", "labelDetails": {"description": "metadata(..)"}, "textEdit": {"newText": "rookery-edge", "range": {"end": {"character": 10, "line": 3}, "start": {"character": 5, "line": 3}}}}
+{"detail": "", "filterText": "idea:computed-slug", "insertTextFormat": 2, "kind": 18, "label": "idea:computed-slug", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:computed-slug", "range": {"end": {"character": 10, "line": 3}, "start": {"character": 5, "line": 3}}}}
+
+## completion after 'See @idea:b' at {'line': 3, 'character': 11}: 4 items; error=None
+kinds: {"18": 4}
+{"detail": "", "filterText": "rookery-rec", "insertTextFormat": 2, "kind": 18, "label": "rookery-rec", "labelDetails": {"description": "metadata(..)"}, "textEdit": {"newText": "rookery-rec", "range": {"end": {"character": 11, "line": 3}, "start": {"character": 5, "line": 3}}}}
+{"detail": "", "filterText": "idea:beads", "insertTextFormat": 2, "kind": 18, "label": "idea:beads", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:beads", "range": {"end": {"character": 11, "line": 3}, "start": {"character": 5, "line": 3}}}}
+{"detail": "", "filterText": "rookery-edge", "insertTextFormat": 2, "kind": 18, "label": "rookery-edge", "labelDetails": {"description": "metadata(..)"}, "textEdit": {"newText": "rookery-edge", "range": {"end": {"character": 11, "line": 3}, "start": {"character": 5, "line": 3}}}}
+{"detail": "", "filterText": "idea:computed-slug", "insertTextFormat": 2, "kind": 18, "label": "idea:computed-slug", "labelDetails": {"description": "figure(..)"}, "textEdit": {"newText": "idea:computed-slug", "range": {"end": {"character": 11, "line": 3}, "start": {"character": 5, "line": 3}}}}
+
+## definition at '@idea:beads' {'line': 0, 'character': 17}: [('idea.typ', {'character': 65, 'line': 529})] error=None
+
+## definition at '@idea:computed-slug' {'line': 0, 'character': 37}: [('idea.typ', {'character': 65, 'line': 529})] error=None

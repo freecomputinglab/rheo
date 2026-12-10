@@ -1,11 +1,16 @@
 pub mod assets;
+pub mod buffers;
 pub mod build;
+pub mod check_files;
+pub mod check_session;
 pub mod compile;
 pub mod config;
 pub mod diagnostics;
 pub mod html_dom;
 pub mod image_assets;
 pub mod keyed_store;
+pub mod label_cache;
+pub mod labels;
 pub mod output;
 pub mod packages;
 pub mod parser;
@@ -31,7 +36,9 @@ pub use util::constants::*;
 
 // Asset resolution
 pub use assets::AssetResolver;
-pub use build::{Build, BuildOptions, evict_compile_cache};
+pub use buffers::Buffers;
+pub use build::{Build, BuildOptions, LspSession, evict_compile_cache};
+pub use check_session::{CheckPath, CheckSession};
 
 // Configuration types
 pub use config::{AssetsField, PluginAssets, PluginSection, Spine};
@@ -49,7 +56,7 @@ pub use compile::{compile_document_to_string, document_to_pdf_bytes};
 pub use html_dom::HtmlDom;
 
 // World (Typst compilation context)
-pub use world::RheoWorld;
+pub use world::{LspPage, RheoWorld};
 
 // Document title utilities
 pub use reticulate::DocumentTitle;
