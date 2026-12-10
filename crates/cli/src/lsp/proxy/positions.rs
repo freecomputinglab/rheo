@@ -110,6 +110,9 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
                     .into_iter()
                     .find(|k| map.get(*k).is_some_and(Value::is_string));
                 let own = own_key.and_then(|k| map[k].as_str()).map(str::to_owned);
+                if !self.fold(map, own.as_deref().or(uri), to_author) {
+                    return false;
+                }
                 let mut moved: Retarget = None;
                 for (key, child) in map.iter_mut() {
                     // A link's origin is in the document asked about.
@@ -143,6 +146,35 @@ impl<'a, M: LineMap> PositionTranslator<'a, M> {
             }
             _ => true,
         }
+    }
+
+    /// A folding range carries bare `startLine`/`endLine` numbers, not a
+    /// `range`. Both lines map through the same line map; `false` when either
+    /// is unmappable or lands in another file.
+    fn fold(
+        &self,
+        map: &mut serde_json::Map<String, Value>,
+        uri: Option<&str>,
+        to_author: bool,
+    ) -> bool {
+        let (Some(start), Some(end)) = (
+            map.get("startLine").and_then(Value::as_u64),
+            map.get("endLine").and_then(Value::as_u64),
+        ) else {
+            return true;
+        };
+        let mut lines = Vec::with_capacity(2);
+        for line in [start, end] {
+            let mut pos = serde_json::json!({ "line": line });
+            let mut file: Retarget = None;
+            if !self.position(&mut pos, uri, to_author, &mut file) || file.is_some() {
+                return false;
+            }
+            lines.push(pos["line"].clone());
+        }
+        map.insert("startLine".to_owned(), lines[0].clone());
+        map.insert("endLine".to_owned(), lines[1].clone());
+        true
     }
 
     fn range(
@@ -388,6 +420,42 @@ mod tests {
         let mut v = json!([{"uri": "file:///a.typ", "range": range}]);
         translator(&m).to_author(&mut v, None);
         assert_eq!(v, json!([]));
+    }
+
+    fn fold(start: u64, end: u64) -> Value {
+        json!({"startLine": start, "endLine": end,
+            "startCharacter": 4, "endCharacter": 9, "kind": "region"})
+    }
+
+    #[test]
+    fn fold_in_body_is_translated_and_characters_kept() {
+        let m = maps();
+        let mut v = json!({"uri": "file:///a.typ", "folds": [fold(15, 18)]});
+        assert_eq!(translator(&m).to_author(&mut v, None), Translated::Kept);
+        assert_eq!(
+            v["folds"][0],
+            json!({"startLine": 5, "endLine": 8,
+            "startCharacter": 4, "endCharacter": 9, "kind": "region"})
+        );
+    }
+
+    #[test]
+    fn fold_wholly_in_prelude_is_dropped() {
+        let m = with_prelude();
+        let mut v = json!({"uri": "file:///a.typ", "folds": [fold(5, 7), fold(12, 14)]});
+        translator(&m).to_author(&mut v, None);
+        let f = v["folds"].as_array().unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["startLine"], 2);
+        assert_eq!(f[0]["endLine"], 4);
+    }
+
+    #[test]
+    fn fold_starting_in_prelude_and_ending_in_body_is_dropped() {
+        let m = with_prelude();
+        let mut v = json!({"uri": "file:///a.typ", "folds": [fold(8, 12)]});
+        translator(&m).to_author(&mut v, None);
+        assert_eq!(v["folds"], json!([]));
     }
 
     #[test]
