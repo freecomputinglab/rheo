@@ -1,5 +1,7 @@
-# Formatting, lints and the integration tests. Mirrors the GitHub ci.yml, but
-# tests/ lives in this repo, so no sibling checkout is needed.
+# Formatting, lints, the integration tests and the compatibility tests (real
+# rheo sites cloned from their repos). Mirrors the GitHub ci.yml and compat.yml
+# in one workflow, so each push boots one VM and builds tests/ once. tests/
+# lives in this repo, so no sibling checkout is needed.
 #
 # No `nix develop`: evaluating the flake's devShell (rust-overlay, crane, typst,
 # tinymist) on every run is slow and the tests need none of it. The image
@@ -65,3 +67,11 @@ steps:
     command: |
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       cd tests && cargo test --all-targets --all-features
+
+  # RUN_COMPAT_TESTS on this step only: the step above must not run them too.
+  - name: Run compatibility tests
+    environment:
+      RUN_COMPAT_TESTS: "1"
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cd tests && cargo test --test compat

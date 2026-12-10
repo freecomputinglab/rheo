@@ -1,0 +1,76 @@
+# TRIAL, not a permanent workflow: ci.yml's steps on the nixery engine, to time
+# nixery against microvm on the same pull request. Delete this file, or replace
+# ci.yml with it, once a few runs have been compared.
+#
+# Runs on pull requests and by hand only, so pushes to main still run ci.yml
+# alone. Differences from ci.yml:
+# - Each step runs in a fresh container; only /tangled/workspace persists, which
+#   is where the toolchain (.ci/) and the target directories already live.
+# - The image is the listed packages symlinked into /, with no profile setup,
+#   so the CA bundle and openssl's pkg-config directory are named by hand.
+# - zstd is listed because saving the cache needs it in the image.
+# - The image has no /usr/bin/env, but Rust links through rust-lld, which
+#   nixpkgs' rustup wraps in a `#!/usr/bin/env bash` script. Every step that
+#   compiles creates it first; each step gets a fresh container, so once per step.
+when:
+  - event: [pull_request]
+    branch: [main]
+  - event: [manual]
+
+engine: nixery
+
+dependencies:
+  nixpkgs:
+    - rustup
+    - gcc
+    - pkg-config
+    - openssl
+    - openssl.dev
+    - cacert
+    - zstd
+
+environment:
+  TYPST_IGNORE_SYSTEM_FONTS: "1"
+  SSL_CERT_FILE: /etc/ssl/certs/ca-bundle.crt
+  PKG_CONFIG_PATH: /lib/pkgconfig
+
+# Same paths and `when: always` as ci.yml (see the note there). Cache entries
+# are scoped per engine, so the first run here is cold.
+cache:
+  - key: cargo-target
+    hash: [Cargo.lock, tests/Cargo.lock, rust-toolchain.toml]
+    fallback: true
+    paths: [target, tests/target, .ci/rustup, .ci/cargo]
+    when: always
+
+steps:
+  - name: Install the pinned toolchain
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      rustup toolchain install
+      cargo --version
+
+  - name: Check formatting
+    command: |
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cargo fmt --check
+
+  - name: Run clippy
+    command: |
+      [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cargo clippy --all-targets --all-features -- -D warnings
+
+  - name: Run tests
+    command: |
+      [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cd tests && cargo test --all-targets --all-features
+
+  - name: Run compatibility tests
+    environment:
+      RUN_COMPAT_TESTS: "1"
+    command: |
+      [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
+      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      cd tests && cargo test --test compat

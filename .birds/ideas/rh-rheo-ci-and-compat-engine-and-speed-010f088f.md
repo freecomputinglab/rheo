@@ -8,7 +8,8 @@ labels:
 - tangled-migration-ci-speed
 - human
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T19:55:36+01:00
 ---
 **Human bird.** A judgement call about CI speed against risk, then a trial only the hosted spindle can measure.
 
