@@ -17,6 +17,8 @@ A `FormatPlugin` does format transport — compile, write, serve — and nothing
 
 Integration tests and examples live in `tests/`, their own Cargo workspace using the crates beside it.
 
+The documentation site (rheo.ohrg.org) has its source in `site/`, built by Cloudflare Pages.
+
 ## Development Commands
 
 ```bash

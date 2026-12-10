@@ -8,7 +8,7 @@ development server for rapid website iteration. Rheo is a project of the
 [Free Computing Lab](https://freecomputinglab.ohrg.org) and part of the document
 infrastructure described in [Document Infrastructure for Augmented Reading](https://chi-star-workshop.github.io/src/assets/pdf/papers/DocumentInfrastructureForAugmentedReading%20-%20Will%20Crichton.pdf).
 
-Full documentation lives at **[rheo.ohrg.org](https://rheo.ohrg.org)**.
+Full documentation lives at **[rheo.ohrg.org](https://rheo.ohrg.org)**. Its source is in [`site/`](site/).
 
 ## Usage
 

@@ -1,0 +1,226 @@
+/* ============================================
+   Google Fonts Import
+   ============================================ */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+/* ============================================
+   Theme — overrides rheobook package defaults
+   ============================================ */
+:root {
+  --background-color: #f9f6f0;
+  --sidebar-bg: #f9f6f0;
+  --wine-dark: #3d2645;
+  --accent-color: #b893c7;
+  --link-color: #b893c7;
+  --quote-color: #888;
+  --text-color: #333;
+  --sidebar-width: 260px;
+  --topbar-height: 40px;
+  --arrow-bg: #f9f6f0;
+  --arrow-color: #3d2645;
+  --border-color: #3d2645;
+  --sidebar-link-color: #555;
+}
+
+/* ============================================
+   Base Styles
+   ============================================ */
+body {
+  background-color: var(--background-color);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+h3 {
+  margin-bottom: 0;
+}
+
+ul, ol {
+  padding: 0;
+  margin: 0 1em;
+}
+
+a {
+  color: var(--link-color);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color 0.3s ease;
+}
+
+a:hover {
+  text-decoration-color: var(--link-color);
+}
+
+video {
+  max-width: 100%;
+}
+
+blockquote {
+  position: relative;
+  width: 100%;
+  padding: 1rem 1rem 1rem 2rem;
+  margin: 1.5rem 0;
+  font-size: 1.1rem;
+  background: #fff;
+  color: var(--text-color);
+  border-left: 2px solid var(--quote-color);
+}
+
+blockquote::before {
+  content: "\201C";
+  position: absolute;
+  top: .2rem;
+  left: .3rem;
+  font-size: 2rem;
+  color: var(--quote-color);
+  line-height: 1;
+}
+
+section[role="doc-endnotes"] ol li a[role="doc-backlink"] {
+  padding-right: 0.2em;
+}
+
+/* ============================================
+   Code Blocks
+   ============================================ */
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1em 0;
+}
+
+code {
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+pre code {
+  display: block;
+  white-space: pre-wrap;
+  background-color: #fff;
+  border: 1px solid var(--wine-dark);
+  padding: 1rem;
+  border-radius: 4px;
+  word-break: break-word;
+}
+
+@media (max-width: 768px) {
+  pre {
+    overflow-x: visible;
+  }
+
+  pre code {
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  table {
+    border: none;
+    border-radius: 0;
+  }
+
+  table, thead, tbody, th, td, tr {
+    display: block;
+  }
+
+  tr {
+    margin-bottom: 1em;
+    border: 1px solid var(--wine-dark);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  th, td {
+    border: none;
+    border-bottom: 1px solid var(--wine-dark);
+  }
+
+  th:last-child, td:last-child {
+    border-bottom: none;
+  }
+}
+
+/* ============================================
+   Tables
+   ============================================ */
+table {
+  width: 100%;
+  margin: 1em 0;
+  border-collapse: collapse;
+  background-color: #fff;
+  border: 1px solid var(--wine-dark);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+th, td {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--wine-dark);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background-color: #fff;
+}
+
+td > :first-child, th > :first-child {
+  margin-top: 0;
+}
+
+td > :last-child, th > :last-child {
+  margin-bottom: 0;
+}
+
+/* ============================================
+   Content Layout
+   ============================================ */
+.content {
+  padding: 1rem 2rem 0;
+}
+
+[role="doc-endnotes"] {
+  padding: 0 3rem;
+  max-width: 1400px;
+}
+
+/* Tablet and up */
+@media (min-width: 768px) {
+  .content {
+    font-size: 14pt;
+    line-height: 1.4;
+    padding: 2rem 4rem 0 4rem;
+  }
+
+  blockquote {
+    max-width: 24rem;
+    padding: 1rem 1.5rem 1rem 2.5rem;
+    margin: 2rem auto;
+    font-size: 16pt;
+  }
+
+  blockquote::before {
+    top: .4rem;
+    left: .5rem;
+    font-size: 2.5rem;
+  }
+}
+
+/* Desktop and up */
+@media (min-width: 1024px) {
+  .content {
+    padding: 2rem 10vw 0 4rem;
+    max-width: 1400px;
+  }
+}
+
+/* Desktop: when sidebar is closed, center content */
+@media (min-width: 769px) {
+  .sidebar-closed ~ .content,
+  .sidebar-closed ~ [role="doc-endnotes"] {
+    padding-left: max(2rem, calc((100vw - 750px) / 2));
+    padding-right: max(2rem, calc((100vw - 750px) / 2));
+  }
+}
