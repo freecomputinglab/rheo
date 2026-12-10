@@ -14,8 +14,15 @@ delegate to the `typst-author` skill.
 
 - `rheo init <dir>` — scaffold a new project (works in empty dirs; ignores `.git`/`.jj`).
 - `rheo compile <path>` — one-shot build of all configured formats.
-- `rheo watch <path> [--open]` — dev server with rebuild on change.
+- `rheo watch <path> [--open]` — dev server with rebuild on change. A rebuild
+  that touched only `.typ` files morphs the open page in place — scroll, focus,
+  selection, open `<details>` and playing media survive — instead of reloading it;
+  a rebuild that touched assets still reloads. A page carrying package JavaScript
+  reloads unless every script on it opts in (see "Package JS in `rheo watch`").
 - `rheo clean [path]` — delete a project's build artifacts. Path defaults to `.`.
+  `--packages` also deletes the cached repository checkouts behind this project's
+  `[packages.<ns>]` `repo` namespaces. Nothing prunes them during a build, and
+  never run it while one is going.
 - `rheo migrate <path> [--apply]` — upgrade an older project; dry run without `--apply`.
 
 Flags on both `compile` and `watch`:
@@ -33,6 +40,11 @@ Flags on both `compile` and `watch`:
 - `--emit-bundle-source` — write each plugin's synthesized bundle source to
   `<build_dir>/<plugin>/.rheo-bundle.typ`. A debug artifact, never an input; useful
   for seeing the Typst rheo actually generates.
+- `--input KEY=VALUE` — set a `sys.inputs` key for the compile. Repeatable; split
+  on the FIRST `=` only (`--input a=x=y` sets `a` to `x=y`); values are always
+  strings. Overrides the same key from `[inputs]` in `rheo.toml`, per key — keys
+  the flag doesn't name keep their table value. `rheo-context` is reserved and
+  rejected.
 
 `--open` is watch-only.
 
@@ -55,7 +67,7 @@ my-project/
 Defaults (applied when keys are omitted):
 
 ```toml
-version = "0.6.0"
+version = "0.6.4"
 content_dir = "./"
 build_dir   = "build"
 formats     = ["pdf", "html", "epub"]
@@ -71,6 +83,24 @@ the build) naming both versions; run `rheo migrate` to update `rheo.toml`
 in place (add `--apply` to write the change — without it, `rheo migrate`
 only reports what it would do).
 
+### `[inputs]`: project-supplied `sys.inputs`
+
+```toml
+[inputs]
+rookery-exclude = "private"
+```
+
+One flat table of string-valued keys, seeded onto `sys.inputs` for every
+compile — the only channel by which a build parameterises Typst, which has no
+environment access. A non-string value is a config error; `rheo-context` is
+reserved and rejected. `--input KEY=VALUE` overrides a key per build, so the
+table is the ordinary build's baseline. Read with
+`sys.inputs.at("key", default: ..)` — an absent key is missing, not `""`. It
+needs no `#context`, so a package can branch on it structurally (emit an
+element or not), which is how `@rheo/rookery` reads `rookery-exclude`. The
+namespace is flat and shared by every package: a package-read key should carry
+the package's name as a prefix.
+
 ### Path resolution (load-bearing gotcha)
 
 Once `content_dir` is set, `build_dir` **and all spine globs** resolve relative
@@ -82,10 +112,32 @@ project root. Mix these up and files land in the wrong place.
 With no config, the spine is built from `content_dir`'s own directory
 structure: every `.typ` file, ordered alphabetically per directory level. A
 subdirectory with a landing file (`index.typ`, or `<dirname>.typ`) gets its own
-clickable page; without one it becomes a non-clickable group titled from the
-directory name (a leading numeric prefix like `01-intro/` orders it but is
-stripped from the title only — the raw name, prefix included, stays in the
-handle).
+clickable page; without one, `[spine] auto_index` (default `true`) synthesizes
+a landing page for it instead of leaving a non-clickable group node — see
+"Directory indexes" just below.
+
+### Directory indexes: `auto_index` and `rheo-index()`
+
+`auto_index` (default `true`, under `[spine]` or a per-format
+`[<format>.spine]`, same field-by-field fallback as `exclude`/`prelude`) is why
+a directory needs no landing file of its own: a subdirectory with children but
+no `index.typ`/`<dirname>.typ` gets a synthesized landing page whose whole body
+is a call to the injected `rheo-index()` function (see "`rheo-index()`" under
+Cross-file references below) — a list of links to that directory's own
+children, read from the spine tree. **Do not hand-write an `index.typ` whose
+only job is to list the directory's own files** — that's exactly the work
+`auto_index` replaces; style the listing instead (see `rheo-index()`) rather
+than replicating it by hand.
+
+Set `auto_index = false` to restore the pre-`auto_index` behavior: such a
+directory becomes a non-clickable group node again, titled from the directory
+name (a leading numeric prefix like `01-intro/` orders it but is stripped from
+the title only — the raw name, prefix included, stays in the handle). There is
+no per-directory opt-out. A directory left empty by `exclude` is still dropped
+entirely either way — `auto_index` only decides what happens to one that has
+children. Excluding a directory's landing file is read as "no page here": the
+directory becomes a group node, and `auto_index` does not synthesize a
+replacement for it.
 
 Two knobs reshape this, both under a global `[spine]` table or a per-format
 `[pdf.spine]`/`[html.spine]`/`[epub.spine]` override (per-format overrides are
@@ -134,6 +186,43 @@ cross-`.typ` links as internal section references; HTML and EPUB always
 produce one output per vertebra. There is no `vertebrae` key any more — order
 comes from file/directory naming, `exclude`, and `[[spine.section]]`.
 
+### `[spine] prelude`
+
+```toml
+[spine]
+prelude = "_lib/prelude.typ"   # relative to content_dir
+```
+
+The file's text is prepended *inside* every vertebra, after rheo's own
+`rheo-context()`/`rheo-index()` bindings and before the vertebra's own source.
+That gives it lexical scope, which marrow can't: a `#let` in the prelude binds a
+name every page can use, and it can call `rheo-context()` to derive per-page
+facts once. A per-file preamble collapses to one line:
+
+```typst
+// _lib/prelude.typ
+#import "/lib/template.typ": constructors
+#let (page, note) = constructors(ctx: rheo-context())
+```
+
+```typst
+// any vertebra
+#show: page
+```
+
+- Imports in the prelude must be **root-absolute** (`/lib/x.typ`): the same text
+  lands in vertebrae at every depth.
+- The prelude's own path is excluded from the content scan, so it never becomes
+  a page. Nothing else is: a library it imports belongs OUTSIDE `content_dir`
+  (or under `exclude`), or it is compiled as a vertebra, gets the prelude
+  spliced into it, imports itself, and fails the build as a cyclic import.
+- The splice is per vertebra: it reaches neither an `#include`d partial nor the
+  library the prelude imports.
+- An unreadable `prelude` path is a fatal error naming the path (unlike a
+  missing marrow file, which is silent).
+- Falls back field-by-field like every spine key: `[pdf.spine] prelude`
+  overrides the global one for that format.
+
 ## Assets
 
 Global assets (copied for every format), paths relative to project root:
@@ -150,6 +239,10 @@ copy = ["images/**"]
 ```
 
 Directory hierarchy is preserved in the output.
+
+`copy` globs support brace alternation, e.g. `assets/*.{png,jpg}`; `*` does not
+cross `/`, `**` does. Since 0.6.3 the copy step and `rheo watch` share one glob
+engine, so a pattern that copies is also a pattern that's watched.
 
 ## Fonts
 
@@ -475,9 +568,12 @@ Fields:
   **path-derived** — never a vertebra's own `#set document(title: ...)`.
 - `spine-flat` — the flat pre-order list of clickable vertebrae, same
   path-derived-title caveat.
+- `synthesized` — a field on every `spine` node and `spine-flat` entry. `true`
+  when `auto_index` minted the page: its `path` is notional, there is no such
+  file on disk, so never `read()` it. A group node is always `false`.
 - `metadata-of` — a closure, `(handle) => dict`, reading another vertebra's
   resolved `#set document(...)` values live (see below).
-- `rheo-version` — the compiling rheo's own semver string (e.g. `"0.6.0"`),
+- `rheo-version` — the compiling rheo's own semver string (e.g. `"0.6.4"`),
   always present.
 - `reset-footnotes` — the resolved per-format footnote-reset toggle, a plain
   `bool`. Always present, every format including PDF, since it's a resolved
@@ -571,6 +667,25 @@ not a substitute for setting the title somewhere the beacon can see it.
 authored label starting with `rheo-meta:` is a hard build error naming the
 file and label.
 
+### `rheo-index()`
+
+Every vertebra also gets an injected `rheo-index()` function — the default
+renderer for a synthesized directory-index page (`[spine] auto_index`,
+default `true`; see "Directory indexes" under Spines above). Called with no
+arguments, it reads the recursive `rheo-context().spine` tree (not
+`spine-flat`, which excludes group nodes) for the current page's own
+children, and renders a list of links to them.
+
+A project styles its own directory indexes once, instead of writing an
+`index.typ` per directory, by binding its own `rheo-index()` in `[spine]
+prelude` — the prelude is spliced in after rheo's own `rheo-index()` import,
+so a later binding shadows it for every vertebra:
+
+```typst
+// _lib/prelude.typ
+#let rheo-index() = [ ...custom listing... ]
+```
+
 ## Packages
 
 Typst Universe packages can ship web assets. Import normally:
@@ -579,9 +694,93 @@ Typst Universe packages can ship web assets. Import normally:
 #import "@preview/rheo-tooltip:0.1.0": tooltip
 ```
 
-Rheo reads `[tool.rheo.html]` from the package's own `typst.toml` and pulls in
-its `js_scripts`, `css_stylesheet`, and `copy` entries automatically. Paths
-there resolve relative to the package's location in the Typst cache.
+Rheo reads `[tool.rheo.html]` from each imported package's own `typst.toml`
+and pulls in its `js_scripts`, `css_stylesheet`, and `copy` entries
+automatically — including packages imported only by another package. The scan
+follows a package's own `@`-imports breadth-first, so a dependency's CSS/JS is
+contributed too; the project's direct imports keep their order first (asset
+order is script execution order). A transitive import rheo can't locate is
+skipped silently. Paths there resolve relative to the package's own root.
+
+### `[packages.<ns>]`: where a namespace comes from
+
+A `[packages.<ns>]` table points an `@<ns>/...` namespace at a source of your
+choosing. Exactly one source per namespace:
+
+```toml
+[packages.mypkgs]              # a git repository at a ref
+repo   = "https://example.org/me/my-packages.git"
+tag    = "v0.1.0"          # or rev = "<sha>" / branch = "..." (default branch "main")
+subdir = "packages"            # optional; where `<name>/<version>/` lives in the repo
+
+[packages.acme]                # release tarballs
+releases = "acme/acme-packages"  # GitHub `<owner>/<repo>` shorthand, or a URL
+                                 # template containing {name} and {version}
+
+[packages.local]               # a directory on disk (0.6.3)
+path = "../pkgs"               # holds `<name>/<version>/`, read in place
+```
+
+- Ref precedence is `rev` > `tag` > `branch`; setting more than one warns and
+  names the one used.
+- `path` resolves relative to `rheo.toml`'s own folder, has no cache and no git
+  step — an edit shows up on the next build — and `rheo watch` watches it. It's
+  machine-local: flip it back before committing a shared `rheo.toml`.
+- Resolution order: a configured namespace, then the built-in `@rheo`, then
+  Typst Universe. `[packages.rheo]` therefore overrides the built-in `@rheo`
+  (how a project tests a branch of rheo-packages).
+- Config errors, each naming the namespace: setting two of
+  `repo`/`releases`/`path`, or none; `branch`/`tag`/`rev`/`subdir` alongside
+  `releases` (or `branch`/`tag`/`rev` alongside `path`); a namespace that isn't a
+  Typst identifier; a `subdir` that is absolute or contains `..`; a `releases`
+  that is neither `owner/repo` nor a URL, or a URL template missing `{name}` or
+  `{version}`.
+
+**Caching.** A `repo` source is cached per resolved commit, at the cost of one
+`git ls-remote` per build. A `releases` source caches under rheo's own cache
+dir (`rheo/releases`), keyed by host, not in Typst's shared package cache — so
+since 0.6.4 a copy hand-placed in Typst's cache no longer shadows a release. Use
+`path =` for local work instead.
+
+### Package JS in `rheo watch`
+
+A morph doesn't re-run the page's scripts, so a package whose script does work
+at boot would be left half-drawn. A package opts in to surviving one (0.6.4),
+and needs both halves:
+
+1. `js_rehydrate = true` in its `[tool.rheo.<format>]` block — rheo renders its
+   scripts with `data-rheo-rehydrate`.
+2. A callback registered with `(window.__rheoRehydrate ??= []).push(fn)` — the
+   `??=` is required, since load order isn't guaranteed. Callbacks run after
+   each morph, in registration order; a throwing callback triggers a reload.
+
+If any `script[src]` on the page hasn't opted in, the page reloads as before.
+A callback must be idempotent on a morphed DOM — elements are mutated in place,
+so listeners survive and a naive re-wire double-fires (scope wiring to an
+`AbortController` and abort the previous one) — and must not depend on another
+package's callback having run first. Not ready for that? Leave `js_rehydrate`
+unset and take the reload.
+
+### `[tool.rheo.source.<format>]`: packages served from a ref
+
+A `repo` (or `path`) source has no build output, so a package whose
+`[tool.rheo.<format>]` names `dist/` files declares its unbundled sources
+separately:
+
+```toml
+[tool.rheo.html]
+css_stylesheet = "dist/lib.css"
+js_scripts     = "dist/lib.js"
+
+[tool.rheo.source.html]
+js_scripts = ["src/a.js", "src/b.js"]   # a string or a list
+js_module  = true                        # <script type="module">
+```
+
+From a ref, the source block overrides the ordinary one key by key (the
+stylesheet above still applies); from a release it's ignored. A package served
+from a ref with no source block whose declared `js_scripts` aren't there fails
+the build, naming the package.
 
 ### `[tool.rheo] min_version`
 
@@ -660,8 +859,31 @@ example lives at `rookery.ohrg.org`.
 
 `content/.marrow.typ` is inlined at the Typst bundle root, outside every
 page. It is NOT a vertebra: no `.marrow.html` output, never in the spine,
-never in nav. Default filename is `.marrow.typ`; override with a top-level
-`marrow = "..."` key in `rheo.toml`, resolved against `content_dir`.
+never in nav.
+
+Its position is a filename (0.6.3):
+
+| File | Splices |
+| --- | --- |
+| `.marrow.prologue.typ` | before every `#document(...)` |
+| `.marrow.epilogue.typ` | after every `#document(...)` |
+| `.marrow.typ` | fallback: where `[marrow] position` says |
+
+Either explicit name outranks a bare `.marrow.typ`, which is then **not read at
+all** — it's a fallback, never a third contribution. The project's bare marrow
+is configured by a `[marrow]` table:
+
+```toml
+[marrow]
+file     = "bundle-root.typ"   # optional; overrides the bare `.marrow.typ` name, resolved against content_dir
+position = "prologue"          # optional; "epilogue" (default) or "prologue"
+```
+
+The old top-level `marrow = "..."` key, `dot_marrow_is_epilogue` and
+`marrow_prologue` are retired: a build that still sets one warns, naming the
+replacement. `rheo migrate` converts `marrow` and `dot_marrow_is_epilogue` into
+the table; rewrite `marrow_prologue` by hand, noting its sense is inverted —
+`marrow_prologue = true` is now `position = "prologue"`.
 
 It is the only place `#document(...)` and `#asset(...)` are legal — how
 extra output files get minted:
@@ -700,14 +922,18 @@ it off per format with `auto_detect_packages = false` (e.g. under `[html]`), or
 for every format at once by setting the same key at the top level of
 `rheo.toml`. Either scope governs both package assets and package marrow.
 
+A package's bare `.marrow.typ` is always an epilogue — `[marrow] position`
+governs the project's own marrow only. A package wanting the prologue ships
+`.marrow.prologue.typ`.
+
 ### Gotchas
 
 - Paths inside marrow resolve against the **project root**, not
   `content_dir`.
 - Typst can't list a directory — marrow finds things through `state`,
   labels, or `sys.inputs.rheo-context`, never by scanning `content/`.
-- A `#show` rule inside marrow affects only what marrow itself mints, not
-  existing vertebrae.
+- A `#show` rule inside an epilogue marrow affects only what marrow itself
+  mints, not existing vertebrae; put it in a prologue to reach them.
 
 ## Bundle-output primitives
 

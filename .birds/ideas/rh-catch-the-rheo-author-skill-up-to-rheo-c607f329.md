@@ -7,7 +7,8 @@ priority: 3
 labels:
 - release-0-7-0
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T19:10:45+01:00
 ---
 Touches: skills/rheo-author/SKILL.md
 
