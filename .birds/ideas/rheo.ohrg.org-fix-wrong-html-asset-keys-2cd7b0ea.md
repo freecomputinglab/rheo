@@ -6,7 +6,8 @@ priority: 4
 labels:
 - fix-html-asset-keys
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-10T18:56:55+01:00
 ---
 Touches: site/pages/packages.typ, site/pages/format-html.typ
 

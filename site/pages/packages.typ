@@ -25,9 +25,11 @@ See the #link(<pkg-slides>)[slides package] for an example exposing #link("https
 === Turning off automatic detection
 
 Rheo handles asset and marrow import for every `#import` in your content files by default.
-If you don't want this auto-detection of Rheo packages, you can turn it off in your `rheo.toml`:
+If you don't want this auto-detection of Rheo packages, set `auto_detect_packages = false` on a format's own table in your `rheo.toml` (`[html]`, `[pdf]` or `[epub]`).
+The key turns detection off for that format alone:
 
 ```toml
+[html]
 auto_detect_packages = false
 ```
 
@@ -43,13 +45,13 @@ entrypoint = "lib.typ"
 
 [tool.rheo.html]
 js_scripts = "dist/index.js"
-css_stylesheets = "dist/index.css"
+css_stylesheet = "dist/index.css"
 ```
 
 The `[tool.rheo.html]` section accepts the same fields as `[[html.assets]]`:
 
 - `js_scripts` --- path to a JavaScript file to inject into HTML pages.
-- `css_stylesheets` --- path to a CSS file to inject into HTML pages.
+- `css_stylesheet` --- path to a CSS file to inject into HTML pages.
 - `copy` --- glob patterns for additional files to copy into the HTML build.
 
 Paths are relative to the package root and are resolved against the package's location in the local Typst package cache.

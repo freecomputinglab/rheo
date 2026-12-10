@@ -24,7 +24,7 @@ rheo watch my-project --html --open
 ```
 
 The HTML format supports configurable #link(<custom-js-css>)[CSS and JavaScript] entrypoints, as well as #link(<assets>)[asset copying] for additional files your site needs.
-These entrypoints are also the mechanism through which reading augmentations can be delivered -- the #link("https://github.com/freecomputinglab/rheo/tree/main/examples/tooltip_html")[tooltip example], for instance, uses a custom Typst function and a JavaScript entrypoint to provide inline tooltips in the HTML output.#footnote[Note that there is an experimental #link("https://github.com/typst/typst/pull/7964")[bundle format] in upstream Typst which allows you to achieve similar results. We are tracking this closely, but for the time being have not incorporated this feature/format into Rheo on account of some critical deficiencies such as #link("https://github.com/typst/typst/issues/1097")[the inability to have multiple bibliographies in the same source file].]
+These entrypoints are also the mechanism through which reading augmentations can be delivered -- the #link("https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages/tooltip")[`@rheo/tooltip` package], for instance, uses a custom Typst function and a JavaScript entrypoint to provide inline tooltips in the HTML output.#footnote[Note that there is an experimental #link("https://github.com/typst/typst/pull/7964")[bundle format] in upstream Typst which allows you to achieve similar results. We are tracking this closely, but for the time being have not incorporated this feature/format into Rheo on account of some critical deficiencies such as #link("https://github.com/typst/typst/issues/1097")[the inability to have multiple bibliographies in the same source file].]
 
 You can customize which files are included in the HTML output using a #link(<spines>)[spine].
 By default, Rheo compiles every Typst file under `content_dir`; to exclude certain files from the site, narrow it with `[html.spine] exclude`:
@@ -68,7 +68,7 @@ css_stylesheet = "./index.css"
 === Javascript
 
 Rheo also makes it easy to reference JS in your HTML site by ferrying the code in `index.js` through to your HTML build.
-Take a look at the #link(rheo-source-url + "/tree/main/examples/tooltip_html")[tooltip_html example project], which leverages the `index.js` entrypoint using a modern JS bundling toolchain to provide a package through which you can specify tooltips in the HTML build as a custom function in Typst.
+Take a look at the #link("https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages/tooltip")[`@rheo/tooltip` package], which leverages the `index.js` entrypoint using a modern JS bundling toolchain to provide a package through which you can specify tooltips in the HTML build as a custom function in Typst.
 
 You can customize the entrypoint for the JS included in the HTML build in `rheo.toml`.
 Note that this path is relative to the Rheo root (not the #link(<content-dir>)[content directory]):
@@ -81,13 +81,13 @@ js_scripts = "./entrypoint.js"
 === Multiple asset blocks
 
 `[html.assets]` can be written as an array of blocks using TOML's double-bracket syntax (`[[html.assets]]`).
-Each block is a distinct asset set with its own `js_scripts`, `css_stylesheets`, and `copy`, and an optional `dest` subfolder within the HTML build directory.
+Each block is a distinct asset set with its own `js_scripts`, `css_stylesheet`, and `copy`, and an optional `dest` subfolder within the HTML build directory.
 
 ```toml
 [[html.assets]]
 dest = "tooltip"
 js_scripts = "tooltip/index.js"
-css_stylesheets = "tooltip/index.css"
+css_stylesheet = "tooltip/index.css"
 
 [[html.assets]]
 dest = "annotations"
