@@ -1,13 +1,24 @@
 # Formatting, lints, the integration tests and the compatibility tests (real
-# rheo sites cloned from their repos). Mirrors the GitHub ci.yml and compat.yml
-# in one workflow, so each push boots one VM and builds tests/ once. tests/
-# lives in this repo, so no sibling checkout is needed.
+# rheo sites cloned from their repos), in one workflow so tests/ builds once.
+# tests/ lives in this repo, so no sibling checkout is needed.
 #
-# No `nix develop`: evaluating the flake's devShell (rust-overlay, crane, typst,
-# tinymist) on every run is slow and the tests need none of it. The image
-# installs plain tools instead, and rustup reads rust-toolchain.toml, so CI
-# still builds with exactly the pinned Rust. nixpkgs' rustup patches the
-# toolchains it downloads so they run on NixOS.
+# Runs on nixery, not a NixOS microvm (decided 2026-12-10 after a trial on a
+# pull request: nixery passed from a cold cache while microvm was still
+# building). No `nix develop`: the flake's devShell is slow to evaluate and the
+# tests need none of it. rustup reads rust-toolchain.toml, so CI still builds
+# with exactly the pinned Rust; nixpkgs' rustup patches the toolchains it
+# downloads so they run without an FHS layout.
+#
+# What nixery needs that a NixOS VM provided for free:
+# - Each step runs in a fresh container; only /tangled/workspace persists, which
+#   is where the toolchain (.ci/) and the target directories live.
+# - The image is the listed packages linked into /, with no profile setup, so
+#   the CA bundle and openssl's pkg-config directory are named by hand.
+# - There is no /usr/bin/env, but Rust links through rust-lld, which nixpkgs'
+#   rustup wraps in a `#!/usr/bin/env bash` script. Every step that compiles
+#   creates it first (once per step, since each step is a fresh container).
+# - zstd is listed because saving the cache needs it in the image.
+# - Less memory: test binaries are built with line tables only (below).
 when:
   - event: [push]
     branch: [main]
@@ -15,20 +26,28 @@ when:
     branch: [main]
   - event: [manual]
 
-engine: microvm
-image: nixos
+engine: nixery
 
-# pkg-config + openssl: openssl-sys (via native-tls). git: the git_packages
-# tests and the remote helper shell out to it.
+# pkg-config + openssl: openssl-sys (via native-tls). git (in the base image):
+# the git_packages tests and the remote helper shell out to it.
 dependencies:
-  - rustup
-  - gcc
-  - pkg-config
-  - openssl
-  - git
+  nixpkgs:
+    - rustup
+    - gcc
+    - pkg-config
+    - openssl
+    - openssl.dev
+    - cacert
+    - zstd
 
 environment:
   TYPST_IGNORE_SYSTEM_FONTS: "1"
+  SSL_CERT_FILE: /etc/ssl/certs/ca-bundle.crt
+  PKG_CONFIG_PATH: /lib/pkgconfig
+  # Line tables only, not full debug info: rheo's ~18 integration-test binaries
+  # each link all of rheo and Typst, and with full debug info the linker ran
+  # out of memory in a nixery container (exit 137). Panics keep file:line.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 # Two Cargo workspaces, two target directories, plus the rustup toolchain and
 # cargo's registry so neither is downloaded again.
@@ -59,12 +78,14 @@ steps:
 
   - name: Run clippy
     command: |
+      [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       cargo clippy --all-targets --all-features -- -D warnings
 
   # tests/ finds rheo's manifest on its own (RHEO_MANIFEST defaults to ../Cargo.toml).
   - name: Run tests
     command: |
+      [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       cd tests && cargo test --all-targets --all-features
 
@@ -73,5 +94,6 @@ steps:
     environment:
       RUN_COMPAT_TESTS: "1"
     command: |
+      [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       cd tests && cargo test --test compat
