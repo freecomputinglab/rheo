@@ -63,7 +63,7 @@ pub(crate) fn poll_once(
 }
 
 /// Spawns the follower for `project`, storing liveness in `live`. It ends
-/// when `done` has no receiver.
+/// when `done` has no receiver or the session has dropped its handle on `live`.
 pub(crate) fn spawn(
     dir: PathBuf,
     project: Arc<rheo_core::Build>,
@@ -83,6 +83,13 @@ pub(crate) fn spawn(
             if !now_live {
                 // Forget what was loaded: a restarted watch reloads.
                 last = None;
+            }
+            // The session holds the other handle on `live`; once it is gone,
+            // stop, dropping `done` so the publishing thread can end. Without
+            // this a session that never sees a watch would never send, never
+            // learn the receiver is gone, and keep the proxy from exiting.
+            if Arc::strong_count(&live) == 1 {
+                return;
             }
             thread::sleep(POLL);
         }
