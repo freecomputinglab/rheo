@@ -8,7 +8,8 @@ labels:
 - feat-lsp-vendor-tinymist
 deps:
 - blocked-by:rh-typst-0-15-1-d5a7f185
-closed: false
+closed: true
+closed-at: 2026-12-11T12:48:42+01:00
 ---
 # Spike: can rheo link tinymist and run it in-process?
 

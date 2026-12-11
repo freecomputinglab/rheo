@@ -105,6 +105,17 @@ release pipeline --- coming to depend on one person's Typst fork, and moving
 whenever it moves. For a publishing tool whose whole proposition is that Typst is
 a stable foundation, that is not a trade I would make.
 
+The same objection applies to linking the published `tinymist` crate to run
+the whole server in-process, which would make `rheo` standalone.
+`docs/lsp/spikes/in-process-tinymist.md` tested that. Its published manifest
+asks for plain crates.io Typst, but the code does not build against it: it
+calls fork-only API. With tinymist's own patches copied in, it builds with one
+`typst` shared with `rheo-core` and answers a hover in-process. Because the
+patch applies to the whole graph, though, rheo itself then compiles against
+the fork and can no longer publish to crates.io. The versioning objection
+still holds. That spike recommends embedding a prebuilt tinymist binary behind
+the existing subprocess seam.
+
 The second is that there is no preprocessing hook, and this is not an oversight
 waiting to be filled in. tinymist's only scripting hooks are `tinymist.onPaste`,
 `tinymist.onWatch` and `tinymist.onCodeAction`, all editor-UX affordances that

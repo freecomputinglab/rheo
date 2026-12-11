@@ -1,0 +1,53 @@
+# Throwaway probe for docs/lsp/spikes/in-process-tinymist.md. Not a workspace
+# member: it links the published `tinymist` library next to rheo-core and
+# drives one LSP session over in-memory pipes, with no subprocess.
+[package]
+name = "in-process-tinymist-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rheo-core = { path = "../../../../../crates/core" }
+tinymist = { version = "=0.15.2", default-features = false, features = ["system"] }
+# tinymist 0.15.2's caret requirements otherwise resolve to 0.15.14 releases
+# built against a newer, unpublished tinymist-world; hold them at its own
+# release.
+tinymist-query = "=0.15.2"
+tinymist-render = "=0.15.2"
+tinymist-analysis = "=0.15.2"
+tinymist-lint = "=0.15.2"
+typlite = "=0.15.2"
+sync-ls = { version = "=0.15.2", features = ["lsp", "server", "system"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+serde_json = "1"
+anyhow = "1"
+
+# tinymist's own workspace patch. The published crates do not build without it.
+[patch.crates-io]
+typst = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-bundle = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-eval = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-html = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-layout = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-library = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-macros = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-pdf = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-realize = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-render = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-svg = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-syntax = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-timing = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+typst-utils = { git = "https://github.com/Myriad-Dreamin/typst.git", tag = "tinymist/v0.15.1" }
+# tinymist 0.15.2 asks crates.io for reflexo 0.7.0, which is built for typst
+# 0.14; its own workspace patches reflexo to this typst.ts revision instead.
+reflexo = { git = "https://github.com/Myriad-Dreamin/typst.ts.git", rev = "5904247a0eca4938b4861223cb24431e530e429c" }
+reflexo-typst = { git = "https://github.com/Myriad-Dreamin/typst.ts.git", rev = "5904247a0eca4938b4861223cb24431e530e429c" }
+reflexo-vec2svg = { git = "https://github.com/Myriad-Dreamin/typst.ts.git", rev = "5904247a0eca4938b4861223cb24431e530e429c" }
+# Git dependencies in tinymist's workspace that publishing strips to a bare
+# crates.io requirement: `typstfmt = "0"` then names an unrelated crate.
+typstfmt = { git = "https://github.com/Myriad-Dreamin/typstfmt", tag = "v0.13.1" }
+typst-ansi-hl = { git = "https://github.com/Myriad-Dreamin/typst-ansi-hl.git", rev = "3867cb7229ec6b3e3c8f5b1222af96f98bba9bff" }
+typstyle-core = { git = "https://github.com/Myriad-Dreamin/typstyle.git", rev = "992f36112200bc0ea61df8a7c2af6d9ae56781dd" }
