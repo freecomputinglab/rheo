@@ -74,7 +74,7 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
    `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip` is 200,
    `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` says `v0.7.0`, and crates.io lists 0.7.0 for all
    five crates. The mirror copies the tag to GitHub. No macOS targets unless the
-   bird "Set up macOS builders for spindle" has landed (operator decision, 2026-12-10).
+   bird "macOS builder for spindle" (rh-macos-builder-for-spindle-1f486d7d) has landed. Operator, 2026-12-11: 0.7.0 ships without them; the tag message says so (operator decision, 2026-12-10).
 6. **End-to-end.** On a clean machine or container, `cargo binstall rheo` downloads the zip from releases.ohrg.org
    rather than compiling.
 
