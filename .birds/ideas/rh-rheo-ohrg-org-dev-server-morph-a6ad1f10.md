@@ -7,7 +7,8 @@ priority: 2
 labels:
 - docs-0-7-0-morph
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-11T11:42:40+01:00
 ---
 ## Operator decisions
 

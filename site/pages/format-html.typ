@@ -23,6 +23,10 @@ Rheo also provides a development server with live reloading when you use the `wa
 rheo watch my-project --html --open
 ```
 
+When you edit only `.typ` sources, the page you have open is patched in place rather than reloaded: the server refetches it and morphs the new HTML into the live DOM, so your scroll position, focus, text selection, open `<details>` elements and playing media survive the edit.
+An edit that touches an asset (a stylesheet, a script, a copied file) still reloads the page.
+A morph doesn't re-run scripts, so a page carrying JavaScript reloads as well, unless every package that ships that script has opted in to being patched (see #link(<packages>)[Packages]).
+
 The HTML format supports configurable #link(<custom-js-css>)[CSS and JavaScript] entrypoints, as well as #link(<assets>)[asset copying] for additional files your site needs.
 These entrypoints are also the mechanism through which reading augmentations can be delivered -- the #link("https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages/tooltip")[`@rheo/tooltip` package], for instance, uses a custom Typst function and a JavaScript entrypoint to provide inline tooltips in the HTML output.#footnote[Note that there is an experimental #link("https://github.com/typst/typst/pull/7964")[bundle format] in upstream Typst which allows you to achieve similar results. We are tracking this closely, but for the time being have not incorporated this feature/format into Rheo on account of some critical deficiencies such as #link("https://github.com/typst/typst/issues/1097")[the inability to have multiple bibliographies in the same source file].]
 

@@ -58,6 +58,47 @@ The `[tool.rheo.html]` section accepts the same fields as `[[html.assets]]`:
 Paths are relative to the package root and are resolved against the package's own root, wherever it was resolved from.
 When a user imports your package and builds their Rheo project, your assets are injected without any extra steps on their part.
 
+=== Surviving live edits
+
+`rheo watch` patches the open page in place after a content edit (see #link(<format-html>)[the HTML format]), but a morph doesn't re-run the page's scripts.
+A package whose script does work at boot, such as hiding filtered rows or setting an attribute its stylesheet keys off, would be left half-drawn after a morph, with nothing thrown to tell you so.
+So a page carrying a script reloads, as it always has, unless the package behind that script declares that it can cope.
+
+Opting in has two halves, and a package needs both.
+The first is `js_rehydrate`, which defaults to `false`, in the `[tool.rheo.html]` block:
+
+```toml
+[tool.rheo.html]
+js_scripts = "dist/index.js"
+js_rehydrate = true
+```
+
+Rheo then renders that block's script tags with a `data-rheo-rehydrate` attribute.
+The second is for the script itself to register a callback:
+
+```js
+(window.__rheoRehydrate ??= []).push(() => {
+  document.querySelectorAll(".widget").forEach((el) => {
+    el.controller?.abort();
+    el.controller = new AbortController();
+    el.addEventListener("click", toggle, { signal: el.controller.signal });
+  });
+});
+```
+
+The `??=` is required, because neither rheo's live-reload client nor your script can assume which of them loads first.
+Callbacks run after each morph in registration order, and if one throws the page reloads.
+Since registration order follows the order a project imported its packages in, no callback may rely on another having run first.
+
+Every script on the page counts.
+One that hasn't opted in sends the whole page back to a full reload, because a page is a single DOM and patching it for the widgets that cope would break those that don't.
+
+A callback also has to be idempotent on a morphed DOM.
+Idiomorph, the library doing the morphing, mutates elements in place, so listeners on surviving nodes survive too, and naively attaching them again makes each fire twice.
+The example above keeps an `AbortController` per widget, aborts the previous one, and re-wires with its signal.
+A package that hasn't done this work should leave `js_rehydrate` unset and accept the reload.
+The protocol is experimental, and its names may still change.
+
 === Requiring a minimum Rheo version
 
 A package can also declare the oldest Rheo it works with, in a `[tool.rheo]` table alongside (or instead of) the format-specific asset section above:
