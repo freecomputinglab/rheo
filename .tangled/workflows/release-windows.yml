@@ -23,6 +23,9 @@ dependencies:
   #   nix eval --raw github:NixOS/nixpkgs/<rev>#cargo-xwin.version
   # must print 0.23.1 or newer.
   - "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c#cargo-xwin"
+  # A real clang-cl for .tangled/scripts/xwin-aarch64/clang-cl to wrap: the
+  # wrapped `clang` below has none.
+  - "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c#llvmPackages.clang-unwrapped"
   - clang
   - lld
   - llvm
@@ -63,10 +66,14 @@ steps:
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo" XWIN_CACHE_DIR="$PWD/.ci/xwin" XWIN_VERSION=17 XWIN_SDK_VERSION=10.0.26100
       cargo xwin build --locked --release --bin rheo --target x86_64-pc-windows-msvc
 
+  # psm (via stacker, via Typst) cross-compiled for aarch64 msvc assembles a GNU
+  # `.s` file without the C preprocessing it needs; the clang-cl wrapper on PATH
+  # preprocesses `.s` inputs and passes everything else through.
   - name: Build aarch64-pc-windows-msvc
     command: |
       [ "$(cat .ci/mode)" != skip ] || exit 0
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo" XWIN_CACHE_DIR="$PWD/.ci/xwin" XWIN_VERSION=17 XWIN_SDK_VERSION=10.0.26100
+      export PATH="$PWD/.tangled/scripts/xwin-aarch64:$PATH"
       cargo xwin build --locked --release --bin rheo --target aarch64-pc-windows-msvc
 
   - name: Zip
