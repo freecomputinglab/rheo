@@ -10,11 +10,14 @@ When Rheo compiles a project, it prepends a small binding to the top of every ve
   handle: "chapters:intro",
   metadata-of: rheo-metadata,
   ..sys.inputs.rheo-context,
+  spine: sys.inputs.rheo-spine.get("spine"),
+  spine-flat: sys.inputs.rheo-spine.get("spine-flat"),
 )
 ```
 
 The `rheo-context` dictionary exposes Rheo's view of the project to your Typst code: which file this is, every file in the #link(<spines>)[spine] alongside it, and a way of reading any of their resolved document metadata live.
-Most of this is global context that can also be read in the format-global `sys.inputs.rheo-context`, but `handle` and `metadata-of` are file-specific.
+Only `handle` and `metadata-of` are specific to the file.
+Everything else is the same for every vertebra, so Rheo stores it once on `sys.inputs` rather than baking it into each file: the spine on `sys.inputs.rheo-spine`, and the rest on `sys.inputs.rheo-context` (#link(<rheo-context-packages>)[see below]).
 (Rheo injects a distinct binding into each file, so every file sees _its own_ `handle`.)
 
 `rheo-context()` is a zero-arg function that returns a dictionary.
@@ -73,10 +76,11 @@ The shape of `rheo-context` is designed to be extensible.
 
   [`rheo-version`],
   [
-    The compiling Rheo binary's own #link("https://semver.org/")[semver] string, e.g. `"0.6.0"`.
+    The compiling Rheo binary's own #link("https://semver.org/")[semver] string, e.g. `"0.7.0"`.
     Unlike `target`/`ext`, it is *always* present, on every format, including PDF.
+    The same string also sits at the top level of `sys.inputs`, as `sys.inputs.rheo-version`, which is the key to test when #link(<rheo-context-packages>)[detecting a Rheo build].
     A package's own Typst code can read it to enforce a minimum Rheo and fail with a clear message of its own choosing, rather than breaking obscurely against a build-time surface an older Rheo simply doesn't have.
-    Its *absence* is the signal to treat as "older than the release that added this field.
+    Its *absence* is the signal to treat as "older than the release that added this field".
     (A package can also declare a floor in its own manifest: see #link(<packages>)[Packages].)
   ],
 
@@ -87,6 +91,42 @@ The shape of `rheo-context` is designed to be extensible.
     Set `reset_footnotes = false` under `[html]`/`[epub]` in #link(<rheotoml>)[`rheo.toml`] (default `true`) if you'd rather footnotes accumulate across the whole bundle instead of restarting on every page.
   ],
 )
+
+== Reading it from a package <rheo-context-packages>
+
+A package can't see the `rheo-context()` binding in the file that calls it, because a Typst function captures the scope it was defined in rather than the one it is called from.
+The plainest arrangement is for the project to hand it in:
+
+```typ
+#import "@rheo/somepackage:0.1.0": template
+#show: template.with(ctx: rheo-context())
+```
+
+To tell whether it is being compiled by Rheo at all, test for `"rheo-version" in sys.inputs`, a top-level string that Rheo seeds into every compile --- including the one its language server, `rheo lsp`, runs for your editor.
+Testing `"rheo-context" in sys.inputs` instead misfires there, because the language server can pass the compiler only string inputs, and so leaves `rheo-context` out.
+The same test lets a document fail with a useful message under plain `typst compile`:
+
+```typ
+#show: template.with(ctx: if "rheo-version" in sys.inputs { rheo-context() } else {
+  panic("This document must be compiled with Rheo: https://rheo.ohrg.org")
+})
+```
+
+A package that only needs the spine can read it straight off `sys.inputs.rheo-spine`, an opaque value with a single method, `get`: `.get("spine")` returns the tree and `.get("spine-flat")` the flat list.
+Until 0.7.0 both fields sat on `sys.inputs.rheo-context`, and they moved so that adding, removing or renaming a page re-runs only the Typst work that actually read the spine, rather than everything that touched `sys.inputs`.
+(Under `rheo watch`, adding a page to a 2,400-page site went from about 40 seconds to 13.5.)
+A package that takes `ctx: rheo-context()` needs no change, since the function still carries both fields.
+One that reads the spine off `sys.inputs` directly and still has to run on an older Rheo should read `rheo-spine` where it exists and fall back to `rheo-context` where it doesn't:
+
+```typ
+#let spine-flat() = {
+  let store = sys.inputs.at("rheo-spine", default: none)
+  if store != none { store.get("spine-flat") } else { sys.inputs.rheo-context.spine-flat }
+}
+```
+
+Rheo owns four `sys.inputs` keys --- `rheo-version`, `rheo-context`, `rheo-spine` and `rheo-ligaments` (see #link(<ligaments>)[Ligaments]) --- and rejects any of them set through `rheo.toml`'s `[inputs]` table or the `--input` flag.
+The full contract, field by field, is in #link("https://tangled.org/fcl.ohrg.org/rheo/blob/main/docs/contract.md")[`docs/contract.md`].
 
 == Reading vertebra metadata <vertebra-metadata>
 

@@ -76,7 +76,7 @@ Marrow thus lets a package or project turn data scattered across many pages into
 }
 ```
 
-Typst has no facility for enumerating files on disk, so marrow can never discover content by scanning your project directory itself---only by reading `state`, labels, or `sys.inputs.rheo-context`, all of which have to have been populated by something else in the bundle first.
+Typst has no facility for enumerating files on disk, so marrow can never discover content by scanning your project directory itself---only by reading `state`, labels, or `sys.inputs` (the spine is on `sys.inputs.rheo-spine`), all of which have to have been populated by something else in the bundle first.
 
 // A `#show` rule written inside marrow only affects content declared *after* it---in practice, the pages marrow itself goes on to mint---and does not reach back into vertebrae that already exist elsewhere in the project, because marrow is spliced in after every ordinary page, not before it.
 

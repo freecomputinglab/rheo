@@ -8,7 +8,8 @@ labels:
 - docs-0-7-0-facts
 deps:
 - blocked-by:rh-rheo-ohrg-org-fix-the-migrate-page-aa63754d
-closed: false
+closed: true
+closed-at: 2026-12-11T11:41:36+01:00
 ---
 ## Operator decisions
 

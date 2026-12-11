@@ -44,6 +44,19 @@ Set `reset_footnotes = false` under `[html]` to let footnotes accumulate continu
 reset_footnotes = false
 ```
 
+=== Images
+
+Typst's own HTML export inlines every image into the page as base64, which bloats each page that carries one and stops the browser from caching an image shared between pages.
+Rheo instead writes each image from your project into the HTML build directory as a file, at the same path it has in the project (so `content/img/map.svg` is published as `build/html/content/img/map.svg`), and links it relative to each page that uses it.
+This applies to PNG, JPEG, GIF, WebP and SVG images read from a path in your project.
+Images in any other format, images that come from a package, and images made from bytes in Typst are still inlined.
+Set `image_assets = false` under `[html]` to inline everything, as Rheo did before 0.7.0:
+
+```toml
+[html]
+image_assets = false   # default: true
+```
+
 == HTML Assets <custom-js-css>
 
 The HTML format plugin extends Rheo's generic #link(<assets>)[asset system] with CSS and JavaScript entrypoints, configurable via `[html.assets]` in `rheo.toml`.

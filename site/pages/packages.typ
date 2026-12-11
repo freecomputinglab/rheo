@@ -77,3 +77,17 @@ Upgrade rheo: https://rheo.ohrg.org
 
 A package that isn't resolved locally, has no manifest, or simply never sets `min_version` will never throw this kind of error.
 `min_version` is only checked from Rheo `>=0.6.0`.
+
+=== Ligaments <ligaments>
+
+A package that reads across pages --- tags, backlinks, a list of every post --- can tell Rheo which pages depend on which by declaring *ligaments*.
+On each vertebra, it attaches values under keys of its own choosing, and binds to the keys that vertebra reads; joining one page's binds against another's attaches gives the dependency between them.
+Rheo harvests the ligaments after every compile and never interprets a key, so what `"tag:post"` means is up to the package that minted it.
+
+Ligaments are what make #link(<watch-config>)[`[watch] narrow`] possible.
+A narrowed rebuild recompiles only the edited page and the pages bound to what it changed, and feeds the last compile's ligaments back in on `sys.inputs.rheo-ligaments`, so that a page can still read what an uncompiled page attached.
+That value is opaque, read only through its `get(key)` method, which returns the array of `(page, value)` pairs attached under a key, or `none` on a full build that fed nothing in.
+The fed value is the whole cached harvest, including the entries of the very page being compiled, so a package should prefer what it finds live and drop that page's own fed entries that it no longer produces.
+
+Labels beginning `rheo-ligament:` are reserved, and authoring one in a vertebra is a build error.
+The protocol itself --- the two `#metadata` shapes a package emits, and the `rheo-ligament-attach`, `rheo-ligament-bind` and `rheo-ligament-get` helpers for code inside a project --- is set out in the "Ligaments" section of #link("https://tangled.org/fcl.ohrg.org/rheo/blob/main/docs/contract.md")[`docs/contract.md`].

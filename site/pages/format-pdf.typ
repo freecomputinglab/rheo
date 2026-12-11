@@ -19,6 +19,10 @@ title = "My book"
 exclude = ["drafts/**"]
 ```
 
+The title also names the file: the configuration above builds `My book.pdf`.
+Rheo takes it from `[pdf.spine] title`, falling back to `[spine] title`, and turns any `/` or `\` in it into `-`, so `title = "Thesis/Draft 2"` builds `Thesis-Draft 2.pdf`.
+With no title set at all, the PDF is named after the project directory.
+
 Because the source files are combined, #link(<relative-linking>)[relative links] between them are automatically resolved to internal document links that point to the relevant section in the output PDF.
 
 Rheo also copies any #link(<assets>)[assets] matched by your `copy` patterns into the PDF build directory.
