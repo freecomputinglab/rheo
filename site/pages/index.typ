@@ -29,6 +29,7 @@
     items: (
       (id: "core", title: "Basics", url: "./core.html"),
       (id: "rheotoml", title: "Rheo.toml", url: "./rheotoml.html"),
+      (id: "cli", title: "Command line", url: "./cli.html"),
       (id: "relative-linking", title: "Relative linking", url: "./relative-linking.html"),
       (id: "rheo-context", title: "rheo-context", url: "./rheo-context.html"),
       (id: "inputs", title: "Inputs", url: "./inputs.html"),

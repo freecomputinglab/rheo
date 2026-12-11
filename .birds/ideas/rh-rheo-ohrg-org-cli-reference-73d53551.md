@@ -8,7 +8,8 @@ labels:
 - docs-0-7-0-cli
 deps:
 - blocked-by:rh-rheo-ohrg-org-project-sys-inputs-dc132714
-closed: false
+closed: true
+closed-at: 2026-12-11T11:43:50+01:00
 ---
 ## Operator decisions
 

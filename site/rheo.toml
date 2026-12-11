@@ -22,6 +22,7 @@ include = [
   # Core
   "core.typ",
   "rheotoml.typ",
+  "cli.typ",
   "relative-linking.typ",
   "rheo-context.typ",
   "inputs.typ",
