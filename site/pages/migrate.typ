@@ -42,12 +42,13 @@ After migrating, rebuild and check the output yourself, and consult the changelo
     - *Output format:* direct `rheo-target` references are rewritten onto #link(<rheo-context>)[`rheo-context.target`]:
       ```typ
       // before
-      #if "rheo-context" in sys.inputs and "target" in sys.inputs.rheo-context { sys.inputs.rheo-context.target }
+      #if "rheo-target" in sys.inputs { sys.inputs.rheo-target }
       // after
       #if "rheo-context" in sys.inputs and "target" in sys.inputs.rheo-context { sys.inputs.rheo-context.target }
       ```
-      It also rewrites the old `target()` helper to Typst's `target()`. Files already using `target()` need no change.
+      It also rewrites the old `rheo-target()` helper to Typst's `target()`. Files already using `target()` need no change.
     - *Spine config:* a `[spine] vertebrae` inclusion-filter glob list is converted to an equivalent `[spine] exclude`, so files the old list never named don't silently start being published under the #link(<spines>)[directory-scan default].
+    - *Retired spine keys:* `[spine]` keys that have no replacement are removed, `merge` among them: PDF now combines its spine by default, and HTML and EPUB are always one page per file.
   ],
 
   [`< 0.5.1`],
@@ -62,6 +63,14 @@ After migrating, rebuild and check the output yourself, and consult the changelo
   [`< 0.6.0`],
   [
     - *Feed removal:* Atom feed generation left Rheo in 0.6.0, and nothing about the change is mechanical enough to rewrite. `migrate` instead reports every retired `[html]` feed key and `#let rheo-feed-*` / `rheo-author` binding it finds, each with its file and line --- see #link(<feed-removal>)[what 0.6.0 removed] below for the full account and where the replacement lives.
+  ],
+
+  [`< 0.6.3`],
+  [
+    - *`[marrow]` table:* the top-level `marrow = "bundle-root.typ"` becomes `[marrow] file = "bundle-root.typ"`.
+    - *Marrow position:* the boolean `dot_marrow_is_epilogue` becomes `[marrow] position`, and its direction is the part to check: `false` means the bare `.marrow.typ` was a prologue and migrates to `position = "prologue"`, while `true` (or no key at all) migrates to `position = "epilogue"`. See #link(<marrow>)[Marrow] for what the table does.
+
+    Both old keys warn rather than fail, so a project that hasn't migrated still builds.
   ],
 
   [any outdated version], [Bumps the `version` field in `rheo.toml` to match the current CLI version (`--apply` only).],
