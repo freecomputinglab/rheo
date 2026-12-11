@@ -48,6 +48,7 @@ rheo repo, under `site/`.
    version` from the root `Cargo.toml` and prefix it with `v`.
    In the same change, set `#let rheo-version = ` in `site/pages/index.typ` (`rg -n -F '#let rheo-version' site/pages`)
    to that version without the `v`, so the `version = "..."` the site tells readers to write matches.
+   Also set `version` in `site/rheo.toml` to the same value, or every site build warns that it does not match.
 2. Repoint `rheo-source-url` to `https://tangled.org/fcl.ohrg.org/rheo`, and `rheo-docs-source-url` to
    `https://tangled.org/fcl.ohrg.org/rheo/tree/main/site`.
 3. Repoint the remaining `github.com/freecomputinglab/<repo>` links. Tangled's page layout:
