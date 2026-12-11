@@ -9,7 +9,8 @@ labels:
 - human
 deps:
 - blocked-by:rheo.ohrg.org-bump-the-docs-version-to-0-6-4-6450bed8
-closed: false
+closed: true
+closed-at: 2026-12-11T12:18:41+01:00
 ---
 **Human bird.** Needs the Cloudflare dashboard.
 
@@ -35,3 +36,12 @@ If no deployment appears: the project still watches the old repo, or the build w
 the retired bird's Method.
 
 **Done when.** Step 4 holds. Write the deployment id or commit here.
+## Done, 2026-12-11
+
+Observed rather than staged. Cloudflare Pages `rheo-ohrg-org` deployed at 2026-12-10T18:56Z from
+`github.com/freecomputinglab/rheo` (mirror banner commit `2b799d3`, root `site/`, `bash build.sh`, rheo v0.6.4,
+27 pages). The newest `site/` commits on Tangled's main at that time were from 19:14 +01:00 ("Documents package
+namespaces and how the Packages page resolves them", "Documents the [marrow] table, marrow positions and the
+metadata helpers"), and both are live: https://rheo.ohrg.org/package-namespaces answers 200 and the Marrow page
+describes prologues. Later pushes to main that did not touch `site/` (20:00-21:19 +01:00) started no deployment,
+so the project rebuilds only on `site/` changes.
