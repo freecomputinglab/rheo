@@ -3,7 +3,7 @@ id: rh-rheo-ohrg-org-tangled-links-and-download-a21c14e2
 short-id: a21c
 title: 'rheo.ohrg.org: Tangled links and download'
 created-at: 2026-12-10T17:05:23+01:00
-priority: 1
+priority: 10
 labels:
 - tangled-migration
 deps:

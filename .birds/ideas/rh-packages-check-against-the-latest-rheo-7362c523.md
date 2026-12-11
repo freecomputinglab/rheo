@@ -3,7 +3,7 @@ id: rh-packages-check-against-the-latest-rheo-7362c523
 short-id: '736'
 title: packages-check against the latest rheo
 created-at: 2026-12-11T12:38:36+01:00
-priority: 3
+priority: 10
 labels:
 - ci-packages-latest-rheo
 deps:

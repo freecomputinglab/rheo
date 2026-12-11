@@ -3,7 +3,7 @@ id: rh-cut-over-release-rheo-0-7-0-from-tangled-863f2143
 short-id: '863'
 title: 'Cut over: release rheo 0.7.0 from Tangled'
 created-at: 2026-12-10T17:05:23+01:00
-priority: 3
+priority: 10
 labels:
 - tangled-migration
 - human
@@ -13,6 +13,7 @@ deps:
 - blocked-by:rh-rheo-ohrg-org-document-rheo-lsp-314ffa11
 - blocked-by:rh-rheo-ohrg-org-0-7-0-facts-c18d52e7
 - blocked-by:rh-rheo-ohrg-org-fix-the-migrate-page-aa63754d
+- blocked-by:rh-release-windows-green-on-the-release-6f70bfa2
 closed: false
 ---
 **Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
@@ -29,15 +30,38 @@ tag but do not block it. The dry runs in step 1 publish nothing and may be done 
 After the tag: "rheo.ohrg.org: Tangled links and download" moves `site/build.sh` and the site's
 `rheo-version` to v0.7.0 on releases.ohrg.org, which is what makes the deployed site run 0.7.0.
 
-## Progress, 2026-12-11
+## Pick up here (state at end of session, 2026-12-11)
 
-- Landed: typst 0.15.1; site pages for `rheo lsp`, 0.7.0 facts, the migrate page, project sys.inputs, the CLI
-  reference and dev-server morph. The site builds clean with main's rheo.
-- The release commit "Releases rheo 0.7.0" is on top of them: version 0.7.0 in `Cargo.toml` (and the four
-  internal pins), `Cargo.lock`, and the changelog's `# Unreleased` retitled `# 0.7.0`. `cargo test`, the
-  `tests/` harness, clippy and a local `cargo publish --workspace --dry-run` are green on it.
-- Still open before the tag: steps 1 and 3 below; step 4 is now only opening the PR from that commit and
-  running the three pipelines on its branch. Try the Helix snippet on the new `lsp` page once.
+Everything before the tag is done except getting the two release builds green. In order:
+
+1. **release-windows** — bird "release-windows green on the release branch"
+   (rh-release-windows-green-on-the-release-6f70bfa2) blocks this one and holds the whole diagnosis. Short
+   version: aarch64 needed a `clang-cl` wrapper for psm's assembly (commit e61f04db); it builds locally; the last
+   CI runs almost certainly ran on `main`, not on the release branch.
+2. **release-linux** — no known bug, it only times out at 15 minutes on a cold cache. Re-run it (by hand, **on the
+   `release/0-7-0` ref**, not `main`) until green; the cache is saved `when: always`, so each run gets further.
+   Check the log says `Compiling rheo-core v0.7.0`: a run that says `v0.6.4` is on `main`.
+3. publish-crates (mode `build`, the dry run) is already green. The PR's `ci` and `packages-check` are green.
+4. Then step 5 below (merge, tag, check), then step 6.
+
+Where things are:
+
+- Branch/bookmark `release/0-7-0`, pushed to Tangled, at e61f04db ("Builds the aarch64 Windows release by
+  preprocessing psm's assembly under clang-cl"). The PR into `main` is open from it. On it, in order above main:
+  the site pages for 0.7.0 (`rheo lsp`, 0.7.0 facts, migrate fixes, project sys.inputs, CLI reference, dev-server
+  morph), typst 0.15.1, "Releases rheo 0.7.0" (version 0.7.0 in `Cargo.toml` + the four internal pins, both
+  lockfiles, changelog `# 0.7.0 — user-visible changes`), the Helix example dropped, ci's tests linked
+  `-j 2` (an OOM fix), the Windows fix.
+- **Local-only commits above the release branch** (post-release work, a follow-up PR; do not push them onto
+  `release/0-7-0`): packages-check-against-latest-rheo bird, the in-process tinymist spike write-up, the
+  bundled-tinymist birds, the macOS builder bird, and this bird update.
+- Done and checked: step 3 (local package check: `@rheo/sidebar` downloads from releases.ohrg.org); the site
+  builds clean with rheo 0.6.4 and 0.7.0; the a3a site change is live on rheo.ohrg.org via the GitHub mirror.
+- This bird has an open, empty flight (`af2b3bba`, slipped so it shows in_flight). When the release is out, land
+  it with `bd flight --id af2b3bba alight --allow-empty --message "…"`, check `bd status` says retired, then fly
+  a21c and 7362c523 (both blocked only by this bird).
+- Open question for the operator, not blocking: should the changelog mention `--timings`/`--iterations`/
+  `--events`/`--trigger`?
 
 ## Goal
 
@@ -55,9 +79,10 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
 
 ## Steps
 
-1. **Dry runs.** Run `release-linux`, `release-windows` and `publish-crates` by hand from rheo's Pipelines tab:
-   each prints `mode: build` and goes green (re-run once if a cold build times out; the cache is kept). This is
-   the first build of the two aarch64 targets.
+1. **Dry runs.** Run `release-linux`, `release-windows` and `publish-crates` by hand from rheo's Pipelines tab,
+   **on the `release/0-7-0` ref** (a manual run left on `main` builds 0.6.4 without the fixes): each prints
+   `mode: build` and goes green (re-run if a cold build times out; the cache is kept). publish-crates: green.
+   release-linux: timing out, re-run. release-windows: see the bird above.
 2. **Skill birds.** Done 2026-12-10: both `release-0-7-0` skill birds landed, so `skills/rheo-author/SKILL.md`
    describes 0.7.0.
 3. **Local package check.** Build rheo from `main`, clear the package cache (`cargo run -- clean <path> --packages`)
