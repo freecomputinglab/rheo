@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/html", "crates/pdf", "crates/epub", "crates/cli"]
 
 [workspace.package]
-version = "0.6.4"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.88"
 authors = ["Lachlan Kermode <lachie@ohrg.org>"]
@@ -33,10 +33,10 @@ perf = "warn"
 # `--no-default-features` on the binary really does compile the instrumentation
 # out; if any of these pulled its default features, one plugin crate would
 # quietly re-enable it for the whole build. See `docs/observability.md`.
-rheo-core = { path = "crates/core", version = "0.6.4", default-features = false }
-rheo-html = { path = "crates/html", version = "0.6.4", default-features = false }
-rheo-pdf = { path = "crates/pdf", version = "0.6.4", default-features = false }
-rheo-epub = { path = "crates/epub", version = "0.6.4", default-features = false }
+rheo-core = { path = "crates/core", version = "0.7.0", default-features = false }
+rheo-html = { path = "crates/html", version = "0.7.0", default-features = false }
+rheo-pdf = { path = "crates/pdf", version = "0.7.0", default-features = false }
+rheo-epub = { path = "crates/epub", version = "0.7.0", default-features = false }
 
 # Typst dependencies
 typst = "0.15.1"

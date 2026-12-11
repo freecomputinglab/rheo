@@ -1,4 +1,4 @@
-# Unreleased — user-visible changes
+# 0.7.0 — user-visible changes
 
 ## Documents build with Typst 0.15.1
 

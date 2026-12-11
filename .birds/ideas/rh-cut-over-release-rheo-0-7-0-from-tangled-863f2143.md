@@ -29,6 +29,16 @@ tag but do not block it. The dry runs in step 1 publish nothing and may be done 
 After the tag: "rheo.ohrg.org: Tangled links and download" moves `site/build.sh` and the site's
 `rheo-version` to v0.7.0 on releases.ohrg.org, which is what makes the deployed site run 0.7.0.
 
+## Progress, 2026-12-11
+
+- Landed: typst 0.15.1; site pages for `rheo lsp`, 0.7.0 facts, the migrate page, project sys.inputs, the CLI
+  reference and dev-server morph. The site builds clean with main's rheo.
+- The release commit "Releases rheo 0.7.0" is on top of them: version 0.7.0 in `Cargo.toml` (and the four
+  internal pins), `Cargo.lock`, and the changelog's `# Unreleased` retitled `# 0.7.0`. `cargo test`, the
+  `tests/` harness, clippy and a local `cargo publish --workspace --dry-run` are green on it.
+- Still open before the tag: steps 1 and 3 below; step 4 is now only opening the PR from that commit and
+  running the three pipelines on its branch. Try the Helix snippet on the new `lsp` page once.
+
 ## Goal
 
 rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on releases.ohrg.org, and
