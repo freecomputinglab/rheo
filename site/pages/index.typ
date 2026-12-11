@@ -20,6 +20,7 @@
       (id: "why-is-rheo", title: "Why Rheo?", url: "./why-is-rheo.html"),
       (id: "getting-started", title: "Getting started", url: "./getting-started.html"),
       (id: "init", title: "Initializing a project", url: "./init.html"),
+      (id: "lsp", title: "Editor support", url: "./lsp.html"),
       (id: "faq", title: "Frequently Asked Questions", url: "./faq.html"),
     ),
   ),

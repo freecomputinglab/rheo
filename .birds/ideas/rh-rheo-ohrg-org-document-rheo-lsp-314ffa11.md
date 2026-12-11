@@ -7,7 +7,8 @@ priority: 4
 labels:
 - docs-0-7-0-lsp
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-11T11:41:22+01:00
 ---
 ## Operator decisions
 

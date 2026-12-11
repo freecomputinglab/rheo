@@ -17,6 +17,7 @@ include = [
   "why-is-rheo.typ",
   "getting-started.typ",
   "init.typ",
+  "lsp.typ",
   "faq.typ",
   # Core
   "core.typ",
