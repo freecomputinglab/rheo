@@ -55,18 +55,6 @@ Remove tinymist from those buffers yourself, as whichever configuration attaches
 
 Any editor that can run a language server over stdio can run `rheo lsp`.
 Register a server whose command is `rheo lsp`, attach it to Typst files in place of tinymist, and use `rheo.toml` as the root marker (or call `rheo lsp root <file>` where the editor wants a command).
-In #link("https://helix-editor.com/")[Helix], for instance, that is a few lines of `languages.toml`:
-
-```toml
-[language-server.rheo]
-command = "rheo"
-args = ["lsp"]
-
-[[language]]
-name = "typst"
-language-servers = ["rheo"]
-roots = ["rheo.toml"]
-```
 
 = Running it beside `rheo watch`
 
