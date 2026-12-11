@@ -23,6 +23,9 @@ the old site says is lost, and the hand-written site in `site/` is retired once 
 
 ## Operator decisions
 
+- 2026-12-11: the rebuild comes AFTER rheo 0.7.0 is released; the old site is updated for 0.7.0 first
+  (overrides "The old site is not updated in the meantime" below). Port `site/` as it stands then.
+
 - Port ALL of the old site into bower twigs (2026-12-10). Do not rewrite content during the port beyond what
   the twig format needs; content changes the old site is missing are a separate bird ("Carry the docs the
   old site is missing into the bower book"), flown after this one.

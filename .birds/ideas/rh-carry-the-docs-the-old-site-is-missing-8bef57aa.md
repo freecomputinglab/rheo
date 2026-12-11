@@ -21,6 +21,12 @@ instead. When the port has landed, write each item below into the book's twigs.
 
 ## Operator decisions
 
+- 2026-12-11 (overrides the 2026-12-10 note in Goal): the old `site/` IS updated for 0.7.0, and the bower
+  book comes after the release. Items 2-5 were split back out as site birds ("rheo.ohrg.org: fix the
+  migrate page", "... project sys.inputs", "... CLI reference", "... dev-server morph"), and item 6 is
+  "rheo.ohrg.org: document rheo lsp" plus "rheo.ohrg.org: 0.7.0 facts". Whatever of those has landed on
+  `site/` by the port is carried by the port like item 1; this ledger keeps only what has not.
+
 - Consolidated from the old site's docs birds on 2026-12-10. Their full text is kept below, verbatim, as
   the spec for each item: the facts and source references in them still hold, but their paths and steps
   target the OLD site and must be re-aimed at the book's twigs.
