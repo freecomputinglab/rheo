@@ -24,6 +24,7 @@ include = [
   "rheotoml.typ",
   "relative-linking.typ",
   "rheo-context.typ",
+  "inputs.typ",
   "migrate.typ",
   "build-dir.typ",
   "content-dir.typ",
