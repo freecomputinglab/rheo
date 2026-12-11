@@ -7,7 +7,8 @@ priority: 3
 labels:
 - feat-lsp-vendor-tinymist
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-11T11:41:56+01:00
 ---
 # Builds rheo against typst 0.15.1
 

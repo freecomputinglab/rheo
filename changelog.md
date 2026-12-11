@@ -1,5 +1,9 @@
 # Unreleased — user-visible changes
 
+## Documents build with Typst 0.15.1
+
+rheo now compiles documents with Typst 0.15.1, up from 0.15.0.
+
 ## `rheo lsp` runs the language server, and `rheo watch --lsp` feeds it
 
 `rheo lsp` is a new language server for Typst projects. It runs tinymist
