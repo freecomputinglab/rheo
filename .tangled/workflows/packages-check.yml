@@ -80,7 +80,8 @@ steps:
           --set-interpreter "$glibc/lib/ld-linux-x86-64.so.2" \
           --set-rpath "$glibc/lib:$ssl/lib:$gcc/lib" \
           "$dest/rheo"
-        "$dest/rheo" --version | tee /dev/stderr | grep -qxF "rheo $version"
+        got=$("$dest/rheo" --version); echo "$got"
+        [ "$got" = "rheo $version" ] || { echo "expected rheo $version" >&2; exit 1; }
       }
       # Published 2026-09-19 on GitHub.
       install_rheo \
