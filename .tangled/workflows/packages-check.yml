@@ -48,43 +48,48 @@ steps:
         https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
       tar -xJf typst.tar.xz
 
-  # Pinned to the HIGHEST `[tool.rheo] min_version` any manifest here
-  # declares, which is also the latest rheo release: `rehydrate` 0.1.0
-  # declares 0.6.4, above `feeds`' 0.6.0. rheo itself refuses a package whose
-  # floor is above the running rheo; this pin is what makes CI build every
-  # package against that floor rather than an older one. A package whose
-  # declared floor is LOWER than this pin is not tested at its floor; raise
-  # the pin together with the manifest that needs it.
+  # Two rheo binaries: the FLOOR, the HIGHEST `[tool.rheo] min_version` any
+  # manifest here declares (`rehydrate` 0.1.0 declares 0.6.4, above `feeds`'
+  # 0.6.0), and the NEWEST release. rheo itself refuses a package whose floor
+  # is above the running rheo; the floor pin makes CI build every package
+  # against it rather than an older one, and the newest catches a rheo release
+  # that breaks a package. A package whose declared floor is LOWER than the
+  # floor pin is not tested at its own floor; raise the pin together with the
+  # manifest that needs it.
   #
   # Pinned URL AND pinned digest, for the same auditability reason the Typst
   # step gives: a re-uploaded asset fails this step rather than silently
-  # changing what CI tested.
-  - name: Install rheo 0.6.4 (the highest declared min_version)
+  # changing what CI tested. BUMP EACH DIGEST IN THE SAME EDIT AS ITS URL;
+  # compute one with `curl -fsSL <url> | sha256sum`.
+  - name: Install rheo 0.6.4 (floor) and 0.7.0 (newest)
     command: |
       cd packages
       set -euo pipefail
-      # Digest of the v0.6.4 rheo-x86_64-unknown-linux-gnu.zip asset, published
-      # 2026-09-19. Read back with:
-      #   gh release view v0.6.4 --repo freecomputinglab/rheo --json assets
-      # BUMP THIS IN THE SAME EDIT AS THE URL BELOW: the `sha256sum -c` is what
-      # makes a re-uploaded or wrong-version asset fail here rather than silently
-      # changing what CI tested.
-      sha256="ed4f45a47a449aacad7755a93ad391ce4e29886d6c179c1318d468a3057e4e20"
-      curl -fsSL -o rheo.zip \
-        https://github.com/freecomputinglab/rheo/releases/download/v0.6.4/rheo-x86_64-unknown-linux-gnu.zip
-      echo "$sha256  rheo.zip" | sha256sum -c -
-      unzip -q rheo.zip -d rheo-bin
-      chmod +x rheo-bin/rheo
-      # The release binary is built for generic Linux: it asks for
-      # /lib64/ld-linux-x86-64.so.2, which NixOS does not have, and links
-      # libssl, libcrypto and libgcc_s. Point it at nix store copies instead.
+      # The release binaries are built for generic Linux: they ask for
+      # /lib64/ld-linux-x86-64.so.2, which NixOS does not have, and link
+      # libssl, libcrypto and libgcc_s. Point them at nix store copies instead.
       out() { nix build --no-link --print-out-paths "nixpkgs#$1"; }
       glibc=$(out glibc.out); ssl=$(out openssl.out); gcc=$(out stdenv.cc.cc.lib)
-      nix run nixpkgs#patchelf -- \
-        --set-interpreter "$glibc/lib/ld-linux-x86-64.so.2" \
-        --set-rpath "$glibc/lib:$ssl/lib:$gcc/lib" \
-        rheo-bin/rheo
-      rheo-bin/rheo --version   # must print: rheo 0.6.4
+      install_rheo() {
+        url=$1; sha256=$2; dest=$3; version=$4
+        curl -fsSL -o "$dest.zip" "$url"
+        echo "$sha256  $dest.zip" | sha256sum -c -
+        unzip -q "$dest.zip" -d "$dest"
+        chmod +x "$dest/rheo"
+        nix run nixpkgs#patchelf -- \
+          --set-interpreter "$glibc/lib/ld-linux-x86-64.so.2" \
+          --set-rpath "$glibc/lib:$ssl/lib:$gcc/lib" \
+          "$dest/rheo"
+        "$dest/rheo" --version | tee /dev/stderr | grep -qxF "rheo $version"
+      }
+      # Published 2026-09-19 on GitHub.
+      install_rheo \
+        https://github.com/freecomputinglab/rheo/releases/download/v0.6.4/rheo-x86_64-unknown-linux-gnu.zip \
+        ed4f45a47a449aacad7755a93ad391ce4e29886d6c179c1318d468a3057e4e20 rheo-bin 0.6.4
+      # Releases from 0.7.0 on are not on GitHub.
+      install_rheo \
+        https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip \
+        e9e10ce5b24bb88fc2e5968b9c0509989335aaf57c43e641b206e2d08ba07385 rheo-latest 0.7.0
 
   # First, because it is the cheapest failure in the repo and the one that
   # silently ships a broken release: a version directory cut by copying and
@@ -119,9 +124,12 @@ steps:
     command: |
       cd packages
       set -euo pipefail
-      export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
-      cd "$(latest feeds)" && just test && just check && just verify
+      for bin in rheo-bin rheo-latest; do
+        echo "=== feeds under $bin ==="
+        (export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/$bin:$PATH"
+         cd "$(latest feeds)" && just test && just check && just verify)
+      done
 
   # @rheo/sidebar's rheo demo. The nav and the active page are DERIVED from the
   # spine and the per-page handle, the demo's template passes neither, and a
@@ -134,9 +142,12 @@ steps:
     command: |
       cd packages
       set -euo pipefail
-      export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
-      cd "$(latest sidebar)" && just check
+      for bin in rheo-bin rheo-latest; do
+        echo "=== sidebar under $bin ==="
+        (export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/$bin:$PATH"
+         cd "$(latest sidebar)" && just check)
+      done
 
   # contents-panel's demo runtime checks drive headless Chromium by name:
   # `check.sh` runs them only if `command -v chromium` succeeds, and FAILS
@@ -152,6 +163,9 @@ steps:
     command: |
       cd packages
       set -euo pipefail
-      export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/rheo-bin:$PATH"
       latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
-      cd "$(latest contents-panel)" && just check
+      for bin in rheo-bin rheo-latest; do
+        echo "=== contents-panel under $bin ==="
+        (export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/$bin:$PATH"
+         cd "$(latest contents-panel)" && just check)
+      done

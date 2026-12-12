@@ -60,3 +60,5 @@ and 24.04), macOS and Windows (MSVC).
 - The same for `rheo-aarch64-apple-darwin.zip` and `rheo-x86_64-apple-darwin.zip`.
 - `curl -s https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` prints `vX.Y.Z`.
 - The crate is live on [crates.io/crates/rheo](https://crates.io/crates/rheo).
+- In `.tangled/workflows/packages-check.yml`, bump the `rheo-latest` URL, digest and expected version to `vX.Y.Z`
+  (`curl -fsSL <url> | sha256sum`).

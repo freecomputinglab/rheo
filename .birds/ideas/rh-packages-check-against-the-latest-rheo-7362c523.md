@@ -8,7 +8,8 @@ labels:
 - ci-packages-latest-rheo
 deps:
 - blocked-by:rh-cut-over-release-rheo-0-7-0-from-tangled-863f2143
-closed: false
+closed: true
+closed-at: 2026-12-12T11:57:49+01:00
 ---
 # packages-check also tests every package against the newest rheo release
 
