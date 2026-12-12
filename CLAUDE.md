@@ -284,7 +284,8 @@ what to do.
 2. Merge. Nothing publishes on merge.
 3. Push the annotated tag `vX.Y.Z` on the merge commit to Tangled, its message the changelog section. The `mirror`
    workflow copies it to GitHub.
-4. The tag push starts the **Release** workflow on GitHub: it builds the six targets, publishes the crates to crates.io,
+4. The tag push starts the **Release** workflow on GitHub as a dry run: it builds the six targets and dry-runs the
+   crates. Once that is green, approve the `release` environment in the run; that publishes the crates to crates.io
    and puts `rheo-<target>.zip` on `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/vX.Y.Z/`. To retry, re-run
    its failed jobs there.
 

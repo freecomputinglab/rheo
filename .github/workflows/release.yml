@@ -1,5 +1,8 @@
-# Builds and publishes a release when a tag vX.Y.Z reaches GitHub. The tag is
-# pushed to Tangled by hand and copied here by .tangled/workflows/mirror.yml.
+# Releases rheo when a tag vX.Y.Z reaches GitHub. The tag is pushed to Tangled
+# by hand and copied here by .tangled/workflows/mirror.yml. The tag push is a dry
+# run: every target builds and the crates are packaged. The publish jobs then wait
+# in the `release` environment, whose required reviewer approves them by hand, so
+# what is published is exactly what the dry run built.
 name: Release
 
 on:
@@ -10,7 +13,8 @@ jobs:
   mode:
     runs-on: ubuntu-latest
     outputs:
-      mode: ${{ steps.mode.outputs.mode }}
+      zips: ${{ steps.mode.outputs.zips }}
+      crates: ${{ steps.mode.outputs.crates }}
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -28,12 +32,14 @@ jobs:
       # not matching Cargo.toml) and leave the mode empty, skipping everything green.
       - id: mode
         run: |
-          mode=$(.github/scripts/release-mode.sh zips x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          zips=$(.github/scripts/release-mode.sh zips x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+          crates=$(.github/scripts/release-mode.sh crates)
+          echo "zips=$zips" >> "$GITHUB_OUTPUT"
+          echo "crates=$crates" >> "$GITHUB_OUTPUT"
 
   build:
     needs: mode
-    if: needs.mode.outputs.mode == 'publish'
+    if: needs.mode.outputs.zips == 'publish'
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -77,8 +83,22 @@ jobs:
           path: dist/rheo-${{ matrix.target }}.zip
           if-no-files-found: error
 
+  crates-dry-run:
+    needs: mode
+    if: needs.mode.outputs.crates == 'publish'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo publish --workspace --locked --dry-run
+
+  # Each half publishes once the whole dry run is green. A half already published
+  # was skipped by the dry run, so a re-run finishes whichever half failed.
   publish-zips:
-    needs: [mode, build]
+    needs: [mode, build, crates-dry-run]
+    if: ${{ !cancelled() && needs.mode.outputs.zips == 'publish' && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.crates-dry-run.result) }}
+    environment: release
     runs-on: ubuntu-latest
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -92,24 +112,17 @@ jobs:
           merge-multiple: true
       - run: .github/scripts/publish-zips.sh dist/rheo-*.zip
 
-  # Gated on crates.io, not on the zips: a re-run finishes whichever half failed,
-  # so it runs when the builds were skipped (zips already out) as well as when they passed.
   publish-crates:
-    needs: [mode, build]
-    if: ${{ !cancelled() && needs.mode.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build.result) }}
+    needs: [mode, build, crates-dry-run]
+    if: ${{ !cancelled() && needs.mode.outputs.crates == 'publish' && needs.crates-dry-run.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build.result) }}
+    environment: release
     runs-on: ubuntu-latest
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - id: mode
-        run: |
-          mode=$(.github/scripts/release-mode.sh crates)
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - if: steps.mode.outputs.mode == 'publish'
-        run: rustup toolchain install
+      - run: rustup toolchain install
       - name: Publish
-        if: steps.mode.outputs.mode == 'publish'
         run: |
           version=$(.github/scripts/release-mode.sh version)
           for crate in rheo-core rheo-html rheo-pdf rheo-epub rheo; do
