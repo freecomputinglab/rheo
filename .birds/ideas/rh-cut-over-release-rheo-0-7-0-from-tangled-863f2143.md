@@ -30,19 +30,37 @@ tag but do not block it. The dry runs in step 1 publish nothing and may be done 
 After the tag: "rheo.ohrg.org: Tangled links and download" moves `site/build.sh` and the site's
 `rheo-version` to v0.7.0 on releases.ohrg.org, which is what makes the deployed site run 0.7.0.
 
-## Pick up here (2026-12-12, revised)
+## Pick up here (2026-12-12, tag pushed)
 
-Operator decision 2026-12-12: the release builds move off the spindle to **GitHub Actions** on the mirror. Regular CI
-stays on Tangled. Releases run only when a `vX.Y.Z` tag on `main` is pushed to Tangled and mirrored to GitHub; there
-are no dry runs. The spindle release workflows timed out at 15 minutes and had no macOS builder; GitHub builds all six
-targets, Apple included. Bird "release on GitHub Actions" (rh-release-on-github-actions-af09339e) does the move and
-blocks this one; the spindle birds 6f (release-windows green) and 1f (macOS builder) are retired.
+The release builds moved off the spindle to **GitHub Actions** on the mirror (operator decision 2026-12-12; regular CI
+stays on Tangled). A `v*` tag on `main`, pushed to Tangled and mirrored to GitHub, runs `.github/workflows/release.yml`
+as a **dry run** (six native builds, `cargo publish --workspace --dry-run`). The two publish jobs then wait in the
+GitHub environment `release` for the operator's approval, and publish exactly what the dry run built. Birds 6f and 1f
+are retired; "release on GitHub Actions" and "release waits for approval" landed.
 
-Before the tag, the operator:
+Done:
 
-1. Adds GitHub repo secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `CRATES_IO_TOKEN`.
-2. Gives `GITHUB_MIRROR_TOKEN` **Workflows: write**, or GitHub refuses the mirror push that adds `.github/workflows/`.
-3. Lands "release on GitHub Actions" onto `release/0-7-0`, then step 5 below.
+- GitHub secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `CRATES_IO_TOKEN`; `GITHUB_MIRROR_TOKEN`
+  has Workflows: write; environment `release` with required reviewer `breezykermo`, self-review allowed.
+- PR merged by rebase: `main` = `182068aed7c5f8d510697e7672e6d0b097475551` (version 0.7.0, identical tree to the
+  reviewed head). Tag `v0.7.0` (annotated, message = the 0.7.0 changelog section) pushed to Tangled on it.
+- GitHub Actions had been disabled on the mirror, so the first tag push ran nothing. Actions re-enabled
+  (`allowed_actions=all`), GitHub's copy of the tag deleted, `mirror.yml` re-triggered (`tg pipeline trigger
+  <sha> -R fcl.ohrg.org/rheo -w mirror.yml`): Release run **48961329282** started on 182068ae; `mode` passed.
+
+Next:
+
+1. Watch run 48961329282 (`gh run watch -R freecomputinglab/rheo 48961329282`): all six `build` jobs and
+   `crates-dry-run` green, `publish-zips`/`publish-crates` Waiting. If anything is red, do not approve: nothing is
+   published, and the fix ships as 0.7.1 (the mirror never moves a tag).
+2. Approve: `env_id=$(gh api repos/freecomputinglab/rheo/actions/runs/<run>/pending_deployments --jq '.[0].environment.id')`
+   then `gh api -X POST repos/freecomputinglab/rheo/actions/runs/<run>/pending_deployments -F "environment_ids[]=$env_id"
+   -f state=approved -f comment="dry run green"`.
+3. Step 5's checks and step 6 below.
+
+Unrelated to the release: `packages-check` failed on the main push (pipeline 3n4hnh6gfwq22) after passing on the
+identical PR tree; a flaky contents-panel browser check (bird "contents-panel runtime checks are flaky"). The
+`just tag-release` recipe that made the tag sits unpushed in the nest, for the next PR.
 
 Where things are:
 
@@ -82,11 +100,11 @@ rheo 0.7.0 ships from a tag pushed to Tangled (built by GitHub Actions on the mi
 4. **Release PR.** There is no 0.6.5 (GitHub #182 was closed unreleased): everything since 0.6.4 ships as 0.7.0.
    Open a PR on Tangled that bumps `[workspace.package] version` to 0.7.0 and retitles the changelog's Unreleased
    section. Only `ci` runs on it.
-5. **Merge, then tag.** Merging publishes nothing. Push the annotated tag on the merge commit (message = the
-   changelog section): `git tag -a v0.7.0 -m "<notes>" && git push tangled v0.7.0` (jj cannot push tags). The mirror
+5. **Merge, then tag.** Merging publishes nothing. `just tag-release` tags `main@tangled` with the changelog section and
+   asks before pushing it to Tangled. The mirror
    copies the tag to GitHub, which runs the **Release** workflow there: it checks the tag is on main and matches
-   `Cargo.toml`, builds all six targets, uploads the zips to releases.ohrg.org and publishes the crates. Retry with
-   "Re-run failed jobs" on GitHub (publishing is idempotent). When green:
+   `Cargo.toml` and dry-runs all six builds and the crates; on approval it uploads the zips to releases.ohrg.org and
+   publishes the crates. Retry with "Re-run failed jobs" on GitHub (publishing is idempotent). When green:
    `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip` is 200
    (and the same for `aarch64-apple-darwin`), `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` says
    `v0.7.0`, and crates.io lists 0.7.0 for all five crates.
