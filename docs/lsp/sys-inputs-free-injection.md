@@ -30,6 +30,12 @@ bindings, `#let _rheo-ctx = ...` and `#let _rheo-spine(key) = ...`, and inline
 mode swaps exactly those lines for literals (a unit test asserts each template
 holds exactly one copy of each).
 
+A vertebra does not restate those literals: it `#import`s `_rheo-ctx` and
+`_rheo-spine` from `/.rheo/lsp/typ/rheo.typ`. A spine literal on every page made
+each page one very long line, and tinymist's semantic-token and folding-range
+requests slow down sharply with line length (10+ s per request on a ~870-page
+project).
+
 **`rheo-spine` gets the same treatment as `rheo-context`; `rheo-ligaments`
 stays on `sys.inputs`.** Every vertebra's `rheo-context()` spreads
 `spine`/`spine-flat` off `rheo-spine`, as do `_rheo-handles()` (the link

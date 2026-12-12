@@ -405,6 +405,7 @@ mod tests {
         let rheo = RheoProject::open(tmp.path()).unwrap();
         let page = rheo.synthesize("intro.typ").unwrap();
         assert!(page.text.contains("rheo-context"));
+        assert!(!page.text.contains("#let _rheo-spine"));
     }
 
     #[test]

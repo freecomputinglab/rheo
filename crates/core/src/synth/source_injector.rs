@@ -152,10 +152,13 @@ impl InlineContext {
             .collect()
     }
 
-    /// The bindings [`Self::inline`] leaves a vertebra's own
-    /// `rheo-context()` reading, which no template defines in its scope.
-    fn bindings(&self) -> String {
-        format!("{}\n{}\n", self.context, self.spine)
+    /// The import bringing the template module's inlined `_rheo-ctx` and `_rheo-spine`
+    /// into a vertebra's scope, so the spine literal lives once, not on every page.
+    fn bindings() -> String {
+        format!(
+            "#import \"/{}\": _rheo-ctx, _rheo-spine\n",
+            Self::module_path(RHEO_TEMPLATE_MODULE_PATH)
+        )
     }
 }
 
@@ -265,7 +268,9 @@ impl<'a> SourceInjector<'a> {
     pub fn vertebra(&self, rel_path: &str, body: &str) -> Synthesized {
         let injection = self.injections.get(rel_path);
         let generated: Cow<str> = match (injection, self.inline_context) {
-            (Some(i), Some(inline)) => (inline.bindings() + &inline.inline(&i.generated)).into(),
+            (Some(i), Some(inline)) => {
+                (InlineContext::bindings() + &inline.inline(&i.generated)).into()
+            }
             (Some(i), None) => i.generated.as_str().into(),
             (None, _) => "".into(),
         };
@@ -494,10 +499,9 @@ mod tests {
             assert!(!text.contains("sys.inputs.at(\"rheo-spine\""));
         }
         let vertebra = injector.vertebra("content/a.typ", "= A").text;
-        assert!(vertebra.contains("#let _rheo-ctx = (target: \"html\")"));
-        assert!(
-            vertebra.contains("#let _rheo-spine(key) = (spine-flat: ()).at(key, default: none)")
-        );
+        assert!(vertebra.contains("#import \"/.rheo/lsp/typ/rheo.typ\": _rheo-ctx, _rheo-spine"));
+        assert!(!vertebra.contains("#let _rheo-spine"));
+        assert!(!vertebra.contains("#let _rheo-ctx"));
     }
 
     #[test]

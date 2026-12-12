@@ -1624,9 +1624,10 @@ mod tests {
             text.contains("rheo-context") && text.contains("= A\n"),
             "{text}"
         );
+        let module = std::fs::read_to_string(root.join(".rheo/lsp/typ/rheo.typ")).unwrap();
         assert!(
-            text.contains("b.typ") || text.contains("\"b\""),
-            "new page in the injection: {text}"
+            module.contains("b.typ") || module.contains("\"b\""),
+            "new page in the injected spine: {module}"
         );
         assert!(
             root.join(".rheo/lsp/typ/rheo.typ").is_file(),
