@@ -7,7 +7,8 @@ priority: 3
 labels:
 - docs-lsp-howto
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-12T12:59:09+01:00
 ---
 ## Problem
 

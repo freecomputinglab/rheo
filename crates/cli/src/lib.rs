@@ -106,6 +106,9 @@ fn build_cli(plugins: &[Box<dyn FormatPlugin>]) -> Command {
         .subcommand(build_init_command())
         .subcommand(build_migrate_command())
         .subcommand(build_lsp_command())
+        .subcommand(Command::new("probe").hide(true).about(
+            "Exit successfully; lets tinymist's VS Code extension accept rheo as its server",
+        ))
         .subcommand_required(true)
         .arg_required_else_help(true)
 }
@@ -725,6 +728,7 @@ pub fn run() -> Result<()> {
             }
             _ => lsp::run(),
         },
+        Some(("probe", _)) => Ok(()),
         Some(("init", sub)) => {
             let path = PathBuf::from(
                 sub.get_one::<String>(arg::PATH)
