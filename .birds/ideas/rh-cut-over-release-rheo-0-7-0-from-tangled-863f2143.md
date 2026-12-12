@@ -14,7 +14,8 @@ deps:
 - blocked-by:rh-rheo-ohrg-org-0-7-0-facts-c18d52e7
 - blocked-by:rh-rheo-ohrg-org-fix-the-migrate-page-aa63754d
 - blocked-by:rh-release-on-github-actions-af09339e
-closed: false
+closed: true
+closed-at: 2026-12-12T11:41:13+01:00
 ---
 **Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
 **rheo 0.7.0 only** (rookery releases through its own birds once it moves).
