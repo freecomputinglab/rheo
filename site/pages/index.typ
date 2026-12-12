@@ -20,7 +20,6 @@
       (id: "why-is-rheo", title: "Why Rheo?", url: "./why-is-rheo.html"),
       (id: "getting-started", title: "Getting started", url: "./getting-started.html"),
       (id: "init", title: "Initializing a project", url: "./init.html"),
-      (id: "lsp", title: "Editor support", url: "./lsp.html"),
       (id: "faq", title: "Frequently Asked Questions", url: "./faq.html"),
     ),
   ),
@@ -41,6 +40,7 @@
       (id: "marrow", title: "Marrow", url: "./marrow.html"),
       (id: "beacons", title: "Beacons", url: "./beacons.html"),
       (id: "head-control", title: "Head control", url: "./head-control.html"),
+      (id: "lsp", title: "LSP", url: "./lsp.html"),
     ),
   ),
   (

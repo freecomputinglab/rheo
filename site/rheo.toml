@@ -17,7 +17,6 @@ include = [
   "why-is-rheo.typ",
   "getting-started.typ",
   "init.typ",
-  "lsp.typ",
   "faq.typ",
   # Core
   "core.typ",
@@ -34,6 +33,7 @@ include = [
   "marrow.typ",
   "beacons.typ",
   "head-control.typ",
+  "lsp.typ",
   # Formats
   "format-pdf.typ",
   "format-epub.typ",

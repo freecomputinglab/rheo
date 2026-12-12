@@ -48,7 +48,7 @@ It serves HTML at `http://localhost:3000` with live reload.
   [`--open`],
   [Open the output once built. HTML opens in the browser.],
   [`--lsp`],
-  [Also write check results for a running `rheo lsp` to follow. See #link(<lsp>)[Editor support].],
+  [Also write check results for a running `rheo lsp` to follow. See #link(<lsp>)[LSP].],
   [`--events <FILE>`],
   [Append one JSON line to `FILE` per watch event: the server becoming ready, and each finished build.],
   [`--trigger <MODE>`],
@@ -90,7 +90,7 @@ See #link(<migrate>)[Migrating projects].
 == `rheo lsp`
 
 `rheo lsp` runs Rheo's language server on stdio, proxying tinymist; you point an editor at it rather than run it by hand.
-See #link(<lsp>)[Editor support] for setting one up.
+See #link(<lsp>)[LSP] for setting one up.
 
 `rheo lsp root [path]` prints the Rheo project root containing `path`, which defaults to `.`.
 Neither form has flags beyond the global ones.

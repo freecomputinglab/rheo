@@ -24,7 +24,7 @@ Refer to #link(rheo-source-url)[Rheo's source code] for more information and ins
 Because that embedded compiler is its own thing, Rheo also does its own font discovery rather than deferring to whatever fonts a system-installed Typst might already know about.
 Alongside whatever's on your system, it picks up a `fonts` directory at your project root automatically; point it elsewhere with the repeatable `--font-dir` flag on `compile` and `watch`, or list directories permanently under `font_dirs` in #link(<rheotoml>)[`rheo.toml`].
 
-To have your editor understand a Rheo project rather than flag every cross-page link as an error, see #link(<lsp>)[Editor support].
+To have your editor understand a Rheo project rather than flag every cross-page link as an error, see #link(<lsp>)[LSP].
 
 = Firing up
 With Rheo we can produce a static site, a PDF, and an EPUB from a Typst document.
