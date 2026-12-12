@@ -30,36 +30,27 @@ tag but do not block it. The dry runs in step 1 publish nothing and may be done 
 After the tag: "rheo.ohrg.org: Tangled links and download" moves `site/build.sh` and the site's
 `rheo-version` to v0.7.0 on releases.ohrg.org, which is what makes the deployed site run 0.7.0.
 
-## Pick up here (state at end of session, 2026-12-11)
+## Pick up here (2026-12-12)
 
-Everything before the tag is done except getting the two release builds green. In order:
+Everything before the tag is done except getting the release builds green. In order:
 
-1. **release-windows** — bird "release-windows green on the release branch"
-   (rh-release-windows-green-on-the-release-6f70bfa2) blocks this one and holds the whole diagnosis. Short
-   version: aarch64 needed a `clang-cl` wrapper for psm's assembly (commit e61f04db); it builds locally; the last
-   CI runs almost certainly ran on `main`, not on the release branch.
-2. **release-linux** — no known bug, it only times out at 15 minutes on a cold cache. Re-run it (by hand, **on the
-   `release/0-7-0` ref**, not `main`) until green; the cache is saved `when: always`, so each run gets further.
-   Check the log says `Compiling rheo-core v0.7.0`: a run that says `v0.6.4` is on `main`.
-3. publish-crates (mode `build`, the dry run) is already green. The PR's `ci` and `packages-check` are green.
-4. Then step 5 below (merge, tag, check), then step 6.
+1. **Release builds** — bird "release-windows green on the release branch" (6f, in flight) blocks this one. Both
+   old workflows timed out because two fat-LTO links don't fit in 15 minutes; they are now four, one per target
+   (commit 9a139b80). Its flight lands empty once all four are green on `release/0-7-0`.
+2. publish-crates (mode `build`, the dry run) is green. The PR's `ci` and `packages-check` are green.
+3. Then step 5 below (merge, tag, check), then step 6.
 
 Where things are:
 
-- Branch/bookmark `release/0-7-0`, pushed to Tangled, at e61f04db ("Builds the aarch64 Windows release by
-  preprocessing psm's assembly under clang-cl"). The PR into `main` is open from it. On it, in order above main:
-  the site pages for 0.7.0 (`rheo lsp`, 0.7.0 facts, migrate fixes, project sys.inputs, CLI reference, dev-server
-  morph), typst 0.15.1, "Releases rheo 0.7.0" (version 0.7.0 in `Cargo.toml` + the four internal pins, both
-  lockfiles, changelog `# 0.7.0 — user-visible changes`), the Helix example dropped, ci's tests linked
-  `-j 2` (an OOM fix), the Windows fix.
-- **Local-only commits above the release branch** (post-release work, a follow-up PR; do not push them onto
-  `release/0-7-0`): packages-check-against-latest-rheo bird, the in-process tinymist spike write-up, the
-  bundled-tinymist birds, the macOS builder bird, and this bird update.
+- Branch/bookmark `release/0-7-0`, pushed to Tangled, with the PR into `main` open from it. On it, above main: the
+  0.7.0 site pages, typst 0.15.1, "Releases rheo 0.7.0", the Helix example dropped, ci's tests linked `-j 2`, the
+  Windows clang-cl fix, the per-target release workflows, the LSP spine import, and the post-release birds
+  (packages-check against latest rheo, the tinymist spike write-up and bundling birds, the macOS builder).
 - Done and checked: step 3 (local package check: `@rheo/sidebar` downloads from releases.ohrg.org); the site
   builds clean with rheo 0.6.4 and 0.7.0; the a3a site change is live on rheo.ohrg.org via the GitHub mirror.
-- This bird has an open, empty flight (`af2b3bba`, slipped so it shows in_flight). When the release is out, land
-  it with `bd flight --id af2b3bba alight --allow-empty --message "…"`, check `bd status` says retired, then fly
-  a21c and 7362c523 (both blocked only by this bird).
+- This bird is not in flight (its placeholder flight was cast 2026-12-12). When the release is out, slip it, alight
+  the empty flight with `--allow-empty --message "…"`, check `bd status` says retired, then fly a21c and 7362c523
+  (both blocked only by this bird).
 - Open question for the operator, not blocking: should the changelog mention `--timings`/`--iterations`/
   `--events`/`--trigger`?
 
@@ -72,17 +63,17 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
 
 - rheo is on Tangled as a monorepo (`tests/`, `site/`, `skills/rheo-author/`, `packages/`); GitHub workflows deleted.
 - `@rheo` packages publish from rheo's `packages-publish.yml` (first run green, all 19 already released).
-- Release workflows `release-linux.yml`, `release-windows.yml`, `publish-crates.yml` (mode chosen by
+- Release workflows `release-{linux,windows}-{x86_64,aarch64}.yml` and `publish-crates.yml` (mode chosen by
   `.tangled/scripts/release-mode.sh`; see `docs/new-releases.md`). Secrets are in place.
 - GitHub: rheo is a live mirror with a README banner; rheo-tests, rheo-author, rheo-packages, rheo.ohrg.org are
   archived. rheo.ohrg.org builds on Cloudflare Pages from `site/` of the GitHub mirror.
 
 ## Steps
 
-1. **Dry runs.** Run `release-linux`, `release-windows` and `publish-crates` by hand from rheo's Pipelines tab,
+1. **Dry runs.** Run the four `release-*` workflows and `publish-crates` by hand from rheo's Pipelines tab,
    **on the `release/0-7-0` ref** (a manual run left on `main` builds 0.6.4 without the fixes): each prints
    `mode: build` and goes green (re-run if a cold build times out; the cache is kept). publish-crates: green.
-   release-linux: timing out, re-run. release-windows: see the bird above.
+   release builds: see 6f.
 2. **Skill birds.** Done 2026-12-10: both `release-0-7-0` skill birds landed, so `skills/rheo-author/SKILL.md`
    describes 0.7.0.
 3. **Local package check.** Build rheo from `main`, clear the package cache (`cargo run -- clean <path> --packages`)
@@ -90,7 +81,7 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
    releases.ohrg.org. Check `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz` is 200.
 4. **Release PR.** There is no 0.6.5 (GitHub #182 was closed unreleased): everything since 0.6.4 ships as 0.7.0.
    Open a PR on Tangled that bumps `[workspace.package] version` to 0.7.0 and retitles the changelog's Unreleased
-   section. Only `ci` runs on it; run `release-linux`, `release-windows` and `publish-crates` by hand on its
+   section. Only `ci` runs on it; run the four `release-*` workflows and `publish-crates` by hand on its
    branch (mode `build`: every target built, crates dry-run, nothing published).
 5. **Merge, then tag.** Merging publishes nothing (releases trigger on a pushed `v*` tag since 2026-12-10). Push
    the annotated tag on the merge commit (message = the changelog section): `git tag -a v0.7.0 -m "<notes>" &&

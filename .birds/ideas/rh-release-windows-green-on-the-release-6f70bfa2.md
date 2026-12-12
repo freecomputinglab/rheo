@@ -11,7 +11,7 @@ closed: false
 ---
 # release-windows goes green for both targets on the release branch
 
-Touches: .tangled/workflows/release-windows.yml, .tangled/scripts/xwin-aarch64/clang-cl
+Touches: .tangled/workflows/release-{linux,windows}-{x86_64,aarch64}.yml, .tangled/scripts/xwin-aarch64/clang-cl
 
 Blocks the 0.7.0 release (bird "Cut over: release rheo 0.7.0 from Tangled", 863). The operator runs CI; an agent
 can reproduce and fix locally, then hand back a commit for the operator to push and run.
@@ -55,29 +55,29 @@ x86_64-pc-windows-msvc is not affected (it uses a `.asm` path).
   unwrapped `clang-cl` were installed.
 - cargo-xwin sets `CC_<target>=clang-cl` (a bare name, resolved via PATH).
 
-## Status of CI (2026-12-11, end of session)
+## Status of CI (2026-12-12)
 
-The last failing release-windows log (the error above) is the **unfixed** behaviour: the wrapper never ran. The
-release-linux log from the same round compiled `rheo-core v0.6.4`, which only `main` has, so the operator's manual
-runs almost certainly ran on `main`, not on `release/0-7-0`. release-windows has no PR trigger
-(`when:` is a `v*` tag push or manual), so it must be started by hand **on the `release/0-7-0` ref**.
+- The run on `release/0-7-0` at e61f04db (pipeline `3n4hj43gend22`) proved the clang-cl wrapper works: psm compiled
+  for aarch64. Both release workflows then timed out for a different reason. A warm build of one target is ~6
+  minutes, nearly all the fat-LTO link of `rheo`, and clone + cache restore + NixOS activation is ~2m45s, so the
+  second target in each workflow was killed mid-link at 15 minutes. Re-runs never converged: `rheo` itself is
+  rebuilt every run, whatever the cache holds.
+- Fix, commit 9a139b80 ("Builds each release target in its own workflow so one fat-LTO link fits the spindle's 15
+  minutes"): release-linux.yml and release-windows.yml split into release-linux-x86_64.yml,
+  release-linux-aarch64.yml, release-windows-x86_64.yml and release-windows-aarch64.yml, each with its own cache
+  key. Only the windows-aarch64 one carries the clang-cl wrapper and `clang-unwrapped`.
+- Considered and not done (not needed for the margin): thin LTO in CI (would ship a differently-built binary)
+  and moving to the nixery engine (untested for cargo-zigbuild and the pinned cargo-xwin).
+- Pipeline `3n4hkjvpcpx22` runs the four on 9a139b80. Their cache keys are new, so a first run may time out cold;
+  re-run with `tg pipeline retry <id>` and the warm run should finish in ~9 minutes.
 
 ## Steps
 
-1. Operator: run release-windows by hand on `release/0-7-0`. In the log confirm the aarch64 step shows
-   `export PATH="$PWD/.tangled/scripts/xwin-aarch64:$PATH"` and cargo says `Compiling rheo-core v0.7.0`. The cache key
-   hashes the workflow file, so the first run is cold and may hit the 15-minute limit; re-run (cache is saved
-   `when: always`). If green, this bird is done: alight it empty with a note.
-2. If the spindle UI cannot run a manual workflow on a non-`main` ref: merge the release PR first and let the
-   `v0.7.0` tag push run it (see 863 step 5), re-running until green.
-3. If it still fails **on the right commit**, add a temporary diagnostic line before `cargo xwin build` in the
-   aarch64 step: `command -v -a clang-cl; ls -l .tangled/scripts/xwin-aarch64/` and re-run. Suspects, in order:
-   the checkout lost the executable bit (then `chmod +x` it in the step), the unwrapped `clang-cl` missing from
-   the microvm's PATH (then the wrapper prints "no real clang-cl on PATH"), or cc-rs resolving `clang-cl` to an
-   absolute path. Remove the diagnostic once green.
+1. Watch the four workflows: `tg pipeline view <id> --json`. Re-run any that time out on the cold cache.
+2. When all four are green on a `release/0-7-0` commit (logs say `Compiling rheo-core v0.7.0`), alight this
+   flight empty: the fix is already in the nest as 9a139b80.
 
 ## VERIFY
 
-release-windows on the release ref (or the `v0.7.0` tag) is green: both `Build` steps finish, the Zip step
-makes `rheo-x86_64-pc-windows-msvc.zip` and `rheo-aarch64-pc-windows-msvc.zip`, and in `publish` mode both are
-at `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/`.
+All four release workflows are green on the release ref: each `Build` step finishes and each Zip step makes its
+`rheo-<target>.zip`. (Publishing them on the `v0.7.0` tag is 863's to check.)
