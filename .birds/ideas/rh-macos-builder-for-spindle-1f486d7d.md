@@ -8,7 +8,8 @@ labels:
 - release-macos
 - human
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-12T10:26:11+01:00
 ---
 **Human bird.** Needs a Mac (or a hosted macOS runner) registered with Tangled's spindle; the operator does it.
 
