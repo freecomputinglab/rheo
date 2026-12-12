@@ -1,4 +1,5 @@
-# Copies main and the tags to the read-only GitHub mirror after every merge.
+# Copies main and the tags to the read-only GitHub mirror after every merge
+# and every pushed `v*` tag (a tag pushed to GitHub starts the release there).
 #
 # GitHub's main is Tangled's main plus one commit on top that puts a loud
 # "this is a mirror" banner at the top of README.md, so the banner shows on
@@ -11,6 +12,8 @@
 when:
   - event: [push]
     branch: [main]
+  - event: [push]
+    tag: ["v*"]
   - event: [manual]
 
 engine: nixery

@@ -1,0 +1,123 @@
+# Builds and publishes a release when a tag vX.Y.Z reaches GitHub. The tag is
+# pushed to Tangled by hand and copied here by .tangled/workflows/mirror.yml.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  mode:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      AWS_DEFAULT_REGION: auto
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # GitHub's main is Tangled's main plus one banner commit, so a commit on
+      # Tangled's main is an ancestor of it.
+      - name: Require the tagged commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      # Assigned first: `echo "mode=$(…)"` would hide the script's failure (a tag
+      # not matching Cargo.toml) and leave the mode empty, skipping everything green.
+      - id: mode
+        run: |
+          mode=$(.github/scripts/release-mode.sh zips x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: mode
+    if: needs.mode.outputs.mode == 'publish'
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, runner: macos-latest }
+          - { target: aarch64-apple-darwin, runner: macos-latest }
+          - { target: x86_64-pc-windows-msvc, runner: windows-latest }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --locked --release --bin rheo --target ${{ matrix.target }}
+
+      - name: Zip
+        if: runner.os != 'Windows'
+        run: |
+          mkdir dist
+          cd target/${{ matrix.target }}/release && zip -9 "$GITHUB_WORKSPACE/dist/rheo-${{ matrix.target }}.zip" rheo
+      - name: Zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Compress-Archive -Path target/${{ matrix.target }}/release/rheo.exe -DestinationPath dist/rheo-${{ matrix.target }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/rheo-${{ matrix.target }}.zip
+          if-no-files-found: error
+
+  publish-zips:
+    needs: [mode, build]
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: .github/scripts/publish-zips.sh dist/rheo-*.zip
+
+  # Gated on crates.io, not on the zips: a re-run finishes whichever half failed,
+  # so it runs when the builds were skipped (zips already out) as well as when they passed.
+  publish-crates:
+    needs: [mode, build]
+    if: ${{ !cancelled() && needs.mode.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build.result) }}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: mode
+        run: |
+          mode=$(.github/scripts/release-mode.sh crates)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+      - if: steps.mode.outputs.mode == 'publish'
+        run: rustup toolchain install
+      - name: Publish
+        if: steps.mode.outputs.mode == 'publish'
+        run: |
+          version=$(.github/scripts/release-mode.sh version)
+          for crate in rheo-core rheo-html rheo-pdf rheo-epub rheo; do
+            code=$(curl -sS -A rheo-release -o /dev/null -w '%{http_code}' "https://crates.io/api/v1/crates/$crate/$version")
+            case "$code" in
+              200) echo "$crate $version is already on crates.io: skipping"; continue ;;
+              404) ;;
+              *) echo "crates.io answered $code for $crate" >&2; exit 1 ;;
+            esac
+            cargo publish --locked -p "$crate"
+          done

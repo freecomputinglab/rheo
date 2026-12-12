@@ -29,7 +29,7 @@ for zip in "$@"; do
   aws s3 cp "$zip" "s3://releases/$base/v$version/$(basename "$zip")" --endpoint-url "$R2_ENDPOINT"
 done
 
-# Prune to the 3 newest versions. Idempotent, so parallel workflows may all run it.
+# Prune to the 3 newest versions. Idempotent, so a re-run is harmless.
 mapfile -t versions < <(
   aws s3 ls "s3://releases/$base/" --endpoint-url "$R2_ENDPOINT" |
     sed -n 's/^ *PRE \(v[^/]*\)\/$/\1/p' | sort -V

@@ -7,7 +7,8 @@ priority: 10
 labels:
 - release-github-actions
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-12T10:35:57+01:00
 ---
 # Release builds run on GitHub Actions, from a tag mirrored off Tangled
 

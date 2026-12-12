@@ -276,16 +276,17 @@ A `.marrow.typ` at the bundle root (a project's own, or one shipped by a package
 
 ## Release
 
-A release is a tag `vX.Y.Z` pushed after a version bump lands on `main`. Spindle workflows (`.tangled/workflows/release-*.yml`,
-`publish-crates.yml`) decide what to do with `.tangled/scripts/release-mode.sh`.
+A release is a tag `vX.Y.Z` pushed after a version bump lands on `main`. It is built and published by GitHub Actions
+(`.github/workflows/release.yml`), which a tag mirrored from Tangled starts; `.github/scripts/release-mode.sh` decides
+what to do.
 
 1. In a PR into `main`, bump `[workspace.package] version` in `Cargo.toml` and retitle the changelog section.
-   The PR runs the release check: all builds, and `cargo publish --workspace --dry-run`. Nothing is published.
 2. Merge. Nothing publishes on merge.
-3. Push the annotated tag `vX.Y.Z` on the merge commit to Tangled, its message the changelog section. That push runs
-   the release pipelines in `publish` mode: they build the binaries, publish the crates to crates.io, and put
-   `rheo-<target>.zip` on `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/vX.Y.Z/`.
-4. To retry after a failure or timeout, re-run that tag's pipeline. A manual run only builds.
+3. Push the annotated tag `vX.Y.Z` on the merge commit to Tangled, its message the changelog section. The `mirror`
+   workflow copies it to GitHub.
+4. The tag push starts the **Release** workflow on GitHub: it builds the six targets, publishes the crates to crates.io,
+   and puts `rheo-<target>.zip` on `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/vX.Y.Z/`. To retry, re-run
+   its failed jobs there.
 
 Details: `docs/new-releases.md`.
 
