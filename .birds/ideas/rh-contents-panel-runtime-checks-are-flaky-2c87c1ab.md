@@ -71,6 +71,10 @@ Five more runs of packages-check on 182068ae (0.6.4 only, chromium 149.0.7827.10
   whatever makes fit@1440x400 fail every cached run.
 - nproc/load are not in the logs; the debug shells (valid 5 min) expired before anyone connected.
 
+**Update, same day:** run 3n4hsboylhu22 (manual, commit 376be574, the two-binary packages-check) PASSED every
+contents-panel check under both 0.6.4 and 0.7.0, on the **cached** NixOS config. So "cold passes, cached fails" is
+refuted; what is left is load or host timing, which favours the settle-wait once a failing VM has been looked at.
+
 **Human step now:** an agent cannot settle this. Either (a) ssh into a failing run's debug shell (the log prints
 `ssh -tt -J debug@spindle.tangled.network -p 2223 packages-check.yml-<id>@hel-1`, valid 5 minutes) and check `nproc`,
 load and how chromium runs, or (b) open a PR on an unchanged tree and see whether a pull_request run passes again.
