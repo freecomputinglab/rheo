@@ -13,7 +13,7 @@ deps:
 - blocked-by:rh-rheo-ohrg-org-document-rheo-lsp-314ffa11
 - blocked-by:rh-rheo-ohrg-org-0-7-0-facts-c18d52e7
 - blocked-by:rh-rheo-ohrg-org-fix-the-migrate-page-aa63754d
-- blocked-by:rh-release-windows-green-on-the-release-6f70bfa2
+- blocked-by:rh-release-on-github-actions-af09339e
 closed: false
 ---
 **Human bird.** Releasing is the operator's. Rewritten 2026-12-10 to match what is already done; scoped to
@@ -30,15 +30,19 @@ tag but do not block it. The dry runs in step 1 publish nothing and may be done 
 After the tag: "rheo.ohrg.org: Tangled links and download" moves `site/build.sh` and the site's
 `rheo-version` to v0.7.0 on releases.ohrg.org, which is what makes the deployed site run 0.7.0.
 
-## Pick up here (2026-12-12)
+## Pick up here (2026-12-12, revised)
 
-Everything before the tag is done except getting the release builds green. In order:
+Operator decision 2026-12-12: the release builds move off the spindle to **GitHub Actions** on the mirror. Regular CI
+stays on Tangled. Releases run only when a `vX.Y.Z` tag on `main` is pushed to Tangled and mirrored to GitHub; there
+are no dry runs. The spindle release workflows timed out at 15 minutes and had no macOS builder; GitHub builds all six
+targets, Apple included. Bird "release on GitHub Actions" (rh-release-on-github-actions-af09339e) does the move and
+blocks this one; the spindle birds 6f (release-windows green) and 1f (macOS builder) are retired.
 
-1. **Release builds** — bird "release-windows green on the release branch" (6f, in flight) blocks this one. Both
-   old workflows timed out because two fat-LTO links don't fit in 15 minutes; they are now four, one per target
-   (commit 9a139b80). Its flight lands empty once all four are green on `release/0-7-0`.
-2. publish-crates (mode `build`, the dry run) is green. The PR's `ci` and `packages-check` are green.
-3. Then step 5 below (merge, tag, check), then step 6.
+Before the tag, the operator:
+
+1. Adds GitHub repo secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `CRATES_IO_TOKEN`.
+2. Gives `GITHUB_MIRROR_TOKEN` **Workflows: write**, or GitHub refuses the mirror push that adds `.github/workflows/`.
+3. Lands "release on GitHub Actions" onto `release/0-7-0`, then step 5 below.
 
 Where things are:
 
@@ -56,24 +60,20 @@ Where things are:
 
 ## Goal
 
-rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on releases.ohrg.org, and
+rheo 0.7.0 ships from a tag pushed to Tangled (built by GitHub Actions on the mirror): crates on crates.io, binaries on releases.ohrg.org, and
 `cargo binstall rheo` installs it without compiling.
 
 ## Already done (2026-12-10, for orientation)
 
 - rheo is on Tangled as a monorepo (`tests/`, `site/`, `skills/rheo-author/`, `packages/`); GitHub workflows deleted.
 - `@rheo` packages publish from rheo's `packages-publish.yml` (first run green, all 19 already released).
-- Release workflows `release-{linux,windows}-{x86_64,aarch64}.yml` and `publish-crates.yml` (mode chosen by
-  `.tangled/scripts/release-mode.sh`; see `docs/new-releases.md`). Secrets are in place.
+- Spindle release workflows (replaced by GitHub Actions 2026-12-12; see `docs/new-releases.md`).
 - GitHub: rheo is a live mirror with a README banner; rheo-tests, rheo-author, rheo-packages, rheo.ohrg.org are
   archived. rheo.ohrg.org builds on Cloudflare Pages from `site/` of the GitHub mirror.
 
 ## Steps
 
-1. **Dry runs.** Run the four `release-*` workflows and `publish-crates` by hand from rheo's Pipelines tab,
-   **on the `release/0-7-0` ref** (a manual run left on `main` builds 0.6.4 without the fixes): each prints
-   `mode: build` and goes green (re-run if a cold build times out; the cache is kept). publish-crates: green.
-   release builds: see 6f.
+1. **Dry runs.** Dropped 2026-12-12: releases build on GitHub Actions from the tag only.
 2. **Skill birds.** Done 2026-12-10: both `release-0-7-0` skill birds landed, so `skills/rheo-author/SKILL.md`
    describes 0.7.0.
 3. **Local package check.** Build rheo from `main`, clear the package cache (`cargo run -- clean <path> --packages`)
@@ -81,16 +81,15 @@ rheo 0.7.0 ships entirely from Tangled: crates on crates.io, binaries on release
    releases.ohrg.org. Check `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo-packages/feeds-0.1.1/feeds-0.1.1.tar.gz` is 200.
 4. **Release PR.** There is no 0.6.5 (GitHub #182 was closed unreleased): everything since 0.6.4 ships as 0.7.0.
    Open a PR on Tangled that bumps `[workspace.package] version` to 0.7.0 and retitles the changelog's Unreleased
-   section. Only `ci` runs on it; run the four `release-*` workflows and `publish-crates` by hand on its
-   branch (mode `build`: every target built, crates dry-run, nothing published).
-5. **Merge, then tag.** Merging publishes nothing (releases trigger on a pushed `v*` tag since 2026-12-10). Push
-   the annotated tag on the merge commit (message = the changelog section): `git tag -a v0.7.0 -m "<notes>" &&
-   git push tangled v0.7.0` (jj cannot push tags). That push runs the release pipelines in `publish` mode; a tag
-   that does not match `Cargo.toml` fails. When green:
-   `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip` is 200,
-   `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` says `v0.7.0`, and crates.io lists 0.7.0 for all
-   five crates. The mirror copies the tag to GitHub. No macOS targets unless the
-   bird "macOS builder for spindle" (rh-macos-builder-for-spindle-1f486d7d) has landed. Operator, 2026-12-11: 0.7.0 ships without them; the tag message says so (operator decision, 2026-12-10).
+   section. Only `ci` runs on it.
+5. **Merge, then tag.** Merging publishes nothing. Push the annotated tag on the merge commit (message = the
+   changelog section): `git tag -a v0.7.0 -m "<notes>" && git push tangled v0.7.0` (jj cannot push tags). The mirror
+   copies the tag to GitHub, which runs the **Release** workflow there: it checks the tag is on main and matches
+   `Cargo.toml`, builds all six targets, uploads the zips to releases.ohrg.org and publishes the crates. Retry with
+   "Re-run failed jobs" on GitHub (publishing is idempotent). When green:
+   `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/v0.7.0/rheo-x86_64-unknown-linux-gnu.zip` is 200
+   (and the same for `aarch64-apple-darwin`), `https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` says
+   `v0.7.0`, and crates.io lists 0.7.0 for all five crates.
 6. **End-to-end.** On a clean machine or container, `cargo binstall rheo` downloads the zip from releases.ohrg.org
    rather than compiling.
 

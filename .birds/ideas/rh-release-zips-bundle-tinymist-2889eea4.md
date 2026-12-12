@@ -8,11 +8,18 @@ labels:
 - feat-lsp-bundled-tinymist
 deps:
 - blocked-by:rh-tinymist-in-process-739ce2af
+- blocked-by:rh-release-on-github-actions-af09339e
 closed: false
 ---
 # Release zips carry a rheo built with tinymist bundled; the nix package gets tinymist on PATH
 
-Touches: .tangled/scripts/tinymist.sh, .tangled/workflows/release-linux.yml, .tangled/workflows/release-windows.yml, flake.nix, docs/new-releases.md
+Touches: .github/scripts/tinymist.sh, .github/workflows/release.yml, flake.nix, docs/new-releases.md
+
+**Revised 2026-12-12:** release builds moved from the spindle to GitHub Actions (bird "release on GitHub Actions",
+rh-release-on-github-actions-af09339e): one `.github/workflows/release.yml` with a six-target matrix on native
+runners (Linux via cargo-zigbuild, macOS and Windows via plain `cargo build`; no cargo-xwin). Where the text below
+names `release-linux.yml`/`release-windows.yml` or `.tangled/scripts/`, read that workflow's matrix and
+`.github/scripts/` instead, and bundle tinymist for all six targets, Apple included.
 
 ## Goal
 
