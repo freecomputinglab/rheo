@@ -9,6 +9,7 @@ labels:
 deps:
 - blocked-by:rh-tinymist-in-process-739ce2af
 - blocked-by:rh-release-zips-bundle-tinymist-2889eea4
+- blocked-by:rh-lsp-page-as-a-how-to-bb2a422d
 closed: false
 ---
 # Docs stop saying `rheo lsp` needs tinymist installed
