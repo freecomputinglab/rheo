@@ -62,3 +62,6 @@ and 24.04), macOS and Windows (MSVC).
 - The crate is live on [crates.io/crates/rheo](https://crates.io/crates/rheo).
 - In `.tangled/workflows/packages-check.yml`, bump the `rheo-latest` URL, digest and expected version to `vX.Y.Z`
   (`curl -fsSL <url> | sha256sum`).
+- Move rheo.ohrg.org to `vX.Y.Z`: `RHEO_VERSION` in `site/build.sh`, `version` in `site/rheo.toml` and
+  `#let rheo-version` in `site/pages/index.typ`. The release site keeps only the three newest versions, so a site
+  pinned further back stops building.
