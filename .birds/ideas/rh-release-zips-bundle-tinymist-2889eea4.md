@@ -17,7 +17,7 @@ Touches: .github/scripts/tinymist.sh, .github/workflows/release.yml, flake.nix, 
 
 **Revised 2026-12-12:** release builds moved from the spindle to GitHub Actions (bird "release on GitHub Actions",
 rh-release-on-github-actions-af09339e): one `.github/workflows/release.yml` with a six-target matrix on native
-runners (Linux via cargo-zigbuild, macOS and Windows via plain `cargo build`; no cargo-xwin). Where the text below
+runners, all plain `cargo build` (no cargo-zigbuild, no cargo-xwin). Where the text below
 names `release-linux.yml`/`release-windows.yml` or `.tangled/scripts/`, read that workflow's matrix and
 `.github/scripts/` instead, and bundle tinymist for all six targets, Apple included.
 
