@@ -1,5 +1,7 @@
-# Builds the two Windows binaries and publishes them to releases.ohrg.org.
-# Same modes as release-linux.yml (see .tangled/scripts/release-mode.sh).
+# Builds the x86_64-pc-windows-msvc binary and publishes it to releases.ohrg.org.
+# One target per workflow: a warm build is ~6 minutes, nearly all of it the
+# fat-LTO link of rheo, so two in one workflow hit the 15-minute limit.
+# Same modes as release-linux-x86_64.yml (see .tangled/scripts/release-mode.sh).
 # There is no Windows runner: cargo-xwin cross-compiles from Linux, fetching
 # the MSVC CRT and Windows SDK itself. clang and lld stand in for MSVC's tools.
 # Pull requests do not run it: a release starts only from a pushed tag (or by hand).
@@ -23,9 +25,6 @@ dependencies:
   #   nix eval --raw github:NixOS/nixpkgs/<rev>#cargo-xwin.version
   # must print 0.23.1 or newer.
   - "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c#cargo-xwin"
-  # A real clang-cl for .tangled/scripts/xwin-aarch64/clang-cl to wrap: the
-  # wrapped `clang` below has none.
-  - "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c#llvmPackages.clang-unwrapped"
   - clang
   - lld
   - llvm
@@ -35,11 +34,11 @@ dependencies:
   - awscli2
 
 # Same reason as ci.yml: the hosted spindle stops a workflow at 15 minutes, and
-# two cold builds plus the Windows SDK download can take longer. `when: always`
+# a cold build plus the Windows SDK download can take longer. `when: always`
 # saves the cache after a timeout so the next run resumes. Own key.
 cache:
-  - key: release-windows
-    hash: [Cargo.lock, rust-toolchain.toml, .tangled/workflows/release-windows.yml]
+  - key: release-windows-x86_64
+    hash: [Cargo.lock, rust-toolchain.toml, .tangled/workflows/release-windows-x86_64.yml]
     fallback: true
     paths: [target, .ci/rustup, .ci/cargo, .ci/xwin]
     when: always
@@ -50,7 +49,7 @@ steps:
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       set -o pipefail
       mkdir -p .ci
-      .tangled/scripts/release-mode.sh zips x86_64-pc-windows-msvc aarch64-pc-windows-msvc | tee .ci/mode
+      .tangled/scripts/release-mode.sh zips x86_64-pc-windows-msvc | tee .ci/mode
       echo "mode: $(cat .ci/mode)"
 
   - name: Install the pinned toolchain
@@ -58,7 +57,7 @@ steps:
       [ "$(cat .ci/mode)" != skip ] || exit 0
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       rustup toolchain install
-      rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+      rustup target add x86_64-pc-windows-msvc
 
   - name: Build x86_64-pc-windows-msvc
     command: |
@@ -66,23 +65,11 @@ steps:
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo" XWIN_CACHE_DIR="$PWD/.ci/xwin" XWIN_VERSION=17 XWIN_SDK_VERSION=10.0.26100
       cargo xwin build --locked --release --bin rheo --target x86_64-pc-windows-msvc
 
-  # psm (via stacker, via Typst) cross-compiled for aarch64 msvc assembles a GNU
-  # `.s` file without the C preprocessing it needs; the clang-cl wrapper on PATH
-  # preprocesses `.s` inputs and passes everything else through.
-  - name: Build aarch64-pc-windows-msvc
-    command: |
-      [ "$(cat .ci/mode)" != skip ] || exit 0
-      export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo" XWIN_CACHE_DIR="$PWD/.ci/xwin" XWIN_VERSION=17 XWIN_SDK_VERSION=10.0.26100
-      export PATH="$PWD/.tangled/scripts/xwin-aarch64:$PATH"
-      cargo xwin build --locked --release --bin rheo --target aarch64-pc-windows-msvc
-
   - name: Zip
     command: |
       [ "$(cat .ci/mode)" != skip ] || exit 0
       mkdir -p "$PWD/.ci/dist"
-      for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
-        (cd "target/$t/release" && zip -9 "$OLDPWD/.ci/dist/rheo-$t.zip" rheo.exe)
-      done
+      cd target/x86_64-pc-windows-msvc/release && zip -9 "$OLDPWD/.ci/dist/rheo-x86_64-pc-windows-msvc.zip" rheo.exe
 
   - name: Publish to releases.ohrg.org
     command: |
