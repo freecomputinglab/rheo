@@ -26,18 +26,6 @@ vim.opt.runtimepath:append('/path/to/rheo/editors/nvim')
 or give your plugin manager a `dir = '/path/to/rheo/editors/nvim'` spec.
 The plugin doesn't detach tinymist, so keep tinymist off Typst buffers wherever your configuration attaches it.
 
-== VS Code
-
-Install the Tinymist extension and point it at `rheo` in your `settings.json`:
-
-```json
-{
-  "tinymist.serverPath": "/absolute/path/to/rheo"
-}
-```
-
-The extension then starts `rheo lsp` where it would have started tinymist. Use the path `which rheo` prints.
-
 == Zed
 
 With the Typst extension installed, replace its tinymist in your `settings.json`:
