@@ -6,6 +6,7 @@ created-at: 2026-12-12T11:09:32+01:00
 priority: 3
 labels:
 - fix-contents-panel-flaky-checks
+- human
 deps: []
 closed: false
 ---
@@ -51,6 +52,30 @@ A red check that is red by chance trains everyone to ignore it.
   0/10 unloaded, 0/20 under `stress-ng --cpu 0 --cpu-load 100` (12 cores), 0/10 also pinned to one core. Local
   chromium 158; CI's is 149.0.7827.102 in both passing and failing runs. Scratch setup in /tmp/claude-1000/cp-flaky/.
 - The failing shape (fit level 0, frame loop never idles) reads as `fit()` never having run before the idle window.
+
+## Findings, second flight (2026-12-12, cast with no change)
+
+Five more runs of packages-check on 182068ae (0.6.4 only, chromium 149.0.7827.102), all on host `hel-1`:
+
+| run | event | result |
+|---|---|---|
+| 3n4hmz7xswv22 | pull_request (fdcc71a3, same tree) | PASS (host not logged: the debug-shell line prints only on failure) |
+| 3n4hnh6gfwq22, 3n4ho4xsm3222 | push | FAIL: the six `fit.html at 1440x400` lines, identical numbers |
+| 3n4hqrynyag22, 3n4hqs4dwgx22, 3n4hqsac6og22 | manual | FAIL: those six, plus `book-2.html` (open list 0px, closed lists not hidden) in all three, plus `fit.html at 1440x250` in two |
+
+- **Only the first run ever passed, and it was the only one that built its NixOS config cold** ("building NixOS
+  config from user config", 23 derivations). Every failing run printed "realizing cached NixOS config
+  /nix/store/q7knrvv46w66a3h0gj3q56ks4z5afym5-…", the store path the passing run produced. Cause or coincidence is
+  open: a cold run is slower to reach the checks, a cached one may start chromium on a busier VM.
+- The manual runs fail MORE (book-2, 1440x250 too), so there is load or timing sensitivity on hel-1 on top of
+  whatever makes fit@1440x400 fail every cached run.
+- nproc/load are not in the logs; the debug shells (valid 5 min) expired before anyone connected.
+
+**Human step now:** an agent cannot settle this. Either (a) ssh into a failing run's debug shell (the log prints
+`ssh -tt -J debug@spindle.tangled.network -p 2223 packages-check.yml-<id>@hel-1`, valid 5 minutes) and check `nproc`,
+load and how chromium runs, or (b) open a PR on an unchanged tree and see whether a pull_request run passes again.
+If either shows the VM is starved, the settle-wait below is the fix; if a pull_request run passes reliably, the
+difference is the spindle's, not the harness's.
 
 ## Steps
 
