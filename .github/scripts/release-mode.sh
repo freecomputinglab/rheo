@@ -5,7 +5,7 @@
 #   skip     anything else (a tag already published, a push that is not a tag)
 #
 # Usage:
-#   release-mode.sh version                print the rheo version from Cargo.toml (no cargo needed)
+#   release-mode.sh version [<file>]       print the rheo version from Cargo.toml, or <file> (no cargo needed)
 #   release-mode.sh zips <target>...       "published" = every rheo-<target>.zip is on releases.ohrg.org
 #   release-mode.sh crates                 "published" = crates.io has the version
 #
@@ -17,7 +17,7 @@ BUCKET_PREFIX="tangled/fcl.ohrg.org/rheo"
 
 version() {
   # Read it from Cargo.toml directly: no cargo needed.
-  awk -F'"' '/^\[workspace\.package\]/ {f=1; next} f && /^\[/ {exit} f && /^version[[:space:]]*=/ {print $2; exit}' Cargo.toml
+  awk -F'"' '/^\[workspace\.package\]/ {f=1; next} f && /^\[/ {exit} f && /^version[[:space:]]*=/ {print $2; exit}' "${1:-Cargo.toml}"
 }
 
 # crates.io answers 200 (published) or 404 (not). Anything else is an error,
@@ -49,7 +49,7 @@ main() {
   local kind=${1:?usage: release-mode.sh version|zips <target>...|crates}
   shift || true
   if [ "$kind" = version ]; then
-    version
+    version "$@"
     return
   fi
 

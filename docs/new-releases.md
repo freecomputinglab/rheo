@@ -26,8 +26,10 @@ and 24.04), macOS and Windows (MSVC).
 
 2. **Merge the PR** once `ci` is green and the changes are reviewed. Nothing publishes on merge.
 
-3. **Push the annotated tag** `vX.Y.Z` on the merge commit, its message the changelog section, to the Tangled
-   remote (`git push tangled vX.Y.Z`). This is done by hand. The `mirror` workflow copies the tag to GitHub.
+3. **Tag the release**: `just tag-release`. It fetches Tangled, tags `main@tangled` as `v<version>` from its
+   `Cargo.toml`, with that version's `changelog.md` section as the annotated message, and asks before pushing the
+   tag to Tangled. `just tag-release --dry-run` shows the commit and message without tagging. The `mirror` workflow
+   copies the tag to GitHub.
 
 4. **Check the dry run** on GitHub's Actions tab: the Release run for the tag. Every `build` job and
    `crates-dry-run` must be green. The run then shows **Waiting** on `publish-zips` and `publish-crates`.
