@@ -41,16 +41,24 @@ A red check that is red by chance trains everyone to ignore it.
 - The assertions: `check.sh`, `chk(S["fitLevel"] is not None and S["fitLevel"] >= 2` and
   `chk(f["openMin"] > 5`.
 
-Working theory, to confirm first: fixed sleeps assume the panel has settled (fonts, fit passes, transitions) within
-a set amount of virtual time; on a loaded microvm, Chromium's virtual time and the page's real work drift apart, so
-a measurement sometimes lands before the page settles. The failures above are all "not settled yet" shapes (level 0,
-0px open list, loop still running).
+## Findings so far (2026-12-12, first flight cast with no change)
+
+- **Not a random flake on main.** The re-run of the main push (pipeline 3n4ho4xsm3222) failed with the same six
+  `fit.html at 1440x400` lines and the SAME numbers as the first (scrollHeight 305, 63 frames in 1s). Only the
+  pull_request run on the identical tree (3n4hmz7xswv22) passed. Pass/fail so far follows push-vs-PR (or the host the
+  run lands on), not the code. Both failing runs printed a debug-shell ssh line for host `hel-1`.
+- **Not reproducible locally**, with CI's exact toolchain (Typst 0.15.1 musl, rheo 0.6.4 patchelf'd, @rheo symlink):
+  0/10 unloaded, 0/20 under `stress-ng --cpu 0 --cpu-load 100` (12 cores), 0/10 also pinned to one core. Local
+  chromium 158; CI's is 149.0.7827.102 in both passing and failing runs. Scratch setup in /tmp/claude-1000/cp-flaky/.
+- The failing shape (fit level 0, frame loop never idles) reads as `fit()` never having run before the idle window.
 
 ## Steps
 
-1. Reproduce: run contents-panel's check in a loop locally (`cd packages/contents-panel/0.2.3 && for i in $(seq 20);
-   do just check >/tmp/cp-$i.log 2>&1 || echo "fail $i"; done`), under CPU load as well
-   (`nix run nixpkgs#stress-ng -- --cpu 0 --timeout 600s &`). Record the failure rate and which assertions fail.
+1. Find what decides pass vs fail before changing code: trigger packages-check alone on 182068ae a few times
+   (`tg pipeline trigger 182068aed7c5f8d510697e7672e6d0b097475551 -R fcl.ohrg.org/rheo -w packages-check.yml`) and
+   note pass/fail with the host each run reports; if a failing run's debug shell is up, compare `nproc`, load and the
+   chromium flags with a passing one. Only if timing turns out to be the cause, continue with step 2. If it is the
+   host or event, report to the operator instead of changing the harness.
 2. Replace the fixed sleeps that precede a measurement with a wait for the condition the measurement assumes:
    poll (bounded, e.g. 50 × 50ms) until the state is stable across two consecutive reads (fit level unchanged and
    `data-fit-level` present; no `.rheo-panel-body` mid-transition; open lists non-zero height), then measure. Keep
