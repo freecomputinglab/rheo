@@ -13,6 +13,10 @@ install:
 watch:
   cargo watch -x "build --profile local-dev"
 
+# Serves the documentation site with this checkout's rheo, live-reloading at localhost:3000.
+docs:
+  BROWSER="${BROWSER:-chromium}" cargo run -- watch site --open
+
 perf-watch *args:
   scripts/perf/watch-bench.sh {{args}}
 
