@@ -49,9 +49,8 @@ rheo repo, under `site/`.
    In the same change, set `#let rheo-version = ` in `site/pages/index.typ` (`rg -n -F '#let rheo-version' site/pages`)
    to that version without the `v`, so the `version = "..."` the site tells readers to write matches.
    Also set `version` in `site/rheo.toml` to the same value, or every site build warns that it does not match.
-   In `site/pages/getting-started.typ`'s Installation section, add one sentence: releases from 0.7.0 carry no
-   macOS binaries yet, so on a Mac `cargo binstall rheo` compiles from source (or use `cargo install rheo --locked`).
-   Remove it once bird "macOS builder for spindle" lands. Load `lachlanify` before writing it.
+   0.7.0 ships binaries for all six targets (Linux, macOS and Windows, x86_64 and aarch64; built on GitHub Actions
+   since 2026-12-12), so the site needs no macOS caveat. If any page says Mac users must compile, remove that.
 2. Repoint `rheo-source-url` to `https://tangled.org/fcl.ohrg.org/rheo`, and `rheo-docs-source-url` to
    `https://tangled.org/fcl.ohrg.org/rheo/tree/main/site`.
 3. Repoint the remaining `github.com/freecomputinglab/<repo>` links. Tangled's page layout:
