@@ -7,7 +7,8 @@ priority: 10
 labels:
 - fix-release-windows-aarch64
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-12T10:26:06+01:00
 ---
 # release-windows goes green for both targets on the release branch
 
