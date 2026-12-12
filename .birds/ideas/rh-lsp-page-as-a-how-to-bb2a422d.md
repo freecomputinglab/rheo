@@ -8,7 +8,8 @@ labels:
 - docs-lsp-howto
 deps:
 - blocked-by:rh-rheo-probe-for-vs-code-tinymist-f41c2952
-closed: false
+closed: true
+closed-at: 2026-12-12T13:00:04+01:00
 ---
 ## Problem
 
