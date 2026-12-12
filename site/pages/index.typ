@@ -1,14 +1,14 @@
 #import "@rheo/sidebar:0.1.0": sidebar
 
-#let rheo-version = "0.6.4"
+#let rheo-version = "0.7.0"
 #let code-with-version(lang: none, body) = raw(
   lang: lang,
   block: true,
   body.text.replace("{version}", rheo-version)
 )
 
-#let rheo-source-url = "https://github.com/freecomputinglab/rheo"
-#let rheo-docs-source-url = "https://github.com/freecomputinglab/rheo.ohrg.org"
+#let rheo-source-url = "https://tangled.org/fcl.ohrg.org/rheo"
+#let rheo-docs-source-url = "https://tangled.org/fcl.ohrg.org/rheo/tree/main/site"
 #let rheo-docs-url = "https://rheo.ohrg.org"
 #let fcl-zulip-join-url = "https://freecomputinglab.zulipchat.com/join/dit724hcwgbhic3xxwkdpkqs/"
 

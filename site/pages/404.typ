@@ -23,4 +23,4 @@ It may have moved.
 
 Check the sidebar for a page similar to what you were looking for.
 
-If you arrived here from a link on this site rather than from elsewhere, that is a bug in the documentation: please #link("https://github.com/freecomputinglab/rheo.ohrg.org/issues")[report it].
+If you arrived here from a link on this site rather than from elsewhere, that is a bug in the documentation: please #link("https://tangled.org/fcl.ohrg.org/rheo/issues")[report it].

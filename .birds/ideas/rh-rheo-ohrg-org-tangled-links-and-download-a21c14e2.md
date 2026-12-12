@@ -10,7 +10,8 @@ deps:
 - blocked-by:rh-cut-over-release-rheo-0-7-0-from-tangled-863f2143
 - blocked-by:rheo.ohrg.org-fix-wrong-html-asset-keys-2cd7b0ea
 - blocked-by:rheo.ohrg.org-bump-the-docs-version-to-0-6-4-6450bed8
-closed: false
+closed: true
+closed-at: 2026-12-12T11:57:50+01:00
 ---
 > **Operator decisions.** If this bird ends with an `## Operator decisions` section (written by the operator while moving the repo by hand), that section overrides the steps here wherever they disagree. Read it first.
 

@@ -5,7 +5,7 @@
 
 == Why do we need Rheo?
 
-Rheo (_ree-oh_) is an #link("https://github.com/freecomputinglab/rheo")[open source] typesetting and static site engine for Typst.
+Rheo (_ree-oh_) is an #link("https://tangled.org/fcl.ohrg.org/rheo")[open source] typesetting and static site engine for Typst.
 It is a typesetting engine because it produces typeset digital documents such as PDF and EPUB, and a static site engine because it produces websites that don't require communication with a custom backend server, but rather are self-sufficient sets of files that can be natively opened in a browser (static sites).
 Most static site engines these days employ Markdown, a markup format that is approachable and pretty generic, allowing folks who are not familiar with or otherwise don't want to deal directly with the required file formats of the web--- HTML, CSS, and Javascript--- to write blog posts and other content which can then be pumped into a static site.
 
@@ -37,7 +37,7 @@ On the other side of the same coin, Rheo allows you to produce an offline versio
 Rheo allows you to compile multiple Typst files that link to each other into a single output, adding what is needed (relative linking) in order to make Typst an ideal markup language for writing static sites.
 Typst is the most elegant and flexible way to typeset PDF documents today; Rheo extends Typst's capabilities, allowing you to additionally typeset EPUBs and generate static sites from the same source.
 #footnote[EPUB is #link("https://github.com/typst/typst/issues/188")[on Typst's roadmap], but is not yet natively supported.]
-Naturally, this blog post was #link("https://github.com/freecomputinglab/rheo.ohrg.org/blob/main/pages/why-is-rheo.typ")[written in Typst], and this site was #link("https://github.com/freecomputinglab/rheo.ohrg.org/")[made with Rheo].
+Naturally, this blog post was #link("https://tangled.org/fcl.ohrg.org/rheo/blob/main/site/pages/why-is-rheo.typ")[written in Typst], and this site was #link("https://tangled.org/fcl.ohrg.org/rheo/tree/main/site")[made with Rheo].
 If you're already convinced, feel free to jump ahead to #link(<getting-started>)[Getting Started] to download Rheo on your system and start writing.
 
 == The philosophy of Rheo

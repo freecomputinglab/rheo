@@ -4,7 +4,7 @@
 = Namespaces
 
 A package import names a namespace, as in `@rheo/tooltip:0.1.0`.
-By default, `@rheo/...` imports resolve from rheo's built-in releases host, the GitHub releases of `freecomputinglab/rheo-packages`.
+By default, `@rheo/...` imports resolve from rheo's built-in releases host, `releases.ohrg.org`, where `rheo` publishes its packages.
 Every other namespace resolves from Typst Universe as usual.
 
 A `[packages.<namespace>]` table in `rheo.toml` changes where one namespace is fetched from:
@@ -14,8 +14,9 @@ A `[packages.<namespace>]` table in `rheo.toml` changes where one namespace is f
 releases = "freecomputinglab/rookery"
 
 [packages.rheo]
-repo = "https://github.com/freecomputinglab/rheo-packages"
-branch = "dev"
+repo = "https://tangled.org/fcl.ohrg.org/rheo"
+subdir = "packages"
+branch = "main"
 
 [packages.demo]
 path = "../pkgs"

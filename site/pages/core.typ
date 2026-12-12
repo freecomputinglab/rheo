@@ -28,4 +28,4 @@ Typst is a remarkably expressive document language, and we believe its utility e
 
 We have built Rheo as infrastructure for #link("https://chi-star-workshop.github.io/src/assets/pdf/papers/DocumentInfrastructureForAugmentedReading%20-%20Will%20Crichton.pdf")[augmented reading research].
 Reading augmentations -- features like hyperlink previews, contextual definitions, interactive visualizations, and explorable explanations -- can be implemented either as Typst library functions (at the language level) or as Rheo format plugins (at the compiler level).
-The #link("https://github.com/freecomputinglab/rheo-packages")[Rheo packages repository] gives various examples of how custom Typst functions coupled with format-specific assets (such as JS and CSS in the case of HTML) can produce augmentations, both in the browser and in the other formats Rheo supports.
+The #link("https://tangled.org/fcl.ohrg.org/rheo/tree/main/packages")[Rheo packages repository] gives various examples of how custom Typst functions coupled with format-specific assets (such as JS and CSS in the case of HTML) can produce augmentations, both in the browser and in the other formats Rheo supports.
