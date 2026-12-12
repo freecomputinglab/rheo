@@ -4,7 +4,7 @@
 = LSP
 
 `rheo lsp` is a language server for Typst files in a Rheo project.
-It reads each page the way a build does, so your editor knows about #link(<rheo-context>)[`rheo-context()`], the names a #link(<spines>)[`[spine] prelude`] defines, and the #link(<relative-linking>)[handles] cross-page links point to, all of which tinymist on its own reports as errors.
+It reads each page the way a build does, so your editor knows about #link(<rheo-context>)[`rheo-context()`], the names a #link(<spines>)[`[spine] prelude`] defines, and the #link(<relative-linking>)[handles] cross-page links point to, all of which #link("https://github.com/Myriad-Dreamin/tinymist")[tinymist] on its own reports as errors.
 
 ```bash
 rheo lsp
@@ -98,8 +98,6 @@ When the watch stops, `rheo lsp` goes back to checking on its own.
 
 == Limitations
 
-Every page is checked as HTML, so `target()` returns `"html"` in the editor and an `if target() == "epub"` branch gets no live diagnostics.
-
-Cross-page labels and Rheo's own diagnostics come from the last project compile that succeeded, so there are none until the project has compiled once in the session.
-
-`sys.inputs.rheo-context` is absent in the editor. Code that detects a Rheo build should test for `"rheo-version" in sys.inputs`, which is present everywhere (see #link(<rheo-context>)[`rheo-context`]).
+- Every page is checked as HTML, so `target()` returns `"html"` in the editor and an `if target() == "epub"` branch gets no live diagnostics.
+- Cross-page labels and Rheo's own diagnostics come from the last project compile that succeeded, so there are none until the project has compiled once in the session.
+- `sys.inputs.rheo-context` is absent in the editor. Code that detects a Rheo build should test for `"rheo-version" in sys.inputs`, which is present everywhere (see #link(<rheo-context>)[`rheo-context`]).
