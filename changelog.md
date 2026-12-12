@@ -1,3 +1,12 @@
+# Unreleased — user-visible changes
+
+## VS Code's Tinymist extension can run `rheo lsp`
+
+Set the Tinymist extension's `tinymist.serverPath` to the `rheo` binary and it
+starts `rheo lsp` in place of tinymist. The extension first checks its server
+by running `<serverPath> probe`, which rheo now answers with a hidden
+`rheo probe` that exits successfully.
+
 # 0.7.0 — user-visible changes
 
 ## Documents build with Typst 0.15.1
