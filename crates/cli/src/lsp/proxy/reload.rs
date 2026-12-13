@@ -24,10 +24,25 @@ impl<'a> WatchedChanges<'a> {
     /// Whether any change forces a reload: a page created or deleted under
     /// `content`, or the manifest at `root` touched. Malformed params never do.
     pub fn requires_reload(&self, root: &Path, content: &Path) -> bool {
+        self.touches_manifest(root)
+            || self.any(|path, kind| {
+                (kind == CREATED || kind == DELETED)
+                    && path.starts_with(content)
+                    && path.extension().is_some_and(|e| e == "typ")
+            })
+    }
+
+    /// Whether any change touches the manifest at `root`, which a reload must
+    /// honour even when the spine it yields is unchanged.
+    pub fn touches_manifest(&self, root: &Path) -> bool {
+        let manifest = root.join("rheo.toml");
+        self.any(|path, _| path == manifest)
+    }
+
+    fn any(&self, mut pred: impl FnMut(&Path, u64) -> bool) -> bool {
         let Some(changes) = self.params.get("changes").and_then(Value::as_array) else {
             return false;
         };
-        let manifest = root.join("rheo.toml");
         changes.iter().any(|change| {
             let (Some(uri), Some(kind)) = (
                 change.get("uri").and_then(Value::as_str),
@@ -35,13 +50,7 @@ impl<'a> WatchedChanges<'a> {
             ) else {
                 return false;
             };
-            let Some(path) = FileUri::to_path(uri) else {
-                return false;
-            };
-            path == manifest
-                || ((kind == CREATED || kind == DELETED)
-                    && path.starts_with(content)
-                    && path.extension().is_some_and(|e| e == "typ"))
+            FileUri::to_path(uri).is_some_and(|path| pred(&path, kind))
         })
     }
 }

@@ -163,6 +163,8 @@ impl ProjectChecker {
                 }
             }
         };
+        // Bounds the process's memory as it does `rheo watch`'s: see `evict_compile_cache`.
+        rheo_core::evict_compile_cache(build.project().config.watch_cache_size());
         let count: usize = checked.diagnostics.values().map(Vec::len).sum();
         info!(
             elapsed_ms = started.elapsed().as_millis() as u64,

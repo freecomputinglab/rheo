@@ -499,12 +499,14 @@ impl EditorSession {
         else {
             return Vec::new();
         };
+        let changes = WatchedChanges::new(params);
         if message.get("method").and_then(Value::as_str) != Some("workspace/didChangeWatchedFiles")
-            || !WatchedChanges::new(params).requires_reload(&project.root(), &project.content_dir())
+            || !changes.requires_reload(&project.root(), &project.content_dir())
         {
             return Vec::new();
         }
-        self.reload_project()
+        let keep_same_spine = !changes.touches_manifest(&project.root());
+        self.reload_project(keep_same_spine)
     }
 
     /// Saving or opening a `.typ` file that is on disk under the content
@@ -534,7 +536,7 @@ impl EditorSession {
         {
             return Vec::new();
         }
-        let resent = self.reload_project();
+        let resent = self.reload_project(false);
         if self
             .project
             .as_deref()
@@ -546,14 +548,21 @@ impl EditorSession {
     }
 
     /// Reloads the project and returns the `didChange` messages re-sending
-    /// every open page.
-    fn reload_project(&mut self) -> Vec<Value> {
+    /// every open page. With `keep_same_spine`, a reload whose pages match the
+    /// current ones is dropped, keeping the checker's session to narrow from:
+    /// an editor saving by rename-and-replace reports every save as a page
+    /// deleted and created.
+    fn reload_project(&mut self, keep_same_spine: bool) -> Vec<Value> {
         let Some(project) = self.project.as_deref_mut() else {
             return Vec::new();
         };
-        self.not_pages.clear();
         match project.reloaded() {
+            Ok(new) if keep_same_spine && new.vertebrae() == project.vertebrae() => {
+                debug!("the watched-files change left the spine as it was");
+                Vec::new()
+            }
             Ok(new) => {
+                self.not_pages.clear();
                 info!("reloaded the rheo project after its pages changed");
                 let new = Box::new(new);
                 self.checker = Some(ProjectChecker::open(new.build().clone(), self.done.clone()));
@@ -1604,6 +1613,17 @@ mod tests {
     }
 
     #[test]
+    fn a_page_saved_by_rename_and_replace_keeps_the_project() {
+        let (_tmp, mut session, uri, _) = open_page();
+        let before = session.project.as_deref().unwrap().build().clone();
+        let save = json!({"jsonrpc": "2.0", "method": "workspace/didChangeWatchedFiles",
+            "params": {"changes": [{"uri": uri, "type": 3}, {"uri": uri, "type": 1}]}});
+        assert!(session.reload_on_watched_files(&save).is_empty());
+        let after = session.project.as_deref().unwrap().build();
+        assert!(Arc::ptr_eq(&before, after), "the project was reloaded");
+    }
+
+    #[test]
     fn a_created_page_resends_open_pages_and_a_modified_one_does_not() {
         let (_tmp, mut session, uri, _) = open_page();
         let root = session.project.as_deref().unwrap().root();
@@ -1668,7 +1688,7 @@ mod tests {
             format!("{toml}[spine]\nexclude = [\"skip.typ\"]\n"),
         )
         .unwrap();
-        session.reload_project();
+        session.reload_project(false);
         std::fs::write(root.join("content/skip.typ"), "= S\n").unwrap();
         let uri = format!("file://{}", root.join("content/skip.typ").display());
         assert!(!session.reload_on_unknown_page(&did_save(&uri)).is_empty());
