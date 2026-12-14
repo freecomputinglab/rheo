@@ -766,7 +766,7 @@
 
 .rheo-stack-tip[data-kind="row"] {
   display: grid;
-  grid-template-columns: minmax(1.1em, auto) 1fr;
+  grid-template-columns: minmax(max(1.1em, var(--rheo-contents-num-width, 0px)), auto) 1fr;
   align-items: baseline;
   gap: var(--rheo-contents-num-gap);
   padding: 0.1rem 0.3rem;
@@ -1394,14 +1394,15 @@
   color: var(--rheo-contents-accent);
 }
 
-/* A grid and not a flex row, so every number sits in a column of one width and
-   the labels line up whatever the numbers run to. `minmax(_, auto)` lets that
-   column grow for `10.10` rather than wrapping it. */
+/* Each row is its own grid, so its number column would size to its own number.
+   `stack` sets `--rheo-contents-num-width` to the widest number across all its
+   panels, which makes the column one width down the stack and the labels line
+   up. `minmax(_, auto)` still lets it grow rather than wrapping a number. */
 .rheo-contents-link {
   font-family: var(--rheo-contents-font);
   position: relative;
   display: grid;
-  grid-template-columns: minmax(1.1em, auto) 1fr;
+  grid-template-columns: minmax(max(1.1em, var(--rheo-contents-num-width, 0px)), auto) 1fr;
   align-items: baseline;
   gap: var(--rheo-contents-num-gap);
   /* LOGICAL, like everything else about a row: the trailing space is at the

@@ -147,3 +147,49 @@ This paragraph exists purely as scroll filler: it says nothing new, but its
 presence, repeated a few times per section, is what makes the demo page tall
 enough that a sticky box and scroll-driven progress indicator are actually
 exercised rather than rendered against a page short enough to never scroll.
+
+= Two-digit numbers
+
+Ten sections under one heading, so the tenth is numbered 4.10. Every row's
+number column is one width down the whole stack, so the labels of 4.1 to 4.9
+start where 4.10's does.
+
+== Section One
+
+Filler for the one of ten sections.
+
+== Section Two
+
+Filler for the two of ten sections.
+
+== Section Three
+
+Filler for the three of ten sections.
+
+== Section Four
+
+Filler for the four of ten sections.
+
+== Section Five
+
+Filler for the five of ten sections.
+
+== Section Six
+
+Filler for the six of ten sections.
+
+== Section Seven
+
+Filler for the seven of ten sections.
+
+== Section Eight
+
+Filler for the eight of ten sections.
+
+== Section Nine
+
+Filler for the nine of ten sections.
+
+== Section Ten
+
+Filler for the ten of ten sections.

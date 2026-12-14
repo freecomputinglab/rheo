@@ -314,6 +314,18 @@ def classes(a):
     return (a.get("class") or "").split()
 
 
+# Every row's number column is one width: `stack` sets
+# `--rheo-contents-num-width` from the widest number in any panel. index.html
+# runs to `1.10`, so its stack must say at least 4ch.
+ix = read("index.html")
+if ix is not None:
+    m = re.search(r'<aside class="rheo-stack[^"]*"[^>]*\bstyle="[^"]*--rheo-contents-num-width:\s*(\d+)ch', ix)
+    if not m:
+        fail("index.html: the rheo-stack carries no --rheo-contents-num-width")
+    elif int(m.group(1)) < 4:
+        fail(f"index.html: --rheo-contents-num-width is {m.group(1)}ch, expected at least 4ch for 1.10")
+
+
 sh = read("stack.html")
 if sh is not None:
     n = len(re.findall(r'<aside class="[^"]*\brheo-stack\b', sh))
