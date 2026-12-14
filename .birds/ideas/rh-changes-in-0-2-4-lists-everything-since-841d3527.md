@@ -7,7 +7,8 @@ priority: 4
 labels:
 - fix-contents-panel-release-notes
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-14T15:53:18+01:00
 ---
 ## Goal
 

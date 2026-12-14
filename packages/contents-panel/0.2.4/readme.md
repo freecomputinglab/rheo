@@ -1013,7 +1013,10 @@ Nothing in 0.2.3 markup, styling or call sites has to change.
 | --- | --- |
 | A fitted stack eases between fit levels instead of snapping, its strips and rows growing and shrinking over `--rheo-contents-fold-time` | Nothing; under `prefers-reduced-motion: reduce` it still snaps |
 | `rheo-stack-refit`, sent to the stack, refits it at once rather than once the page goes still | Nothing; send it from a script that changes `--rheo-stack-bottom` |
-| A contents row's link takes keyboard focus, so Tab reaches every row, and a sliver shows its title while focused | Nothing |
+| A contents row's link takes keyboard focus, so Tab reaches every row, and a sliver shows its title while focused | Nothing; a row's `<a>` is now a subgrid of its `.rheo-contents-link` row rather than `display: contents`, so project CSS aimed at `.rheo-contents-link > a` styles a real box |
+| In a fitted stack, a strip and a sliver are clickable as their link, and the hover or focus label (`.rheo-stack-tip`) is drawn as the open row or hat it stands for: a row tip has `data-kind="row"`, with the number and label on the row grid, and a strip tip has `data-kind="strip"` | Nothing; a project that restyled `.rheo-stack-tip` in 0.2.3 should check its rules against `[data-kind]` |
+| Every row's number column is as wide as the widest number at its tree level across the whole stack, so `4.10` no longer pushes its label out of line with `4.9`; `stack` sets `--rheo-contents-num-width-<level>` on the `<aside>` and each row takes its level's value as `--rheo-contents-num-width` | Nothing; see *Colours* for overriding the width |
+| Numbers sit at the start of their column (left on a left-to-right page), not the end | Nothing; a project that wants them at the end sets `.rheo-contents-num { text-align: end }` |
 
 ## Changes in 0.2.3
 
