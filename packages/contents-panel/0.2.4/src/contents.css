@@ -1395,9 +1395,11 @@
 }
 
 /* Each row is its own grid, so its number column would size to its own number.
-   `stack` sets `--rheo-contents-num-width` to the widest number across all its
-   panels, which makes the column one width down the stack and the labels line
-   up. `minmax(_, auto)` still lets it grow rather than wrapping a number. */
+   `stack` sets `--rheo-contents-num-width-<level>` on the aside to the widest
+   number at that tree level across all its panels, and each `<li>` copies its
+   level's into `--rheo-contents-num-width`. Siblings line up without a top-level
+   row reserving a deep number's width. `minmax(_, auto)` still lets the column
+   grow rather than wrapping a number. */
 .rheo-contents-link {
   font-family: var(--rheo-contents-font);
   position: relative;

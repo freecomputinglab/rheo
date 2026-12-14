@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-contents-panel-row-num-width
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-14T15:43:35+01:00
 ---
 ## Goal
 

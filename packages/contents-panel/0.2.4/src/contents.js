@@ -1185,6 +1185,10 @@
         tip.toggleAttribute("data-passed", row && el.classList.contains("passed"));
         if (parts.length > 0) tip.replaceChildren(...parts.map((p) => p.cloneNode(true)));
         else tip.textContent = el.dataset.label || "";
+        // The tip hangs off the aside, not the row's `<li>`, so it takes the
+        // row's number-column width explicitly.
+        if (row) tip.style.setProperty("--rheo-contents-num-width", getComputedStyle(el).getPropertyValue("--rheo-contents-num-width"));
+        else tip.style.removeProperty("--rheo-contents-num-width");
         tip.hidden = false;
         const r = el.getBoundingClientRect();
         const h = tip.offsetHeight;

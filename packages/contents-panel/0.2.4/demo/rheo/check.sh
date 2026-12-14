@@ -314,16 +314,20 @@ def classes(a):
     return (a.get("class") or "").split()
 
 
-# Every row's number column is one width: `stack` sets
-# `--rheo-contents-num-width` from the widest number in any panel. index.html
-# runs to `1.10`, so its stack must say at least 4ch.
+# Each tree level's number column is one width: `stack` sets
+# `--rheo-contents-num-width-<level>` from the widest number at that level in
+# any panel, and each `<li>` reads its own level's. index.html runs to `1.10`
+# at level 2, so its stack must say at least 4ch there.
 ix = read("index.html")
 if ix is not None:
-    m = re.search(r'<aside class="rheo-stack[^"]*"[^>]*\bstyle="[^"]*--rheo-contents-num-width:\s*(\d+)ch', ix)
+    m = re.search(r'<aside class="rheo-stack[^"]*"[^>]*\bstyle="[^"]*--rheo-contents-num-width-2:\s*(\d+)ch', ix)
     if not m:
-        fail("index.html: the rheo-stack carries no --rheo-contents-num-width")
+        fail("index.html: the rheo-stack carries no --rheo-contents-num-width-2")
     elif int(m.group(1)) < 4:
-        fail(f"index.html: --rheo-contents-num-width is {m.group(1)}ch, expected at least 4ch for 1.10")
+        fail(f"index.html: --rheo-contents-num-width-2 is {m.group(1)}ch, expected at least 4ch for 1.10")
+    if not re.search(r'<li[^>]*data-level="2"[^>]*style="--rheo-contents-num-width: var\(--rheo-contents-num-width-2', ix) and \
+       not re.search(r'<li[^>]*style="--rheo-contents-num-width: var\(--rheo-contents-num-width-2[^>]*data-level="2"', ix):
+        fail("index.html: no data-level=2 <li> carries --rheo-contents-num-width: var(--rheo-contents-num-width-2")
 
 
 sh = read("stack.html")
@@ -614,19 +618,19 @@ if "numbers.html" in pages:
 eh = read("entries.html")
 if eh is not None:
     if not re.search(
-        r'<li class="rheo-contents-item[^"]*" data-level="1"><span class="rheo-contents-link"><a href="#one">'
+        r'<li class="rheo-contents-item[^"]*" data-level="1"[^>]*><span class="rheo-contents-link"><a href="#one">'
         r'(?:(?!</li>).)*</a></span><button[^>]*></button><div class="rheo-contents-kids"><ol class="rheo-contents-children">'
-        r'<li class="rheo-contents-item[^"]*" data-level="2">(?:(?!</li>).)*One a',
+        r'<li class="rheo-contents-item[^"]*" data-level="2"[^>]*>(?:(?!</li>).)*One a',
         eh,
     ):
         fail("entries.html: 'One a' is not in a rheo-contents-children list under 'One'")
-    if not re.search(r'<li class="rheo-contents-item[^"]*" data-level="2"><span class="rheo-contents-link"><a href="#deep">', eh):
+    if not re.search(r'<li class="rheo-contents-item[^"]*" data-level="2"[^>]*><span class="rheo-contents-link"><a href="#deep">', eh):
         fail("entries.html: 'Deep' is not at data-level 2")
     if not re.search(
-        r'<ol class="rheo-contents-children"><li class="rheo-contents-item[^"]*" data-level="2">'
+        r'<ol class="rheo-contents-children"><li class="rheo-contents-item[^"]*" data-level="2"[^>]*>'
         r'<span class="rheo-contents-link"><a href="#deep">',
         eh,
-    ) or not re.search(r'Alpha elsewhere</span></a></span><button[^>]*></button><div class="rheo-contents-kids"><ol class="rheo-contents-children"><li[^>]*data-level="2"><span class="rheo-contents-link"><a href="#deep"', eh):
+    ) or not re.search(r'Alpha elsewhere</span></a></span><button[^>]*></button><div class="rheo-contents-kids"><ol class="rheo-contents-children"><li[^>]*data-level="2"[^>]*><span class="rheo-contents-link"><a href="#deep"', eh):
         fail("entries.html: 'Deep' is not nested under 'Alpha elsewhere'")
     if not re.search(r'<a href="entries-target\.html#[^"]+"><span class="rheo-contents-num">2</span><span class="rheo-contents-label">Alpha elsewhere', eh):
         fail("entries.html: 'Alpha elsewhere' does not link to entries-target.html#<id>")

@@ -563,7 +563,8 @@ not when the declarations lived on `body:has(.rheo-contents-aside)`.
 | `--rheo-contents-accent` | `--rheo-panel-accent` | |
 | `--rheo-contents-fg` | `--color-secondary` | `#6b7280` |
 | `--rheo-contents-num-fg` | `--color-muted` | `#9ca3af` |
-| `--rheo-contents-num-width` | set by `stack` from the widest number across all its panels, in `ch`; a project may override it | `0px` |
+| `--rheo-contents-num-width-<level>` | set by `stack` on the aside from the widest number at that tree level across all its panels, in `ch`; a project may override it | unset |
+| `--rheo-contents-num-width` | set per row from its level's `--rheo-contents-num-width-<level>`; the number column's width; a project may override it | `0px` |
 | `--rheo-contents-rule` | `--color-muted` | `#9ca3af` |
 | `--rheo-contents-fill` | derived from the accent | |
 

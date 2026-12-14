@@ -383,6 +383,9 @@
         if kids { if open { "rheo-contents-open" } else { "rheo-contents-closed" } },
       ),
       "data-level": str(level),
+      // This row's number column is its tree level's width, which `stack` sets
+      // on the `<aside>` as `--rheo-contents-num-width-<level>`.
+      style: "--rheo-contents-num-width: var(--rheo-contents-num-width-" + str(level) + ", 0px)",
     )
     if e.at("id", default: none) != none { attrs.insert("data-id", e.id) }
     items.push(html.elem("li", attrs: attrs, {
@@ -471,13 +474,16 @@
   )
   let levels = _levels(entries)
   let cap = if title != none and href != none { link(href, title) } else { title }
-  // The widest number among the entries, in characters: `stack` sizes every
-  // panel's number column to the widest of these.
-  let num-width = entries
-    .map(e => e.at("number", default: none))
-    .filter(n => n != none)
-    .map(n => (if type(n) == str { n } else { _plain(n) }).clusters().len())
-    .fold(0, calc.max)
+  // The widest number at each tree level, in characters: index `k` is level
+  // `k + 1`, 0 where that level has no number. `stack` sizes each level's
+  // number column to the widest of these across its panels.
+  let num-widths = ()
+  for (e, level) in entries.zip(levels) {
+    let n = e.at("number", default: none)
+    let w = if n == none { 0 } else { (if type(n) == str { n } else { _plain(n) }).clusters().len() }
+    while num-widths.len() < level { num-widths.push(0) }
+    num-widths.at(level - 1) = calc.max(num-widths.at(level - 1), w)
+  }
   _frame(
     title: cap,
     label: if title == none { none } else { _plain(title) },
@@ -493,7 +499,7 @@
     if entries.len() > 0 {
       _rows(entries, levels, 0, entries.len(), 1, "rheo-contents-list", fold)
     },
-  ) + (paged: none, num-width: num-width)
+  ) + (paged: none, num-widths: num-widths)
 }
 
 // ---- The stack -------------------------------------------------------------
@@ -849,11 +855,21 @@
   // `wrap:` hands the stack to a container of the caller's own choosing, and
   // `contents.css` drops a stack carrying this back into the flow.
   if wrap != none { attrs.insert("data-rheo-panel-wrapped", "wrapped") }
-  // Every row's number column is as wide as the widest number in the stack.
-  let num-width = ps.map(p => p.at("num-width", default: 0)).fold(0, calc.max)
-  if num-width > 0 {
-    attrs.insert("style", "--rheo-contents-num-width: " + str(num-width) + "ch")
+  // Each tree level's number column is as wide as the widest number at that
+  // level anywhere in the stack, so siblings line up without every row
+  // reserving the deepest number's width.
+  let num-widths = ()
+  for p in ps {
+    for (k, w) in p.at("num-widths", default: ()).enumerate() {
+      while num-widths.len() <= k { num-widths.push(0) }
+      num-widths.at(k) = calc.max(num-widths.at(k), w)
+    }
   }
+  let num-styles = num-widths
+    .enumerate()
+    .filter(((k, w)) => w > 0)
+    .map(((k, w)) => "--rheo-contents-num-width-" + str(k + 1) + ": " + str(w) + "ch")
+  if num-styles.len() > 0 { attrs.insert("style", num-styles.join("; ")) }
   // Read by `contents.js`'s follow loop. Only the non-defaults are written.
   // `"none"` writes only `data-scroll`: the script never follows in a stack
   // that does not scroll, so a second attribute would say nothing new.
