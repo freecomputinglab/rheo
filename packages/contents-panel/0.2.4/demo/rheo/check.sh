@@ -1272,7 +1272,7 @@ if height == 250:
     F = r["fit"].get("foot")
     chk(F is not None, "no sliver to hover at the scroller's foot")
     if F is not None:
-        chk(F["shown"] and F["tipText"] == F["label"], f"the hovered sliver's label is not shown as its data-label: {F}")
+        chk(F["shown"] and F["tipKind"] == "row" and F["tipRow"] == F["label"], f"the hovered sliver's label is not its row, number and label, as its data-label: {F}")
         chk(F["afterVisibility"] == "hidden", f"the clipped ::after label is still visible under the script: {F}")
         chk(F["pastFoot"] is not None and F["pastFoot"] > 0, f"the label does not overflow the scroller's foot: {F}")
         chk(F["inViewport"] and F["overSliver"], f"the label is not whole in the viewport over its sliver: {F}")
@@ -1288,6 +1288,7 @@ chk(S["pathSlivers"] == [], f"rows on the active path are slivers: {S['pathSlive
 chk(len(S["slivers"]) > 0, "no row is a sliver")
 chk(S["sliverLabel"] and S["sliverAfter"] and S["sliverLabel"] in S["sliverAfter"], f"a sliver's hover title {S['sliverAfter']!r} is not its data-label {S['sliverLabel']!r}")
 chk(S["sliverHeight"] is not None and abs(S["sliverHeight"] - 4) <= 0.5, f"a sliver is {S['sliverHeight']}px tall, not 4px")
+chk(all(x["linked"] for x in S["strips"]), f"a click on a strip does not land on its title link: {[x for x in S['strips'] if not x['linked']]}")
 chk(r["fit"]["idleFrames"] <= 5, f"the frame loop kept running at rest: {r['fit']['idleFrames']} frames in 1s")
 U = r["fit"].get("unfolded")
 chk(U is not None, "nothing left to unfold by its arrow")
@@ -1295,7 +1296,7 @@ if U is not None:
     chk(U["rows"] > 0, f"unfolded {U['kind']} {U['label']} holds no rows")
     chk(U["slivers"] == [], f"rows inside the unfolded {U['kind']} {U['label']} are slivers: {U['slivers']}")
 if not bad:
-    print(f"  fit.html at 1440x400: fit level {S['fitLevel']}, {S['scrollHeight']}px in {S['budget']}px, {len(S['slivers'])} slivers off the active path, hover title shown, loop idle at rest ({r['fit']['idleFrames']} frames in 1s), {U['kind']} {U['label']} unfolded whole")
+    print(f"  fit.html at 1440x400: fit level {S['fitLevel']}, {S['scrollHeight']}px in {S['budget']}px, {len(S['slivers'])} slivers off the active path, {len(S['strips'])} strips linked, hover title shown, loop idle at rest ({r['fit']['idleFrames']} frames in 1s), {U['kind']} {U['label']} unfolded whole")
 sys.exit(1 if bad else 0)
 PY
   done

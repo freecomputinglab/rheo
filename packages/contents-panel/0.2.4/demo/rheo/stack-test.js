@@ -270,6 +270,15 @@
           sliverLabel: one ? one.dataset.label : null,
           sliverAfter: one ? getComputedStyle(one, "::after").content : null,
           sliverHeight: one ? +one.getBoundingClientRect().height.toFixed(1) : null,
+          // A STRIP IS ITS PANEL'S LINK: the point at the middle of every
+          // strip the reader can see, with a title link, lands on that link.
+          strips: [...scroller.querySelectorAll(":scope > .rheo-panel-strip")]
+            .filter((x) => x.getBoundingClientRect().height > 0 && x.querySelector(".rheo-panel-title a"))
+            .map((x) => {
+              const r = x.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return { label: x.dataset.label, linked: !!hit && hit.closest("a") === x.querySelector(".rheo-panel-title a") };
+            }),
         };
       };
       const fit = {};
@@ -302,6 +311,13 @@
           fit.foot = {
             label: link.dataset.label,
             tipText: tip ? tip.textContent : null,
+            tipKind: tip ? tip.dataset.kind ?? null : null,
+            tipRow: tip
+              ? [".rheo-contents-num", ".rheo-contents-label"]
+                  .map((c) => tip.querySelector(c)?.textContent ?? "")
+                  .join(" ")
+                  .trim()
+              : null,
             shown: t !== null,
             pastFoot: t ? +(t.bottom - box().bottom).toFixed(1) : null,
             inViewport: t ? t.top >= 0 && t.bottom <= innerHeight : null,

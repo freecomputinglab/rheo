@@ -680,6 +680,19 @@
   display: none;
 }
 
+/* A STRIP IS STILL ITS PANEL'S LINK. Its title stays in the box, no height
+   and clipped, so the title link's `::after` (see "THE WHOLE HAT IS THE LINK")
+   still stretches over the strip and takes the click its label promises.
+   Hidden with the rest, a strip was a bare box under the pointer. The fit
+   rule under "Row strips" hides a strip's children again, so it is repeated
+   there. */
+.rheo-stack-scroll > .rheo-panel-strip > .rheo-panel-title {
+  display: block;
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
 .rheo-panel-strip::after {
   content: attr(data-label);
   display: none;
@@ -733,24 +746,53 @@
   visibility: hidden;
 }
 
+/* THE LABEL IS WHAT THE ELEMENT WOULD BE, OPEN AND HOVERED. A sliver's
+   (`data-kind="row"`) is its row as an open panel draws it under the pointer:
+   the row's number and label, cloned by the script, in the row's face,
+   padding and grid, in the accent. A strip's (`data-kind="strip"`) is a row
+   strip under the pointer: its title, underlined, on the light accent wash. Neither takes
+   the hat's rule or a shadow, so a label reads as the row come back, not as a
+   tooltip over it. The click still goes to the element under the label. */
 .rheo-stack-tip {
   position: fixed;
   z-index: 5;
   box-sizing: border-box;
-  height: var(--rheo-panel-hat-height);
-  line-height: var(--rheo-panel-hat-height);
-  padding-inline: calc(var(--rheo-panel-pad) + 0.55rem) var(--rheo-panel-pad);
-  font-family: var(--rheo-panel-title-font);
-  font-size: var(--rheo-panel-font-size);
-  letter-spacing: 0.03em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  color: var(--rheo-panel-title-fg);
   background: var(--rheo-panel-page-bg);
-  border-bottom: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
+.rheo-stack-tip[data-kind="row"] {
+  display: grid;
+  grid-template-columns: minmax(1.1em, auto) 1fr;
+  align-items: baseline;
+  gap: var(--rheo-contents-num-gap);
+  padding: 0.1rem 0.3rem;
+  border-radius: var(--rheo-contents-radius);
+  font-family: var(--rheo-contents-font);
+  font-size: var(--rheo-panel-font-size);
+  line-height: 1.5;
+  color: var(--rheo-contents-accent);
+}
+
+.rheo-stack-tip[data-kind="row"][data-passed] .rheo-contents-num {
+  color: var(--rheo-contents-accent);
+}
+
+.rheo-stack-tip[data-kind="strip"] {
+  height: var(--rheo-panel-hat-height);
+  line-height: var(--rheo-panel-hat-height);
+  padding-inline: calc(var(--rheo-panel-pad) + 0.55rem) var(--rheo-panel-pad);
+  font-family: var(--rheo-panel-title-font);
+  font-size: calc(var(--rheo-panel-font-size) * 0.92);
+  letter-spacing: 0.03em;
+  color: var(--rheo-panel-title-fg);
+  background: color-mix(in srgb, var(--rheo-panel-accent) 12%, var(--rheo-panel-hat-surface));
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
 }
 
 .rheo-stack-tip[hidden] {
@@ -798,6 +840,7 @@
 
 .rheo-stack[data-strips="row"] .rheo-panel-strip > .rheo-panel-title {
   display: block;
+  height: auto;
   min-width: 0;
   flex: 1 1 auto;
   margin: 0;
@@ -842,6 +885,14 @@
 
 .rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) .rheo-panel-strip > * {
   display: none;
+}
+
+/* Still the panel's link: see "A STRIP IS STILL ITS PANEL'S LINK" above. */
+.rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) .rheo-panel-strip > .rheo-panel-title {
+  display: block;
+  height: 0;
+  margin: 0;
+  overflow: hidden;
 }
 
 .rheo-stack[data-strips="row"][data-fit-level]:not([data-fit-level="0"]) .rheo-panel-strip::after {
@@ -1228,9 +1279,10 @@
   display: none;
 }
 
-/* THE TITLE ON HOVER AND FOCUS, as a bar strip's: an overlay hung from the
-   sliver that never changes its height, so the rows below never move. It
-   takes no pointer, so a click on the sliver still lands on the link. */
+/* THE ROW ON HOVER AND FOCUS: an overlay hung from the sliver, in the face
+   and accent of an open row under the pointer, that never changes the
+   sliver's height, so the rows below never move. It takes no pointer, so a
+   click on the sliver still lands on the link. */
 .rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link::after {
   --rheo-stack-tip: on;
   content: attr(data-label);
@@ -1242,21 +1294,19 @@
   inset-inline-start: 0;
   width: auto;
   box-sizing: border-box;
-  height: var(--rheo-panel-hat-height);
-  line-height: var(--rheo-panel-hat-height);
-  padding-inline: calc(var(--rheo-panel-pad) + 0.55rem) var(--rheo-panel-pad);
-  font-family: var(--rheo-panel-title-font);
+  height: auto;
+  padding: 0.1rem 0.3rem;
+  font-family: var(--rheo-contents-font);
   font-size: var(--rheo-panel-font-size);
-  letter-spacing: 0.03em;
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   opacity: 1;
   pointer-events: none;
-  color: var(--rheo-panel-title-fg);
+  color: var(--rheo-contents-accent);
   background: var(--rheo-panel-page-bg);
-  border-bottom: var(--rheo-panel-rule-width) solid var(--rheo-panel-accent);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  border-radius: var(--rheo-contents-radius);
 }
 
 .rheo-stack .rheo-contents-item.rheo-contents-sliver > .rheo-contents-link:hover,

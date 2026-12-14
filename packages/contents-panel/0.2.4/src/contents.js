@@ -1176,7 +1176,15 @@
           tip.hidden = true;
           return;
         }
-        tip.textContent = el.dataset.label || "";
+        // A sliver's label is its row, number and label cloned from the
+        // hidden link; a strip's is its title. See `contents.css`, "THE
+        // LABEL IS WHAT THE ELEMENT WOULD BE".
+        const row = el.matches(".rheo-contents-link");
+        const parts = row ? [...(el.querySelector(":scope > a")?.children ?? [])] : [];
+        tip.dataset.kind = row ? "row" : "strip";
+        tip.toggleAttribute("data-passed", row && el.classList.contains("passed"));
+        if (parts.length > 0) tip.replaceChildren(...parts.map((p) => p.cloneNode(true)));
+        else tip.textContent = el.dataset.label || "";
         tip.hidden = false;
         const r = el.getBoundingClientRect();
         const h = tip.offsetHeight;
