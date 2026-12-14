@@ -1418,17 +1418,22 @@
 }
 
 /* The link is a bare `<a>` inside the row span (`link()` takes no
-   attributes). `display: contents` lets its number and label spans be the
-   row's grid cells. */
+   attributes). It is a subgrid spanning the row, so it is a real box that
+   takes keyboard focus (a `display: contents` element does not, in Chromium),
+   and its number and label spans still sit on the row's columns, sized and
+   spaced by the row's grid. */
 .rheo-contents-link > a {
-  display: contents;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
   text-decoration: none;
   color: inherit;
 }
 
-/* THE WHOLE ROW IS THE LINK. The `<a>` is `display: contents`, so only its
-   text would take a click; its `::after` stretches over the positioned row
-   instead. The fold toggle is a later sibling and sits above it. */
+/* THE WHOLE ROW IS THE LINK. The `<a>` sits inside the row's padding, so
+   its `::after` stretches over the whole positioned row to take the click.
+   The fold toggle is a later sibling and sits above it. */
 .rheo-contents-link > a::after {
   content: "";
   position: absolute;
@@ -1438,6 +1443,12 @@
 
 .rheo-contents-link:hover {
   color: var(--rheo-contents-accent);
+}
+
+.rheo-contents-link:has(> a:focus-visible) {
+  color: var(--rheo-contents-accent);
+  outline: 1px solid var(--rheo-contents-accent);
+  outline-offset: -1px;
 }
 
 /* Children hang off a thread running down the START EDGE of their group —

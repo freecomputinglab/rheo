@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-contents-panel-row-focus
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-14T15:38:56+01:00
 ---
 ## Problem
 

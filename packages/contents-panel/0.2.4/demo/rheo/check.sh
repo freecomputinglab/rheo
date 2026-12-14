@@ -1230,7 +1230,8 @@ fi
 #     despite `scroll: "none"`; and a sliver hovered at the scroller's foot
 #     shows its `data-label` in `.rheo-stack-tip`, whole in the viewport and
 #     past the foot rather than clipped by it, gone again when the pointer
-#     leaves.
+#     leaves; the same sliver takes keyboard focus and shows its label while
+#     focused.
 python3 - "$H" <<'PY' || fail=1
 import os, sys
 H = sys.argv[1]
@@ -1289,6 +1290,9 @@ if height == 250:
         chk(F["pastFoot"] is not None and F["pastFoot"] > 0, f"the label does not overflow the scroller's foot: {F}")
         chk(F["inViewport"] and F["overSliver"], f"the label is not whole in the viewport over its sliver: {F}")
         chk(F["hiddenAfterLeave"] is True, f"the label stayed after the pointer left the stack: {F}")
+        chk(F["focusTaken"] is True, f"the sliver's link did not take keyboard focus: {F}")
+        chk(F["focusTipShown"] is True and F["focusTipText"] == F["label"], f"the focused sliver does not show its label: {F}")
+        chk(F["focusTipHiddenAfterBlur"] is True, f"the label stayed after focus left the sliver: {F}")
     if not bad:
         print(f"  fit.html at 1440x250: no level fits ({S['scrollHeight']}px > {S['budget']}px), so the stack scrolls despite scroll: \"none\"; a sliver at its foot shows its label {F['pastFoot']}px past it")
     sys.exit(1 if bad else 0)

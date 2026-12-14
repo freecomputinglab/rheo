@@ -1012,6 +1012,7 @@ Nothing in 0.2.3 markup, styling or call sites has to change.
 | --- | --- |
 | A fitted stack eases between fit levels instead of snapping, its strips and rows growing and shrinking over `--rheo-contents-fold-time` | Nothing; under `prefers-reduced-motion: reduce` it still snaps |
 | `rheo-stack-refit`, sent to the stack, refits it at once rather than once the page goes still | Nothing; send it from a script that changes `--rheo-stack-bottom` |
+| A contents row's link takes keyboard focus, so Tab reaches every row, and a sliver shows its title while focused | Nothing |
 
 ## Changes in 0.2.3
 

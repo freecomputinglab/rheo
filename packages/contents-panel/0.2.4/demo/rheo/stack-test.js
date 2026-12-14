@@ -327,6 +327,21 @@
           scroller.dispatchEvent(new PointerEvent("pointerleave"));
           await sleep(100);
           fit.foot.hiddenAfterLeave = tip ? tip.hidden : null;
+          // The same sliver takes keyboard focus and shows its label.
+          const anchor = link.querySelector("a");
+          anchor.focus({ preventScroll: true });
+          await sleep(200);
+          fit.foot.focusTaken = document.activeElement === anchor;
+          fit.foot.focusTipShown = tip ? !tip.hidden : null;
+          fit.foot.focusTipText = tip
+            ? [".rheo-contents-num", ".rheo-contents-label"]
+                .map((c) => tip.querySelector(c)?.textContent ?? "")
+                .join(" ")
+                .trim()
+            : null;
+          document.activeElement.blur();
+          await sleep(100);
+          fit.foot.focusTipHiddenAfterBlur = tip ? tip.hidden : null;
         }
       }
       // AT REST THE LOOP STOPS: nothing scrolls or resizes for a second, so
