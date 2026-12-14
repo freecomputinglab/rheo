@@ -467,18 +467,20 @@ heights, `--rheo-panel-hat-height` and `--rheo-panel-strip-height`. No script
 measures them, which is why a hat's height must be exact. Hats are painted with
 `--rheo-panel-page-bg`, since rows scroll beneath them.
 
-**Strips.** `stack(compress: n)` turns a hat more than `n`
-panels from the current one into a strip, `--rheo-panel-strip-height` (`6px`)
-tall, its title hidden. Every strip is the same grey, read or unread: only the
-current panel stands out. Hovering shows the title from its `data-label`, which
-always hangs DOWN from the strip, whichever side of the current panel it is on,
-unless that would take it off the bottom of the window, when it hangs up instead.
-The label, a sliver's too, is drawn by the script on the stack itself
-(`.rheo-stack-tip`), outside the scroller, so a strip pinned at the scroller's
-bottom edge shows its label in full, past the stack's foot. Without the script
-the label is the strip's own `::after`, clipped by a scrolling stack. Without a current panel
-nothing is a strip. Strips too are written at build time, and follow the current
-panel in a live stack.
+**Strips.** `stack(compress: n)` turns a hat more than `n` panels from the
+current one into a strip, `--rheo-panel-strip-height` (`6px`) tall, its title
+hidden. Every strip is the same grey, read or unread: only the current panel
+stands out. Hovering shows its label, which always hangs DOWN from the strip,
+whichever side of the current panel it is on, unless that would take it off the
+bottom of the window, when it hangs up instead. The label, a sliver's too, is
+drawn by the script on the stack itself (`.rheo-stack-tip`), outside the
+scroller, so a strip pinned at the scroller's bottom edge shows its label in
+full, past the stack's foot. A strip's label is its title, styled as an open
+hat; a sliver's is its row, number and title on the row grid, as it would be
+drawn open. Each label carries `data-kind` (`"strip"` or `"row"`) for styling.
+Without the script the label is the strip's own `::after`, clipped by a
+scrolling stack. Without a current panel nothing is a strip. Strips too are
+written at build time, and follow the current panel in a live stack.
 
 **A stack that does not scroll: `scroll: "none"`.** `stack(scroll: "none")`
 makes the stack as tall as what it holds: no height cap, no

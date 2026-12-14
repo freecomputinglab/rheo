@@ -8,7 +8,8 @@ labels:
 - fix-contents-panel-release-notes
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-14T15:53:59+01:00
 ---
 ## Goal
 
