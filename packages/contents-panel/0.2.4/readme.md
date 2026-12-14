@@ -688,7 +688,7 @@ What does **not** move is the **list**. The subsection thread, the indent, the
 numbers' alignment and both progress fills follow the reader's script, not the
 side of the page — a left-hand rail on an LTR site has its rule on the right
 and its rows still running left to right. They are written as
-`inset-inline-start`, `padding-inline-start` and `text-align: end`, so they
+`inset-inline-start`, `padding-inline-start` and `text-align: start`, so they
 also mirror correctly under `:dir(rtl)` at either side.
 
 `direction: rtl` on the aside was the first design and is wrong for exactly

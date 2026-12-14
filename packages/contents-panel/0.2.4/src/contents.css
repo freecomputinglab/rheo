@@ -1509,9 +1509,9 @@
 .rheo-contents-num {
   font-family: var(--rheo-panel-title-font);
   font-variant-numeric: tabular-nums;
-  /* `end`, not `right`: the numbers are ranged against the label column, and
-     which side that is depends on the script. */
-  text-align: end;
+  /* `start`, not `left`: the numbers are ranged from the row's leading edge,
+     and which side that is depends on the script. */
+  text-align: start;
   color: var(--rheo-contents-num-fg);
 }
 
@@ -1548,7 +1548,7 @@
 
 /* THE ONE THING LOGICAL PROPERTIES CANNOT CARRY. Everything else about a row
    mirrors on its own — the thread, the indent, the numbers — because it is
-   written as `inset-inline-start`, `padding-inline-start`, `text-align: end`.
+   written as `inset-inline-start`, `padding-inline-start`, `text-align: start`.
    A gradient has no such form: `to inline-end` is specified and implemented
    nowhere, so the direction has to be a value this block can swap.
    On the STACK rather than on each row, so one match covers both fills; the
