@@ -12,7 +12,9 @@ closed: false
 ---
 # contents-panel's runtime checks pass and fail on the same tree
 
-Touches: packages/contents-panel/0.2.3/demo/rheo/stack-test.js, packages/contents-panel/0.2.3/demo/rheo/check.sh
+Touches: packages/contents-panel/0.2.4/demo/rheo/stack-test.js, packages/contents-panel/0.2.4/demo/rheo/check.sh, packages/contents-panel/0.2.4/src/contents.js
+
+Paths moved from 0.2.3 to 0.2.4 on 2026-12-14: CI tests only the newest version directory, and the 0.2.3 line numbers below are from that version. Re-find every anchor in 0.2.4 before using it.
 
 ## Problem
 
@@ -22,6 +24,7 @@ intermittently in contents-panel's headless-Chromium checks, with no code change
 - 2026-12-12: passed on PR head fdcc71a3, then failed on main 182068ae (identical tree; rheo 0.6.4 and Typst 0.15.1
   pinned) in `fit.html at 1440x400`: "fit level 0, expected 2 or deeper", "scrollHeight 305 over the budget 220.1",
   "no row is a sliver", "the frame loop kept running at rest: 63 frames in 1s" (pipeline 3n4hnh6gfwq22).
+- 2026-12-14: PR 5 (0.2.4) failed the same way; the retry passed. See "third occurrence" below.
 - 2026-12-11: PR 8ce1a697 failed in `book-2.html`: "an open list is only 0px tall", "4 closed lists are not
   visibility: hidden"; the next run passed (pipeline 3n4fafmdcz722).
 
@@ -81,10 +84,48 @@ load and how chromium runs, or (b) open a PR on an unchanged tree and see whethe
 If either shows the VM is starved, the settle-wait below is the fix; if a pull_request run passes reliably, the
 difference is the spindle's, not the harness's.
 
+## Findings, third occurrence (2026-12-14, version 0.2.4, PR 5)
+
+The flake recurred on 0.2.4, the first CI run of that version directory (PR 5, `release/contents-panel-0.2.4`, head
+68eb04d), under rheo 0.6.4 with chromium 149.0.7827.102, host `hel-1`:
+
+| run | result |
+|---|---|
+| 3n4n75qlcl622 (pull_request) | FAIL: `book-2.html` (open list 0px; 4 closed lists not `visibility: hidden`) and `fit.html at 1440x250` (settled at `fitLevel: 2`, `fitScroll: False`, `overflowY: visible`, scrollHeight 252 vs budget 70.1, no sliver at the foot) |
+| 3n4n7ydan2v22 (`tg pipeline retry … -w packages-check.yml`, same commit) | PASS, under 0.6.4 and 0.7.0 |
+
+The 0.6.4 failure stops the step, so the first run never reached 0.7.0. Locally, with chromium 159 and the CI-pinned
+rheo 0.6.4 (patchelf'd release zip), it passed 6/6 runs pinned to one core (`taskset -c 0 ./demo/rheo/check.sh`).
+So "a pull_request run passes reliably" (option (b) above) is refuted: this one was a pull_request run, and it failed.
+
+**Lead, not yet verified: a running transition whose timeline stalls keeps the frame loop alive, so `fit()` never
+runs at rest.** The frame loop in `src/contents.js` calls `fit()` only once nothing is animating — anchor
+`rg -nF '} else if (fit()) {' packages/contents-panel/0.2.4/src` (one hit, line 1017, in `tick`), gated just above
+by `rg -nF 'a.playState === "running" || a.pending' packages/contents-panel/0.2.4/src` (one hit, line 1014). Both
+failure shapes fit that reading: at 1440x250 the stack settled at the level an earlier pass left (2) and never took
+the scroll fallback, and in book-2 an open list is caught mid-transition at 0px. `stack-test.js` starts by hand only
+transitions still PENDING (`rg -nF 'a.startTime === null' packages/contents-panel/0.2.4/demo/rheo` → two hits, lines
+97 and 379); a transition that started and then stopped advancing under virtual time stays `running` and nothing
+finishes it. The runtime already handles exactly this for refit transitions: `function endRefit` (line 700) finishes
+any refit transition still `running` after one fold time, "as under headless virtual time", which is how the 12-12
+fit@1440x400 failure shape was answered. Fold transitions (`.rheo-panel-body`, list heights) have no such backstop.
+
+Two ways to act on the lead, a choice for whoever picks this up:
+- **Harness only** (keeps the Non-goal below): in `stack-test.js`, alongside the pending-start loops, also
+  `finish()` any animation still `running` once the step's settle time is over, and record how many it took, the
+  same way `stalled` is counted now.
+- **Runtime backstop**: generalise `endRefit`'s clock-based finish to fold transitions, so the frame loop goes idle
+  after one fold time whatever the timeline does. It changes `src/contents.js`, which the Non-goal below rules out;
+  it is defensible because `endRefit` already sets the precedent, but it is the operator's call.
+
+Either way, first confirm the lead: in a failing run (or locally, by stubbing a transition's timeline), log
+`scroller.getAnimations({ subtree: true })` with each animation's `playState`, `currentTime` and target at the moment
+the report is taken. A `running` animation whose `currentTime` does not move confirms it.
+
 ## Steps
 
-1. Find what decides pass vs fail before changing code: trigger packages-check alone on 182068ae a few times
-   (`tg pipeline trigger 182068aed7c5f8d510697e7672e6d0b097475551 -R fcl.ohrg.org/rheo -w packages-check.yml`) and
+1. Find what decides pass vs fail before changing code: trigger packages-check alone on a commit carrying 0.2.4 (68eb04d, or main once PR 5 has merged) a few times
+   (`tg pipeline trigger <full sha> -R fcl.ohrg.org/rheo -w packages-check.yml`) and
    note pass/fail with the host each run reports; if a failing run's debug shell is up, compare `nproc`, load and the
    chromium flags with a passing one. Only if timing turns out to be the cause, continue with step 2. If it is the
    host or event, report to the operator instead of changing the harness.
@@ -96,14 +137,16 @@ difference is the spindle's, not the harness's.
 3. If a bounded wait times out, report the unsettled state in the failure message, so a real regression still
    fails clearly.
 4. Re-run step 1's loop: 0 failures in 20, with and without load.
-5. These are test-harness files inside an already-published version directory. Before editing, confirm the
+5. As of 2026-12-14, 0.2.4 is not yet published (PR 5 is open), so editing it before that merge needs no new version.
+   If it has merged and released by the time this flies, these are test-harness files inside an already-published
+   version directory. Before editing, confirm the
    publish flow does not republish or alter a released version (read `.tangled/workflows/packages-publish.yml`
    and the packages Justfile). If demo files are inside the released tarball and that matters, stop and report
    rather than cutting a new package version.
 
 ## Non-goals
 
-- No change to the package's runtime (`src/contents.js`, CSS), only the test harness.
+- No change to the package's runtime (`src/contents.js`, CSS), only the test harness, UNLESS the operator picks the runtime backstop in "third occurrence" above. Even then, no change beyond finishing stalled fold transitions on the clock.
 - No retries of the whole check as the fix.
 - Older version directories (0.1.x–0.2.2) are not tested by CI (it tests the newest only) and stay as they are.
 
