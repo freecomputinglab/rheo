@@ -1537,6 +1537,8 @@ Para two]), "Para one Para two")
 #assert.eq(cal-w.matches("RRULE:").len(), 1)
 // A UTC `until` stays UTC under a zoned DTSTART.
 #assert(_ics1(("@type": "Event", uid: "u1", start: "2027-03-01T10:00:00", timeZone: "Europe/Lisbon", recurrenceRules: ((frequency: "weekly", until: "2027-01-01T00:00:00Z"),))).contains("RRULE:FREQ=WEEKLY;UNTIL=20270101T000000Z\r\n"))
+// An all-day rule's UTC `until` is still a DATE.
+#assert(_ics1(("@type": "Event", start: "2027-01-04", showWithoutTime: true, recurrenceRules: ((frequency: "weekly", until: "2027-01-01T00:00:00Z"),))).contains("RRULE:FREQ=WEEKLY;UNTIL=20270101\r\n"))
 // nthOfPeriod, count and a date-only UNTIL.
 #assert(_ics1(("@type": "Event", start: "2027-01-29", showWithoutTime: true, recurrenceRules: ((frequency: "monthly", byDay: ((day: "fr", nthOfPeriod: -1),), until: "2027-12-31T00:00:00"),))).contains("RRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20271231\r\n"))
 // Relations.

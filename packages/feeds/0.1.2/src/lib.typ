@@ -1548,8 +1548,10 @@
   "byHour", "byMinute", "until", "count", "firstDayOfWeek",
 )
 
-// One `RRULE` from a JSCalendar RecurrenceRule. An `until` ending in `Z` is
-// written verbatim as a UTC `UNTIL`, whatever `DTSTART`'s form. Any other
+// One `RRULE` from a JSCalendar RecurrenceRule. With a DATE `DTSTART`
+// (`date-only`) `UNTIL` is a DATE too, from the `until`'s date part, `Z` or
+// not, as RFC 5545 3.3.10 gives it `DTSTART`'s value type. Otherwise an
+// `until` ending in `Z` is written verbatim as a UTC `UNTIL`. Any other
 // `until` takes the form of `DTSTART` minus its `TZID`, which an RRULE value
 // cannot carry; a zoned `DTSTART` with such a local `until` falls outside
 // RFC 5545 3.3.10 (UNTIL must be UTC there), and Typst has no zone rules to
@@ -1577,7 +1579,9 @@
   if "byHour" in r { parts.push("BYHOUR=" + list(r.byHour)) }
   if "byMinute" in r { parts.push("BYMINUTE=" + list(r.byMinute)) }
   if "until" in r {
-    if r.until.ends-with("Z") {
+    if date-only {
+      parts.push("UNTIL=" + _ics-value(r.until.slice(0, 10), true))
+    } else if r.until.ends-with("Z") {
       parts.push("UNTIL=" + _ics-value(r.until, false))
     } else {
       let u = if date-only or r.until.contains("T") { r.until } else { r.until + "T23:59:59" }

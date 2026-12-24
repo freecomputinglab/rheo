@@ -8,7 +8,8 @@ labels:
 - feat-feeds-calendar
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-24T14:14:41+01:00
 ---
 ## Goal
 
