@@ -58,8 +58,8 @@
     title: "ICS Demo",
     base-url: "https://ics.example.org",
     sources: (source,),
-    content: none,
     format: "ics",
+    advertise: true,
   ),
 ))
 

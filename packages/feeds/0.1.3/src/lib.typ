@@ -233,10 +233,10 @@
   sources: (),
   author: "Rheo",
   subtitle: none,
-  content: "html",
+  content: auto,
   limit: none,
   format: "atom",
-  advertise: true,
+  advertise: auto,
 ) = {
   assert(
     type(title) == str and title.len() > 0,
@@ -265,14 +265,18 @@
     )
   }
   assert(
-    content == "html" or content == "xhtml" or content == none,
-    message: "@rheo/feeds: feed's `content` must be \"html\", \"xhtml\", "
-      + "or none — got " + repr(content),
-  )
-  assert(
     format == "atom" or format == "rss" or format == "json" or format == "ics",
     message: "@rheo/feeds: feed's `format` must be \"atom\", \"rss\", "
       + "\"json\" or \"ics\" — got " + repr(format),
+  )
+  let content = if content == auto {
+    if format == "json" or format == "ics" { none } else { "html" }
+  } else { content }
+  let advertise = if advertise == auto { format != "ics" } else { advertise }
+  assert(
+    content == "html" or content == "xhtml" or content == none,
+    message: "@rheo/feeds: feed's `content` must be \"html\", \"xhtml\", "
+      + "or none — got " + repr(content),
   )
   assert(
     type(advertise) == bool,

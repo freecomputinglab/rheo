@@ -199,11 +199,12 @@ is:
 | `author` | `str` | no | `"Rheo"` |
 | `subtitle` | `str` or `none` | no | `none` |
 | `format` | `"atom"`, `"rss"`, `"json"`, or `"ics"` | no | `"atom"` |
-| `content` | `"html"`, `"xhtml"`, or `none` | no | `"html"` |
+| `content` | `"html"`, `"xhtml"`, `none`, or `auto` | no | `auto`: `none` for `"json"` and `"ics"`, `"html"` otherwise |
 | `limit` | positive integer or `none`; must be `none` for `"ics"` | no | `none` (no limit) |
-| `advertise` | `bool` | no | `true` |
+| `advertise` | `bool` or `auto` | no | `auto`: `false` for `"ics"`, `true` otherwise |
 
-`advertise: false` still writes the feed at its `path` but leaves it out of
+`advertise: false` (the default for an `ics` feed, which feed readers do not
+autodiscover; link calendars from a subscribe modal instead) still writes the feed at its `path` but leaves it out of
 `.rheo/head.html`, so it is not autodiscovered. rheo's `head.html` is global to
 the build, so a site with many narrow feeds (one per kind, one per course
 section, calendar files) can keep them off every page and link each from the
@@ -307,7 +308,7 @@ entries are ordered by when they were posted, not when they happen. An entry's
 `calendar` holds a JSCalendar object (RFC 8984); the serializer lowers each one to a `VTODO` (`@type: "Task"`) or a `VEVENT`
 (`@type: "Event"`), and a `Group` to one component per entry. Entries without
 a `calendar` are skipped; Atom, RSS and JSON ignore the field. Like JSON, an
-ics feed requires `content: none`. Any other `@type`, a `priority` outside
+ics feed requires `content: none`, which is its default. Any other `@type`, a `priority` outside
 0-9, an Event with no `start`, a Task `progress` or Event `status` outside its
 JSCalendar values, a recurrence rule with no `frequency`, and a recurrence rule
 or override key with no lowering below, a Group entry with no `uid`, and a `UID` shared by two components each fail the build, naming the entry or the `UID`.
