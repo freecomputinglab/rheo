@@ -1591,8 +1591,8 @@
 // ---- _mint-plan — shared minting plan for BOTH marrow entry points --------
 //
 // Builds the list of `(path: str, data: str)` files to write for a set of
-// resolved `feed(...)` configs: each feed's Atom XML (skipping a feed whose
-// `atom(...)` came back `none` — zero entries), plus one trailing
+// resolved `feed(...)` configs: each feed's serialized output (skipping a feed
+// whose serializer came back `none` — zero entries), plus one trailing
 // `.rheo/head.html` control asset carrying an autodiscovery `<link>` per
 // MINTED feed (a zero-entry feed contributes no link either).
 //
@@ -1609,11 +1609,8 @@
 // Collisions are checked over the FULL `feeds` list, not just the feeds that
 // end up minted: two feeds configured at the same `path` are a broken config
 // regardless of which of them currently has entries, so this fails loud
-// before ever calling `atom(...)`.
+// before calling any serializer.
 //
-// REQUIRES CONTEXT whenever any feed's `sources` needs it (`spine()`,
-// `items()`) — call from inside `#context { .. }`, exactly as `atom(...)`'s
-// own no-`entries` form does.
 // Which serializer a config's `format` selects, and the autodiscovery `type=`
 // that goes with it. Two helpers rather than one dispatch table because the
 // mime type is needed without serializing (the `.rheo/head.html` link is built

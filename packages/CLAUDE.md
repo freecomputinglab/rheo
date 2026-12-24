@@ -19,7 +19,7 @@ a git-backed namespace. See that repo's `CLAUDE.md` and this repo's
 `rheo-packages-prerelease-coords` decision record (`br show
 rheo-packages-prerelease-coords-c48`) for why. Nothing in this repo imports
 across that boundary any more — `feeds`'s demo used to source a second feed
-from `@rheo/rookery`'s `ideas(tags:)`; see `feeds/0.1.1/readme.md`,
+from `@rookery/core`'s `ideas(tags:)`; see `feeds/0.1.2/readme.md`,
 "Sourcing from another package", for where that worked example lives on.
 
 ## Build
