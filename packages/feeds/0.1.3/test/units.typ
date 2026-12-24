@@ -1529,6 +1529,11 @@ Para two]), "Para one Para two")
 )
 #let cal-w = _ics1(_weekly)
 #assert(cal-w.contains("RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270531T235959Z\r\n"))
+// Vendor (`:`) keys are dropped from rules and override patches, not rejected.
+#assert(_ics1(("@type": "Event", start: "2027-03-01T10:00:00", recurrenceRules: ((frequency: "weekly", "example.com:x": 1),))).contains("RRULE:FREQ=WEEKLY\r\n"))
+#let _vendor-override = _ics1(("@type": "Event", uid: "v1", title: "Base", start: "2027-03-01T10:00:00", recurrenceRules: ((frequency: "weekly"),), recurrenceOverrides: ("2027-03-08T10:00:00": (title: "Moved", "example.com:y": true))))
+#assert(_vendor-override.contains("SUMMARY:Moved\r\n"))
+#assert(not _vendor-override.contains("example.com:y"))
 #assert(_ics1(("@type": "Event", start: "2027-03-01T10:00:00", recurrenceRules: ((frequency: "weekly", until: "2027-05-31T23:59:59"),))).contains("UNTIL=20270531T235959\r\n"))
 #assert(cal-w.contains("DTSTART;TZID=Europe/Lisbon:20270301T100000\r\n"))
 // A zoned rule with a UTC-like zone is written as UTC, a fixed offset converts.

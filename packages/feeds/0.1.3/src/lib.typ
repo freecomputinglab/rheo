@@ -1577,7 +1577,7 @@
 // other, since Typst has no zone rules. A rule key with no lowering fails the
 // build: dropping one would change which occurrences a calendar app shows.
 #let _ics-rrule(r, date-only, who, tz) = {
-  let unknown = r.keys().filter(k => k not in _ics-rule-keys)
+  let unknown = r.keys().filter(k => k not in _ics-rule-keys and not k.contains(":"))
   assert(
     unknown.len() == 0,
     message: "@rheo/feeds: entry '" + who + "' has a recurrence rule with "
@@ -1722,7 +1722,7 @@
       if patch.at("excluded", default: false) == true {
         lines.push(_ics-date("EXDATE", key, ref-date, tz: tz))
       } else {
-        let unknown = patch.keys().filter(k => k not in _ics-patch-keys)
+        let unknown = patch.keys().filter(k => k not in _ics-patch-keys and not k.contains(":"))
         assert(
           unknown.len() == 0,
           message: "@rheo/feeds: entry '" + who + "' overrides occurrence "
@@ -1741,7 +1741,7 @@
     let _ = o.remove("recurrenceRules", default: none)
     let _ = o.remove("recurrenceOverrides", default: none)
     if "start" in c { o.insert("start", key) }
-    for (k, v) in patch { if k != "excluded" { o.insert(k, v) } }
+    for (k, v) in patch { if k != "excluded" and not k.contains(":") { o.insert(k, v) } }
     lines += _ics-component(o, e, who, uid, group: group, rid: key)
   }
   lines

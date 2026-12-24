@@ -331,7 +331,7 @@ the build, naming the entry.
 | `locations` | `LOCATION`, names joined with `, ` |
 | `participants` | `ATTENDEE;CN=<name>`, `mailto:<email>` when there is an email, else `urn:x-feeds:<id>` |
 | `created` / `updated` | `CREATED` / `LAST-MODIFIED` (UTC) |
-| keys containing `:` | dropped |
+| keys containing `:` | dropped, including inside recurrence rules and override patches |
 
 The envelope is `VCALENDAR` with `PRODID:-//rheo//feeds//EN` and
 `X-WR-CALNAME` set to the feed title; the entry's URL is `URL`. Every
