@@ -302,6 +302,12 @@
       + repr(content) + ". A calendar carries no page content; entries "
       + "carry their `calendar` object and `summary` only.",
   )
+  assert(
+    format != "ics" or limit == none,
+    message: "@rheo/feeds: `format: \"ics\"` takes no `limit` — got "
+      + repr(limit) + ". Entries are ordered by when they were posted, not "
+      + "when they happen, so a cut would keep the wrong events.",
+  )
 
   // The four fields below are validated HERE, in the returned dict, rather than
   // as separate asserts above: each is checked exactly where it is stored, and

@@ -200,7 +200,7 @@ is:
 | `subtitle` | `str` or `none` | no | `none` |
 | `format` | `"atom"`, `"rss"`, `"json"`, or `"ics"` | no | `"atom"` |
 | `content` | `"html"`, `"xhtml"`, or `none` | no | `"html"` |
-| `limit` | positive integer or `none` | no | `none` (no limit) |
+| `limit` | positive integer or `none`; must be `none` for `"ics"` | no | `none` (no limit) |
 | `advertise` | `bool` | no | `true` |
 
 `advertise: false` still writes the feed at its `path` but leaves it out of
@@ -300,8 +300,11 @@ differences are mappings rather than omissions:
 ## Calendars
 
 `format: "ics"` writes an iCalendar file (RFC 5545) a calendar application can
-subscribe to. An entry's `calendar` holds a JSCalendar object (RFC 8984); the
-serializer lowers each one to a `VTODO` (`@type: "Task"`) or a `VEVENT`
+subscribe to. An entry needs `updated` (or `published`, which stands in for it),
+since that becomes each component's `DTSTAMP`; an entry with neither is skipped
+even when its `calendar` has a `start`. An ics feed takes no `limit`, because
+entries are ordered by when they were posted, not when they happen. An entry's
+`calendar` holds a JSCalendar object (RFC 8984); the serializer lowers each one to a `VTODO` (`@type: "Task"`) or a `VEVENT`
 (`@type: "Event"`), and a `Group` to one component per entry. Entries without
 a `calendar` are skipped; Atom, RSS and JSON ignore the field. Like JSON, an
 ics feed requires `content: none`. Any other `@type`, a `priority` outside

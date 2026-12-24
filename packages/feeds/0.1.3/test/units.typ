@@ -19,7 +19,9 @@
 //     `author` that is not a non-empty string; a `subtitle` that is neither a
 //     string nor none; a `limit` that is not a positive integer or none
 //     (`limit: 0` used to empty the feed silently, `limit: -1` to drop its
-//     oldest entry); a `format` other than "atom"/"rss"/"json"/"ics"; a
+//     oldest entry); a `limit` on a `format: "ics"` feed (entries are ordered
+//     by posting time, so a cut would keep the wrong events); a `format`
+//     other than "atom"/"rss"/"json"/"ics"; a
 //     `content: "xhtml"` paired with a non-atom `format` (xhtml is Atom's own
 //     content model); a `format: "json"` without `content: none` (JSON Feed
 //     content needs a JSON-safe `<rheo-content>` encoding rheo lacks, so a
