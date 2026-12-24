@@ -312,14 +312,14 @@ the build, naming the entry.
 | --- | --- |
 | `uid` | `UID` (default: the entry's `id`) |
 | `title` | `SUMMARY` (default: the entry's title) |
-| `description` | `DESCRIPTION` (default: the entry's `summary`) |
+| `description` | `DESCRIPTION` (default: the entry's `summary`, not for Group entries) |
 | `start` | `DTSTART` |
 | `due` (Task) | `DUE` |
 | `duration` (Event) | `DURATION`, verbatim; `PT0S` is omitted |
 | `showWithoutTime: true`, or a value with no time | dates written `;VALUE=DATE:YYYYMMDD` |
 | otherwise | floating `YYYYMMDDTHHMMSS`; a `Z` value stays UTC |
-| `timeZone` | `;TZID=<zone>` on `DTSTART`, `DUE`, `RECURRENCE-ID` and `EXDATE` |
-| `recurrenceRules[]` | one `RRULE` each: `FREQ`, `INTERVAL`, `BYDAY` (`nthOfPeriod` as a prefix, e.g. `-1FR`), `BYMONTHDAY`, `BYMONTH`, `BYHOUR`, `BYMINUTE`, `UNTIL` (in `DTSTART`'s form, without `TZID`), `COUNT`, `WKST` |
+| `timeZone` | `;TZID=<zone>` on `DTSTART`, `DUE`, `RECURRENCE-ID` and `EXDATE`; a Group's own `timeZone` is not inherited, so each entry names its own |
+| `recurrenceRules[]` | one `RRULE` each: `FREQ`, `INTERVAL`, `BYDAY` (`nthOfPeriod` as a prefix, e.g. `-1FR`), `BYMONTHDAY`, `BYMONTH`, `BYHOUR`, `BYMINUTE`, `UNTIL` (UTC when `until` ends in `Z`, otherwise in `DTSTART`'s form, without `TZID`), `COUNT`, `WKST` |
 | `recurrenceOverrides` key -> `{excluded: true}` | `EXDATE` in `DTSTART`'s form |
 | `recurrenceOverrides` key -> other patch | a second component with the same `UID` and `RECURRENCE-ID`, carrying the patched `start`, `duration`, `title`, `locations` |
 | `relatedTo` | `RELATED-TO;RELTYPE=PARENT` for `parent`, `CHILD` for `child`, `SIBLING` for any other relation; plain `RELATED-TO` when none is set |

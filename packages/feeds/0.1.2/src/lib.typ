@@ -1548,8 +1548,12 @@
   "byHour", "byMinute", "until", "count", "firstDayOfWeek",
 )
 
-// One `RRULE` from a JSCalendar RecurrenceRule. `UNTIL` takes the form of
-// `DTSTART` minus its `TZID`, which an RRULE value cannot carry. A rule key
+// One `RRULE` from a JSCalendar RecurrenceRule. An `until` ending in `Z` is
+// written verbatim as a UTC `UNTIL`, whatever `DTSTART`'s form. Any other
+// `until` takes the form of `DTSTART` minus its `TZID`, which an RRULE value
+// cannot carry; a zoned `DTSTART` with such a local `until` falls outside
+// RFC 5545 3.3.10 (UNTIL must be UTC there), and Typst has no zone rules to
+// convert it. A rule key
 // with no lowering fails the build: dropping one would change which
 // occurrences a calendar app shows.
 #let _ics-rrule(r, date-only, who) = {
@@ -1573,8 +1577,12 @@
   if "byHour" in r { parts.push("BYHOUR=" + list(r.byHour)) }
   if "byMinute" in r { parts.push("BYMINUTE=" + list(r.byMinute)) }
   if "until" in r {
-    let u = if date-only or r.until.contains("T") { r.until } else { r.until + "T23:59:59" }
-    parts.push("UNTIL=" + _ics-value(u, date-only))
+    if r.until.ends-with("Z") {
+      parts.push("UNTIL=" + _ics-value(r.until, false))
+    } else {
+      let u = if date-only or r.until.contains("T") { r.until } else { r.until + "T23:59:59" }
+      parts.push("UNTIL=" + _ics-value(u, date-only))
+    }
   }
   if "count" in r { parts.push("COUNT=" + str(r.count)) }
   if "firstDayOfWeek" in r { parts.push("WKST=" + upper(r.firstDayOfWeek)) }
