@@ -551,7 +551,7 @@ puts anything on a page — a button, and the `<dialog>` it opens, offering a
 reader the feed you just built.
 
 ```typst
-#import "@rheo/feeds:0.1.2": feeds-modal, mail-icon
+#import "@rheo/feeds:0.1.2": feeds-modal, mail-icon, calendar-icon
 
 #feeds-modal(
   feed-desc: [Pull each new post into an #link("https://aboutfeeds.com")[RSS/Atom reader].],
@@ -561,6 +561,12 @@ reader the feed you just built.
       label: "Newsletter",
       href: "mailto:news@example.org?subject=subscribe",
       desc: [To subscribe, email #strong[news\@example.org] with #strong[subscribe] in the subject line.],
+    ),
+    (
+      icon: calendar-icon(),
+      label: "Calendar",
+      href: "webcal://example.org/todos.ics",
+      desc: [Subscribe in your calendar app.],
     ),
   ),
 )
@@ -584,7 +590,7 @@ in array order. Each is a dictionary:
 | --- | --- | --- | --- |
 | `label` | `str`, non-empty | yes | the option's own name |
 | `href` | `str`, non-empty | yes | `mailto:`, a URL, anything |
-| `icon` | `content` | no | `mail-icon()`, `atom-icon()`, or your own |
+| `icon` | `content` | no | `mail-icon()`, `calendar-icon()`, `atom-icon()`, or your own |
 | `desc` | `content` | no | arbitrary markup — bolded addresses, links |
 
 `icon` and `desc` are CONTENT rather than strings, which is the point: a mail
@@ -594,9 +600,12 @@ index it sits at rather than rendering an empty row.
 
 The remaining arguments: `button-label` and `button-title` (both `"Subscribe"`),
 `icon-size` (`18`), `id` (`"subscribe-dialog"`), and the two escape hatches
-`styles` and `script`, described next. `atom-icon(size:)` and `mail-icon(size:)`
+`styles` and `script`, described next. `atom-icon(size:)`, `mail-icon(size:)` and `calendar-icon(size:)`
 are exported alongside `feeds-modal` so an `options:` entry has something to put
 in its `icon`.
+
+The `webcal://` href is the same URL as the `format: "ics"` feed's path with its
+scheme replaced.
 
 ### Why this package still ships no bundle
 

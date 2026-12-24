@@ -44,7 +44,7 @@
 // imports it from the package entrypoint like everything else. It emits
 // NOTHING unless called — see the banner in `modal.typ` for why that matters,
 // and for why this package still ships no `[tool.rheo.html]` bundle.
-#import "modal.typ": atom-icon, feeds-modal, mail-icon
+#import "modal.typ": atom-icon, calendar-icon, feeds-modal, mail-icon
 
 // ---- entry — one syndicated page -------------------------------------------
 //

@@ -57,7 +57,7 @@
 // `#asset(...)` directly and so is only exercisable under a real rheo build
 // (this fixture compiles to `--format pdf`, where `asset` bails if shown).
 
-#import "/src/lib.typ": _rheo-ctx, _clean-page, _too-old-ctx, _mint-plan, _plain-text, _rfc822, atom, feed, item, items, ics, json-feed, resolve-entries, rss, spine
+#import "/src/lib.typ": _rheo-ctx, _clean-page, _too-old-ctx, _mint-plan, _plain-text, _rfc822, atom, calendar-icon, feed, item, items, ics, json-feed, resolve-entries, rss, spine
 
 // ---- _clean-page — no double slash whichever way a source spells `page` ---
 #assert.eq(_clean-page("two.html"), "two.html")
@@ -1573,3 +1573,5 @@ Para two]), "Para one Para two")
 #assert(not head-adv.contains("no.xml"))
 #let plan-none = _mint-plan((_adv("no.xml", advertise: false),))
 #assert.eq(plan-none.map(m => m.path), ("no.xml",))
+
+#assert.eq(type(calendar-icon()), content)

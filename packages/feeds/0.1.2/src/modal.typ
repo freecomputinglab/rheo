@@ -20,8 +20,9 @@
 
 // ---- icons -----------------------------------------------------------------
 //
-// Both are exported: a project supplying its own `options:` entry needs an icon
-// to put in it, and `mail-icon` is the one nearly every such entry wants.
+// All are exported: a project supplying its own `options:` entry needs an icon
+// to put in it, and `mail-icon` and `calendar-icon` are the ones such entries
+// usually want.
 
 #let atom-icon(size: 18) = html.elem(
   "svg",
@@ -49,6 +50,21 @@
 )[
   #html.elem("rect", attrs: (x: "2", y: "4", width: "20", height: "16", rx: "2"))
   #html.elem("path", attrs: (d: "m2 6 10 7 10-7"))
+]
+
+#let calendar-icon(size: 18) = html.elem(
+  "svg",
+  attrs: (
+    width: str(size),
+    height: str(size),
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    stroke-width: "2",
+  ),
+)[
+  #html.elem("rect", attrs: (x: "3", y: "4", width: "18", height: "18", rx: "2"))
+  #html.elem("path", attrs: (d: "M8 2v4M16 2v4M3 10h18"))
 ]
 
 // ---- default stylesheet ----------------------------------------------------
