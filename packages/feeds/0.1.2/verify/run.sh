@@ -11,6 +11,8 @@
 # build. Run through `just verify`.
 set -euo pipefail
 cd "$(dirname "$0")"
+log_dir="$(mktemp -d)"
+trap 'rm -rf "$log_dir"' EXIT
 fail=0
 note() { echo "FAIL: $*"; fail=1; }
 
@@ -35,9 +37,9 @@ fi
 # COMPLETE no-op — no feed XML anywhere in the output, no autodiscovery
 # <link> in the one page's <head>.
 echo "== row 7: no-configure (must build, mint nothing) =="
-if ! rheo compile no-configure >/tmp/feeds-verify-no-configure.log 2>&1; then
+if ! rheo compile no-configure >"$log_dir/no-configure.log" 2>&1; then
   note "no-configure: build FAILED, expected it to succeed with no-op output"
-  cat /tmp/feeds-verify-no-configure.log
+  cat "$log_dir/no-configure.log"
 else
   H=no-configure/build/html
   if find "$H" -name '*.xml' | grep -q .; then
@@ -47,15 +49,14 @@ else
     note "no-configure: index.html's <head> carries an atom autodiscovery link despite no configure(...) call"
   fi
 fi
-rm -f /tmp/feeds-verify-no-configure.log
 
 # ---- Rows 2, 11, 12: default feed author, `<published>` distinct from (and
 # omitted independently of) `<updated>`, and per-entry overrides composed
 # over the built-in `spine()` source with no `#set document` involved.
 echo "== rows 2, 11, 12: override (must build, exact XML) =="
-if ! rheo compile override >/tmp/feeds-verify-override.log 2>&1; then
+if ! rheo compile override >"$log_dir/override.log" 2>&1; then
   note "override: build FAILED"
-  cat /tmp/feeds-verify-override.log
+  cat "$log_dir/override.log"
 else
   F=override/build/html/feed.xml
   if [ ! -s "$F" ]; then
@@ -112,14 +113,13 @@ PY
     note "override: XML assertions failed (see above)"
   fi
 fi
-rm -f /tmp/feeds-verify-override.log
 
 # ---- iCalendar: a `format: "ics"` feed writes a calendar file and advertises
 # it with a `text/calendar` autodiscovery link.
 echo "== ics (must build, two VTODO, three VEVENT, two RRULE) =="
-if ! rheo compile ics >/tmp/feeds-verify-ics.log 2>&1; then
+if ! rheo compile ics >"$log_dir/ics.log" 2>&1; then
   note "ics: build FAILED"
-  cat /tmp/feeds-verify-ics.log
+  cat "$log_dir/ics.log"
 else
   C=ics/build/html/calendar.ics
   if [ ! -s "$C" ]; then
@@ -135,7 +135,6 @@ else
   grep -q 'type="text/calendar"' ics/build/html/index.html 2>/dev/null \
     || note "ics: index.html carries no text/calendar autodiscovery link"
 fi
-rm -f /tmp/feeds-verify-ics.log
 
 for d in no-title no-configure override ics; do
   rm -rf "$d/build"

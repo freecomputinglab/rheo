@@ -756,8 +756,12 @@ Pure Typst, no build step: `typst.toml`'s entrypoint points straight at
 `src/lib.typ`, so editing `src/` takes effect immediately — no `dist/`, no
 copy step to forget to re-run.
 
+The demo and `verify/` need no cache link: their `rheo.toml` files point
+`[packages.rheo] path` at this checkout. A separate project that wants to use
+this checkout links the namespace once per machine:
+
 ```sh
-ln -sfn "$PWD" ~/.cache/typst/packages/rheo   # one time, per machine — symlinks the whole namespace
+ln -sfn "$PWD" ~/.cache/typst/packages/rheo   # symlinks the whole namespace
 ```
 
 Symlink the whole `rheo` namespace from the repo root, not this package on its

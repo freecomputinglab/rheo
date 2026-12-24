@@ -1824,7 +1824,7 @@
   let minted = () // (path: str, data: str)
   // The CONFIGS that actually minted, not a projection of three of their
   // fields: everything the head fragment needs is already on the config, and
-  // `_feed-url` is the same join `atom(...)` used for the feed's own `<id>`.
+  // `_feed-url` is the same join every serializer uses for the feed's own URL.
   let linked = ()
   for cfg in feeds {
     let data = _serialize(cfg)

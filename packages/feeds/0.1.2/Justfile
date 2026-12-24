@@ -16,38 +16,31 @@ test:
     typst compile --features html --root . --format pdf test/units.typ /dev/null
     @echo "units OK"
 
-# NOT WIRED INTO CI, and the reason is the rheo VERSION, not rheo's absence:
-# CI can install a rheo release, but this package needs rheo >= 0.6.0, which is
-# unreleased. Until it ships there is no release for CI to install, so this
-# stays a local check run against a built binary.
+# CI runs `demo` and `check` against rheo 0.6.4 (the floor) and 0.7.0 (newest),
+# in the `packages-check` workflow. Below the floor the package's own guard
+# stops the build with a legible message instead of quietly writing no feed; see
+# `_assert-rheo-floor` in src/lib.typ and the readme's "## Requirements".
 #
 # It proves the headline capability — a project minting an Atom feed from its
-# own marrow. The demo's second feed, sourced from another package's accessor,
-# was dropped when the rookery family moved to its own repository; the readme's
-# "Sourcing from another package" section carries that example now. On a rheo
-# below the floor the
-# package's own guard now stops the build with a legible message instead of
-# quietly writing no feed; see `_assert-rheo-floor` in src/lib.typ and the
-# readme's "## Requirements".
+# own marrow. A second feed, sourced from another package's accessor, is the
+# readme's "Sourcing from another package" recipe.
 demo:
     rheo compile demo
 
-# Asserts on the OUTPUT, not merely that the build succeeded — every assertion
-# in `demo/check.sh` exists only under the unreleased rheo >= 0.6.0 this demo
-# needs and none of it is covered by `just test`. MEASURED on rheo 0.5.2 before
-# the package guard existed: the build EXITED 0 and this script then failed on
-# a missing `feed.xml`, a surviving `.rheo/`, and every page's autodiscovery
-# link — which is why the guard fails the compile instead.
+# Asserts on the OUTPUT, not merely that the build succeeded: `demo/check.sh`
+# checks the feed file, the absence of `.rheo/`, and every page's autodiscovery
+# link, none of which `just test` covers. Without the package guard, a rheo
+# below 0.6.0 exits 0 with no feed file and no autodiscovery links, so the
+# guard fails the compile instead.
 check: demo
     ./demo/check.sh
 
-# Pins the retired Rust Atom generator's parity matrix (bead
-# rheo-packages-parity-qrd) that `demo`/`check` above cannot exercise
-# without changing what that demo demonstrates — a required `title`
-# failing the build, a project that imports the package but never
-# `configure`s it, and per-entry overrides composed over `spine()`. Same
-# unreleased-rheo requirement as `demo`/`check` — see verify/*/rheo.toml and
-# this package's readme.md. Builds its own fixtures (`verify/run.sh` does,
-# unlike `check` above), since a couple of them are SUPPOSED to fail.
+# Pins the parity matrix that `demo`/`check` above cannot exercise without
+# changing what that demo demonstrates — a required `title` failing the build,
+# a project that imports the package but never `configure`s it, and per-entry
+# overrides composed over `spine()`. CI runs it against rheo 0.6.4 and 0.7.0
+# alongside `check`. Each fixture's rheo.toml pins `[packages.rheo] path` to
+# this checkout, so no rheo cache link is needed. `verify/run.sh` builds the
+# fixtures itself, since some of them are SUPPOSED to fail.
 verify:
     ./verify/run.sh
