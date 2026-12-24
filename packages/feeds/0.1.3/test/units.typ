@@ -43,6 +43,9 @@
 //   - `ics` panics when a recurrence rule in a zoned object (a `timeZone`
 //     that is neither UTC-like nor `Etc/GMT±N`) has a local `until`: RFC 5545
 //     wants UTC there and Typst has no zone rules to convert it.
+//   - `ics` panics on an Event with no `start`, a Task `progress` outside
+//     the five JSCalendar values, an Event `status` outside confirmed,
+//     tentative, cancelled, and a recurrence rule with no `frequency`.
 //   - `resolve-entries` panics when a source's return value is not an array.
 //   - `items()` panics (at query time) on a `<feeds:item>` (or custom
 //     `label-name`) beacon whose value is not a dictionary. Its beacon
@@ -1501,7 +1504,7 @@ Para two]), "Para one Para two")
   assert(bytes(line).len() <= 75)
 }
 // Folding never splits a multi-byte character.
-#assert.eq(ics(cfg-ics, entries: ((title: "t", url: "https://example.com/m", updated: datetime(year: 2026, month: 1, day: 1), calendar: ("@type": "Event", title: "é" * 50)),)).split("\r\n").filter(l => l.starts-with("SUMMARY") or l.starts-with(" ")).map(l => bytes(l).len()), (74, 35))
+#assert.eq(ics(cfg-ics, entries: ((title: "t", url: "https://example.com/m", updated: datetime(year: 2026, month: 1, day: 1), calendar: ("@type": "Event", start: "2027-01-01T00:00:00Z", title: "é" * 50)),)).split("\r\n").filter(l => l.starts-with("SUMMARY") or l.starts-with(" ")).map(l => bytes(l).len()), (74, 35))
 // Nothing with a calendar: nothing to write.
 #assert.eq(ics(cfg-ics, entries: (_ics-entries.at(2),)), none)
 

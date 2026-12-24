@@ -305,8 +305,9 @@ serializer lowers each one to a `VTODO` (`@type: "Task"`) or a `VEVENT`
 (`@type: "Event"`), and a `Group` to one component per entry. Entries without
 a `calendar` are skipped; Atom, RSS and JSON ignore the field. Like JSON, an
 ics feed requires `content: none`. Any other `@type`, a `priority` outside
-0-9, and a recurrence rule or override key with no lowering below each fail
-the build, naming the entry.
+0-9, an Event with no `start`, a Task `progress` or Event `status` outside its
+JSCalendar values, a recurrence rule with no `frequency`, and a recurrence rule
+or override key with no lowering below each fail the build, naming the entry.
 
 | JSCalendar | iCalendar |
 | --- | --- |

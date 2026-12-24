@@ -1584,6 +1584,10 @@
       + "keys the ics format cannot lower: " + unknown.join(", ") + ".",
   )
   let list(xs) = xs.map(_ics-int).join(",")
+  assert(
+    "frequency" in r,
+    message: "@rheo/feeds: entry '" + who + "' has a recurrence rule with no `frequency`.",
+  )
   let parts = ("FREQ=" + upper(r.frequency),)
   if "interval" in r { parts.push("INTERVAL=" + str(r.interval)) }
   if "byDay" in r {
@@ -1670,6 +1674,11 @@
       + "\"Event\" and a \"Group\" of them.",
   )
   let task = kind == "Task"
+  assert(
+    task or "start" in c,
+    message: "@rheo/feeds: entry '" + who + "' is a JSCalendar Event with no "
+      + "`start`; iCalendar needs DTSTART, so an Event needs `start`.",
+  )
   let tz = c.at("timeZone", default: none)
   let flag = c.at("showWithoutTime", default: false) == true
   let ref = c.at("start", default: c.at("due", default: none))
@@ -1695,9 +1704,18 @@
   )
   if prio != 0 { lines.push("PRIORITY:" + str(prio)) }
   if task and "progress" in c {
-    let st = _ics-progress.at(c.progress, default: none)
-    if st != none { lines.push("STATUS:" + st) }
+    assert(
+      c.progress in _ics-progress,
+      message: "@rheo/feeds: entry '" + who + "' has `progress` " + repr(c.progress)
+        + "; a Task progress is one of " + _ics-progress.keys().join(", ") + ".",
+    )
+    lines.push("STATUS:" + _ics-progress.at(c.progress))
   } else if not task and "status" in c {
+    assert(
+      c.status in ("confirmed", "tentative", "cancelled"),
+      message: "@rheo/feeds: entry '" + who + "' has `status` " + repr(c.status)
+        + "; an Event status is one of confirmed, tentative, cancelled.",
+    )
     lines.push("STATUS:" + upper(c.status))
   }
   let cats = if "keywords" in c { c.keywords.keys() } else { e.categories }
