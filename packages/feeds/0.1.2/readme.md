@@ -201,6 +201,15 @@ is:
 | `format` | `"atom"`, `"rss"`, `"json"`, or `"ics"` | no | `"atom"` |
 | `content` | `"html"`, `"xhtml"`, or `none` | no | `"html"` |
 | `limit` | positive integer or `none` | no | `none` (no limit) |
+| `advertise` | `bool` | no | `true` |
+
+`advertise: false` still writes the feed at its `path` but leaves it out of
+`.rheo/head.html`, so it is not autodiscovered. rheo's `head.html` is global to
+the build, so a site with many narrow feeds (one per kind, one per course
+section, calendar files) can keep them off every page and link each from the
+page where it belongs, with an ordinary
+`<link rel="alternate">` or a plain hyperlink to `base-url + "/" + path`. When
+no feed advertises, no `.rheo/head.html` is written.
 
 \* `base-url` does double duty: besides prefixing an entry's `page` into an
 absolute URL, it is emitted as the feed's own

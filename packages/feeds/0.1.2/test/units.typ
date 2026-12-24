@@ -1561,3 +1561,15 @@ Para two]), "Para one Para two")
 #assert(cal-g.contains("UID:course-1/1\r\n"))
 // An entry naming its own parent keeps it.
 #assert(not _ics1(("@type": "Group", uid: "g", entries: (("@type": "Task", relatedTo: (p: (relation: (parent: true)))),))).contains("PARENT:g"))
+
+// ---- advertise — autodiscovery is per feed ---------------------------------
+#let _adv(path, ..a) = feed(path: path, title: "T " + path, base-url: "https://example.com", sources: (_stub-atom-struct,), ..a)
+#assert.eq(_adv("d.xml").advertise, true)
+#assert.eq(_adv("d.xml", advertise: false).advertise, false)
+#let plan-adv = _mint-plan((_adv("yes.xml"), _adv("no.xml", advertise: false)))
+#assert.eq(plan-adv.map(m => m.path), ("yes.xml", "no.xml", ".rheo/head.html"))
+#let head-adv = plan-adv.at(2).data
+#assert(head-adv.contains("https://example.com/yes.xml"))
+#assert(not head-adv.contains("no.xml"))
+#let plan-none = _mint-plan((_adv("no.xml", advertise: false),))
+#assert.eq(plan-none.map(m => m.path), ("no.xml",))

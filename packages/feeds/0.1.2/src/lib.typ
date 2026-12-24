@@ -236,6 +236,7 @@
   content: "html",
   limit: none,
   format: "atom",
+  advertise: true,
 ) = {
   assert(
     type(title) == str and title.len() > 0,
@@ -272,6 +273,11 @@
     format == "atom" or format == "rss" or format == "json" or format == "ics",
     message: "@rheo/feeds: feed's `format` must be \"atom\", \"rss\", "
       + "\"json\" or \"ics\" — got " + repr(format),
+  )
+  assert(
+    type(advertise) == bool,
+    message: "@rheo/feeds: feed's `advertise` must be a bool — got "
+      + repr(type(advertise)),
   )
   // Two cross-field rules, both asserts rather than silent coercions: a
   // setting this package quietly ignored would be exactly the failure mode
@@ -323,6 +329,7 @@
     content: content,
     limit: _expect-positive-int-or-none(limit, "limit"),
     format: format,
+    advertise: advertise,
   )
 }
 
@@ -1811,7 +1818,7 @@
     let data = _serialize(cfg)
     if data == none { continue }
     minted += ((path: cfg.path, data: data),)
-    linked += (cfg,)
+    if cfg.advertise { linked += (cfg,) }
   }
 
   if linked.len() > 0 {
