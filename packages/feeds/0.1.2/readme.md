@@ -293,10 +293,11 @@ differences are mappings rather than omissions:
 `format: "ics"` writes an iCalendar file (RFC 5545) a calendar application can
 subscribe to. An entry's `calendar` holds a JSCalendar object (RFC 8984); the
 serializer lowers each one to a `VTODO` (`@type: "Task"`) or a `VEVENT`
-(`@type: "Event"`). Entries without a `calendar` are skipped; Atom, RSS and
-JSON ignore the field. Like JSON, an ics feed requires `content: none`. Any
-other `@type` fails the build, naming the entry. Recurrence, `Group` and time
-zones are not lowered.
+(`@type: "Event"`), and a `Group` to one component per entry. Entries without
+a `calendar` are skipped; Atom, RSS and JSON ignore the field. Like JSON, an
+ics feed requires `content: none`. Any other `@type`, a `priority` outside
+0-9, and a recurrence rule or override key with no lowering below each fail
+the build, naming the entry.
 
 | JSCalendar | iCalendar |
 | --- | --- |
@@ -306,8 +307,14 @@ zones are not lowered.
 | `start` | `DTSTART` |
 | `due` (Task) | `DUE` |
 | `duration` (Event) | `DURATION`, verbatim; `PT0S` is omitted |
-| `showWithoutTime: true` | dates written `;VALUE=DATE:YYYYMMDD` |
+| `showWithoutTime: true`, or a value with no time | dates written `;VALUE=DATE:YYYYMMDD` |
 | otherwise | floating `YYYYMMDDTHHMMSS`; a `Z` value stays UTC |
+| `timeZone` | `;TZID=<zone>` on `DTSTART`, `DUE`, `RECURRENCE-ID` and `EXDATE` |
+| `recurrenceRules[]` | one `RRULE` each: `FREQ`, `INTERVAL`, `BYDAY` (`nthOfPeriod` as a prefix, e.g. `-1FR`), `BYMONTHDAY`, `BYMONTH`, `BYHOUR`, `BYMINUTE`, `UNTIL` (in `DTSTART`'s form, without `TZID`), `COUNT`, `WKST` |
+| `recurrenceOverrides` key -> `{excluded: true}` | `EXDATE` in `DTSTART`'s form |
+| `recurrenceOverrides` key -> other patch | a second component with the same `UID` and `RECURRENCE-ID`, carrying the patched `start`, `duration`, `title`, `locations` |
+| `relatedTo` | `RELATED-TO;RELTYPE=PARENT` for `parent`, `CHILD` for `child`, `SIBLING` for any other relation; plain `RELATED-TO` when none is set |
+| `@type: "Group"` | each of `entries` lowered on its own, with the Group's `title` added to its `CATEGORIES` and the Group's `uid` as `RELATED-TO;RELTYPE=PARENT` unless it names a parent; an entry without a `uid` gets `<group uid>/<index>` |
 | `priority` | `PRIORITY`, omitted when 0 |
 | `progress` (Task) | `STATUS`: `NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, `CANCELLED`; `failed` is `CANCELLED` |
 | `status` (Event) | `STATUS`, upper case |
@@ -323,6 +330,10 @@ component needs a `DTSTAMP` and Typst has no clock, so it is the entry's
 `updated`, which RFC 5545 section 3.8.7.2 permits for a calendar without
 `METHOD`. Lines end in CRLF, TEXT values are escaped, and lines are folded at
 75 octets.
+
+No `VTIMEZONE` is written: RFC 5545 asks for one per `TZID`, but Google
+Calendar, Apple Calendar and Thunderbird all resolve an IANA zone name without
+one. Recurrence is not expanded; calendar applications do that.
 
 A subscription URL is usually offered as `webcal://` rather than `https://`;
 the file itself is served as `text/calendar`.

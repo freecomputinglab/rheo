@@ -1456,10 +1456,10 @@
   _feeds.update(old => old + _expect-feeds(feeds, "configure"))
 }
 
-// iCalendar (RFC 5545) serializer. Each entry's `calendar` (a JSCalendar Task or
-// Event, RFC 8984) is lowered to a VTODO or VEVENT; entries without one are
-// skipped. JSCalendar dates arrive as strings: `YYYY-MM-DDTHH:MM:SS`, with a
-// trailing `Z` for UTC.
+// iCalendar (RFC 5545) serializer. Each entry's `calendar` (a JSCalendar Task,
+// Event or Group, RFC 8984) is lowered to VTODO and VEVENT components; entries
+// without one are skipped. JSCalendar dates arrive as strings: `YYYY-MM-DD` or
+// `YYYY-MM-DDTHH:MM:SS`, with a trailing `Z` for UTC.
 
 // TEXT escaping: backslash first, then `;`, `,` and line breaks.
 #let _ics-text(s) = (s
@@ -1492,14 +1492,29 @@
   out.join("\r\n")
 }
 
-// One date property. A date-only value is `;VALUE=DATE:YYYYMMDD`; otherwise
-// floating `YYYYMMDDTHHMMSS`, keeping a `Z` when the value has one.
-#let _ics-date(prop, value, date-only) = {
+// Whether a value is written as a DATE: `showWithoutTime`, or no time part.
+#let _ics-is-date(value, date-only) = date-only or not value.contains("T")
+
+// A date value without its property: `YYYYMMDD` or `YYYYMMDDTHHMMSS[Z]`.
+#let _ics-value(value, date-only) = {
   let v = value.replace(regex("\\.\\d+"), "")
-  if date-only {
-    prop + ";VALUE=DATE:" + v.slice(0, 10).replace("-", "")
+  if _ics-is-date(v, date-only) {
+    v.slice(0, 10).replace("-", "")
   } else {
-    prop + ":" + v.replace("-", "").replace(":", "")
+    v.replace("-", "").replace(":", "")
+  }
+}
+
+// One date property. A date is `;VALUE=DATE:YYYYMMDD`; a date-time is floating
+// `YYYYMMDDTHHMMSS`, keeps a `Z` when the value has one, and otherwise carries
+// `;TZID=<tz>` when the object names a `timeZone`.
+#let _ics-date(prop, value, date-only, tz: none) = {
+  if _ics-is-date(value, date-only) {
+    prop + ";VALUE=DATE:" + _ics-value(value, true)
+  } else if tz != none and not value.ends-with("Z") {
+    prop + ";TZID=" + tz + ":" + _ics-value(value, false)
+  } else {
+    prop + ":" + _ics-value(value, false)
   }
 }
 
@@ -1517,29 +1532,110 @@
   "failed": "CANCELLED",
 )
 
-#let _ics-component(e) = {
-  let c = e.calendar
+// An integer as RFC 5545 writes it: Typst's `str` gives a negative number a
+// Unicode minus sign, which no calendar parser reads.
+#let _ics-int(n) = if type(n) == int and n < 0 { "-" + str(-n) } else { str(n) }
+
+#let _ics-rule-keys = (
+  "@type", "frequency", "interval", "byDay", "byMonthDay", "byMonth",
+  "byHour", "byMinute", "until", "count", "firstDayOfWeek",
+)
+
+// One `RRULE` from a JSCalendar RecurrenceRule. `UNTIL` takes the form of
+// `DTSTART` minus its `TZID`, which an RRULE value cannot carry. A rule key
+// with no lowering fails the build: dropping one would change which
+// occurrences a calendar app shows.
+#let _ics-rrule(r, date-only, who) = {
+  let unknown = r.keys().filter(k => k not in _ics-rule-keys)
+  assert(
+    unknown.len() == 0,
+    message: "@rheo/feeds: entry '" + who + "' has a recurrence rule with "
+      + "keys the ics format cannot lower: " + unknown.join(", ") + ".",
+  )
+  let list(xs) = xs.map(_ics-int).join(",")
+  let parts = ("FREQ=" + upper(r.frequency),)
+  if "interval" in r { parts.push("INTERVAL=" + str(r.interval)) }
+  if "byDay" in r {
+    parts.push("BYDAY=" + r.byDay.map(d => {
+      let n = d.at("nthOfPeriod", default: none)
+      (if n != none { _ics-int(n) } else { "" }) + upper(d.day)
+    }).join(","))
+  }
+  if "byMonthDay" in r { parts.push("BYMONTHDAY=" + list(r.byMonthDay)) }
+  if "byMonth" in r { parts.push("BYMONTH=" + list(r.byMonth)) }
+  if "byHour" in r { parts.push("BYHOUR=" + list(r.byHour)) }
+  if "byMinute" in r { parts.push("BYMINUTE=" + list(r.byMinute)) }
+  if "until" in r {
+    let u = if date-only or r.until.contains("T") { r.until } else { r.until + "T23:59:59" }
+    parts.push("UNTIL=" + _ics-value(u, date-only))
+  }
+  if "count" in r { parts.push("COUNT=" + str(r.count)) }
+  if "firstDayOfWeek" in r { parts.push("WKST=" + upper(r.firstDayOfWeek)) }
+  "RRULE:" + parts.join(";")
+}
+
+// `RELATED-TO` lines from a JSCalendar `relatedTo` map: `parent` is PARENT,
+// `child` is CHILD, any other relation is SIBLING.
+#let _ics-related(related) = {
+  let lines = ()
+  for (id, r) in related {
+    let rel = r.at("relation", default: (:)).pairs().filter(((_, v)) => v == true).map(((k, _)) => k)
+    if rel.len() == 0 {
+      lines.push("RELATED-TO:" + _ics-text(id))
+    } else {
+      let types = ()
+      for k in rel {
+        let t = if k == "parent" { "PARENT" } else if k == "child" { "CHILD" } else { "SIBLING" }
+        if t not in types { types.push(t) }
+      }
+      for t in types { lines.push("RELATED-TO;RELTYPE=" + t + ":" + _ics-text(id)) }
+    }
+  }
+  lines
+}
+
+#let _ics-has-parent(c) = c.at("relatedTo", default: (:)).values().any(
+  r => r.at("relation", default: (:)).at("parent", default: false) == true,
+)
+
+#let _ics-patch-keys = ("start", "duration", "title", "locations", "excluded")
+
+// One component, then one more per patched recurrence override. `e` is the
+// feed entry, `who` names the object in a failure, `uid` is its UID, `group`
+// is the enclosing Group's `(uid, title)` or `none`, and `rid` is the
+// `RECURRENCE-ID` key when this is an override's own component.
+#let _ics-component(c, e, who, uid, group: none, rid: none) = {
   let kind = c.at("@type")
   assert(
     kind == "Task" or kind == "Event",
-    message: "@rheo/feeds: entry '" + e.title + "' has a `calendar` of "
-      + "`@type` " + repr(kind) + "; the ics format lowers only \"Task\" "
-      + "and \"Event\".",
+    message: "@rheo/feeds: entry '" + who + "' has a `calendar` of "
+      + "`@type` " + repr(kind) + "; the ics format lowers \"Task\", "
+      + "\"Event\" and a \"Group\" of them.",
   )
   let task = kind == "Task"
-  let date-only = c.at("showWithoutTime", default: false) == true
-  let lines = ("BEGIN:" + if task { "VTODO" } else { "VEVENT" },)
-  lines.push("UID:" + _ics-text(c.at("uid", default: e.id)))
+  let tz = c.at("timeZone", default: none)
+  let flag = c.at("showWithoutTime", default: false) == true
+  let ref = c.at("start", default: c.at("due", default: none))
+  let ref-date = ref == none or _ics-is-date(ref, flag)
+  let comp = if task { "VTODO" } else { "VEVENT" }
+  let lines = ("BEGIN:" + comp,)
+  lines.push("UID:" + _ics-text(uid))
   lines.push("DTSTAMP:" + _ics-utc(e.updated))
+  if rid != none { lines.push(_ics-date("RECURRENCE-ID", rid, ref-date, tz: tz)) }
   lines.push("SUMMARY:" + _ics-text(c.at("title", default: e.title)))
-  let desc = c.at("description", default: e.summary)
+  let desc = c.at("description", default: if group == none { e.summary } else { none })
   if desc != none { lines.push("DESCRIPTION:" + _ics-text(desc)) }
   lines.push("URL:" + e.url)
-  if "start" in c { lines.push(_ics-date("DTSTART", c.start, date-only)) }
-  if task and "due" in c { lines.push(_ics-date("DUE", c.due, date-only)) }
+  if "start" in c { lines.push(_ics-date("DTSTART", c.start, flag, tz: tz)) }
+  if task and "due" in c { lines.push(_ics-date("DUE", c.due, flag, tz: tz)) }
   let dur = c.at("duration", default: none)
   if not task and dur != none and dur != "PT0S" { lines.push("DURATION:" + dur) }
   let prio = c.at("priority", default: 0)
+  assert(
+    type(prio) == int and prio >= 0 and prio <= 9,
+    message: "@rheo/feeds: entry '" + who + "' has `priority` " + repr(prio)
+      + "; iCalendar PRIORITY is an integer from 0 to 9.",
+  )
   if prio != 0 { lines.push("PRIORITY:" + str(prio)) }
   if task and "progress" in c {
     let st = _ics-progress.at(c.progress, default: none)
@@ -1548,6 +1644,7 @@
     lines.push("STATUS:" + upper(c.status))
   }
   let cats = if "keywords" in c { c.keywords.keys() } else { e.categories }
+  if group != none and group.title not in cats { cats += (group.title,) }
   if cats.len() > 0 { lines.push("CATEGORIES:" + cats.map(_ics-text).join(",")) }
   let locs = c.at("locations", default: (:)).values().map(l => l.at("name", default: none)).filter(n => n != none)
   if locs.len() > 0 { lines.push("LOCATION:" + _ics-text(locs.join(", "))) }
@@ -1557,13 +1654,65 @@
     let email = p.at("email", default: none)
     lines.push("ATTENDEE;CN=" + cn + ":" + if email != none { "mailto:" + email } else { "urn:x-feeds:" + id })
   }
+  lines += _ics-related(c.at("relatedTo", default: (:)))
+  if group != none and not _ics-has-parent(c) {
+    lines.push("RELATED-TO;RELTYPE=PARENT:" + _ics-text(group.uid))
+  }
+  let patched = ()
+  if rid == none {
+    for r in c.at("recurrenceRules", default: ()) { lines.push(_ics-rrule(r, ref-date, who)) }
+    for (key, patch) in c.at("recurrenceOverrides", default: (:)) {
+      if patch.at("excluded", default: false) == true {
+        lines.push(_ics-date("EXDATE", key, ref-date, tz: tz))
+      } else {
+        let unknown = patch.keys().filter(k => k not in _ics-patch-keys)
+        assert(
+          unknown.len() == 0,
+          message: "@rheo/feeds: entry '" + who + "' overrides occurrence "
+            + key + " with keys the ics format cannot lower: "
+            + unknown.join(", ") + ".",
+        )
+        patched.push((key, patch))
+      }
+    }
+  }
   if "created" in c { lines.push("CREATED:" + _ics-utc(c.created)) }
   if "updated" in c { lines.push("LAST-MODIFIED:" + _ics-utc(c.updated)) }
-  lines.push("END:" + if task { "VTODO" } else { "VEVENT" })
+  lines.push("END:" + comp)
+  for (key, patch) in patched {
+    let o = c
+    let _ = o.remove("recurrenceRules", default: none)
+    let _ = o.remove("recurrenceOverrides", default: none)
+    if "start" in c { o.insert("start", key) }
+    for (k, v) in patch { if k != "excluded" { o.insert(k, v) } }
+    lines += _ics-component(o, e, who, uid, group: group, rid: key)
+  }
   lines
 }
 
-// Writes the calendar for `cfg`: one VTODO or VEVENT per entry that carries a
+// Every component an entry's `calendar` lowers to. A Group contributes one
+// component per entry; each takes the Group's `title` as a category and its
+// `uid` as parent, and an entry without a `uid` gets `<group uid>/<index>`.
+#let _ics-components(e) = {
+  let c = e.calendar
+  if c.at("@type") != "Group" {
+    return _ics-component(c, e, e.title, c.at("uid", default: e.id))
+  }
+  let group = (uid: c.at("uid", default: e.id), title: c.at("title", default: e.title))
+  let lines = ()
+  for (i, x) in c.at("entries", default: ()).enumerate() {
+    assert(
+      type(x) == dictionary and x.at("@type", default: none) in ("Task", "Event"),
+      message: "@rheo/feeds: entry '" + e.title + "' has a Group whose entry "
+        + str(i) + " is not a JSCalendar Task or Event — got " + repr(x),
+    )
+    let who = e.title + " / " + x.at("title", default: str(i))
+    lines += _ics-component(x, e, who, x.at("uid", default: group.uid + "/" + str(i)), group: group)
+  }
+  lines
+}
+
+// Writes the calendar for `cfg`: the components of every entry that carries a
 // `calendar`. `DTSTAMP` is the entry's `updated` (Typst has no clock), which
 // RFC 5545 section 3.8.7.2 permits for a calendar without `METHOD`. Returns
 // `none` when no entry carries a `calendar`.
@@ -1583,7 +1732,7 @@
     "PRODID:-//rheo//feeds//EN",
     "X-WR-CALNAME:" + _ics-text(cfg.title),
   )
-  for e in entries { lines += _ics-component(e) }
+  for e in entries { lines += _ics-components(e) }
   lines.push("END:VCALENDAR")
   lines.map(_ics-fold).join("\r\n") + "\r\n"
 }

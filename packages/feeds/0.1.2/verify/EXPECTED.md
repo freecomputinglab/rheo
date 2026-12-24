@@ -269,9 +269,12 @@ readme.md's "Migrating from the retired Rust feed generator" section.
 
 ## iCalendar
 
-`verify/ics` configures one `format: "ics"` feed over a hand-written Task and
-Event. `ics/build/html/calendar.ics` exists, starts `BEGIN:VCALENDAR`, holds
-one `BEGIN:VTODO` and one `BEGIN:VEVENT`, and `index.html` carries
+`verify/ics` configures one `format: "ics"` feed over a hand-written Task, an
+Event, a weekly Event in `Europe/Lisbon` with one excluded occurrence, and a
+Group of a weekly Event and a Task. `ics/build/html/calendar.ics` exists,
+starts `BEGIN:VCALENDAR`, holds two `BEGIN:VTODO`, three `BEGIN:VEVENT`, two
+`RRULE:` lines, one `EXDATE;TZID=Europe/Lisbon:20270405T180000`, and two
+`RELATED-TO;RELTYPE=PARENT:course`; `index.html` carries
 `type="text/calendar"`.
 
 PASS — pinned by `verify/run.sh`.

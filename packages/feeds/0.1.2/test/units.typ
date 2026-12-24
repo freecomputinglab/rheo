@@ -1501,3 +1501,63 @@ Para two]), "Para one Para two")
 #assert.eq(ics(cfg-ics, entries: ((title: "t", url: "https://example.com/m", updated: datetime(year: 2026, month: 1, day: 1), calendar: ("@type": "Event", title: "é" * 50)),)).split("\r\n").filter(l => l.starts-with("SUMMARY") or l.starts-with(" ")).map(l => bytes(l).len()), (74, 35))
 // Nothing with a calendar: nothing to write.
 #assert.eq(ics(cfg-ics, entries: (_ics-entries.at(2),)), none)
+
+// A date-only `start` without `showWithoutTime` is still a DATE.
+#let _ics1(c) = ics(cfg-ics, entries: ((title: "t", url: "https://example.com/r", updated: datetime(year: 2026, month: 1, day: 1), calendar: c),))
+#assert(_ics1(("@type": "Event", start: "2027-03-04")).contains("DTSTART;VALUE=DATE:20270304\r\n"))
+// Recurrence: one RRULE, UNTIL in DTSTART's form.
+#let _weekly = (
+  "@type": "Event",
+  uid: "w1",
+  title: "Seminar",
+  start: "2027-03-01T10:00:00",
+  duration: "PT2H",
+  timeZone: "Europe/Lisbon",
+  recurrenceRules: ((
+    "@type": "RecurrenceRule",
+    frequency: "weekly",
+    byDay: ((day: "mo"), (day: "we")),
+    until: "2027-05-31T23:59:59",
+  ),),
+  recurrenceOverrides: (
+    "2027-03-08T10:00:00": (excluded: true),
+    "2027-03-10T10:00:00": (start: "2027-03-10T14:00:00", title: "Seminar (moved)"),
+  ),
+)
+#let cal-w = _ics1(_weekly)
+#assert(cal-w.contains("RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270531T235959\r\n"))
+#assert(cal-w.contains("DTSTART;TZID=Europe/Lisbon:20270301T100000\r\n"))
+#assert.eq(cal-w.matches("EXDATE").len(), 1)
+#assert(cal-w.contains("EXDATE;TZID=Europe/Lisbon:20270308T100000\r\n"))
+#assert.eq(cal-w.matches("BEGIN:VEVENT").len(), 2)
+#assert.eq(cal-w.matches("UID:w1\r\n").len(), 2)
+#assert(cal-w.contains("RECURRENCE-ID;TZID=Europe/Lisbon:20270310T100000\r\n"))
+#assert(cal-w.contains("DTSTART;TZID=Europe/Lisbon:20270310T140000\r\n"))
+#assert(cal-w.contains("SUMMARY:Seminar (moved)\r\n"))
+#assert.eq(cal-w.matches("RRULE:").len(), 1)
+// nthOfPeriod, count and a date-only UNTIL.
+#assert(_ics1(("@type": "Event", start: "2027-01-29", showWithoutTime: true, recurrenceRules: ((frequency: "monthly", byDay: ((day: "fr", nthOfPeriod: -1),), until: "2027-12-31T00:00:00"),))).contains("RRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20271231\r\n"))
+// Relations.
+#let cal-r = _ics1(("@type": "Task", relatedTo: (a: (relation: (parent: true)), b: (relation: (child: true)), c: (relation: (next: true)), d: (:))))
+#assert(cal-r.contains("RELATED-TO;RELTYPE=PARENT:a\r\n"))
+#assert(cal-r.contains("RELATED-TO;RELTYPE=CHILD:b\r\n"))
+#assert(cal-r.contains("RELATED-TO;RELTYPE=SIBLING:c\r\n"))
+#assert(cal-r.contains("RELATED-TO:d\r\n"))
+// A Group of one Event and one Task.
+#let cal-g = _ics1((
+  "@type": "Group",
+  uid: "course-1",
+  title: "Course One",
+  entries: (
+    ("@type": "Event", uid: "course-1/meet", title: "Meeting", start: "2027-09-02T09:00:00", recurrenceRules: ((frequency: "weekly"),)),
+    ("@type": "Task", title: "Essay", due: "2027-10-01T23:59:00", keywords: (writing: true)),
+  ),
+))
+#assert.eq(cal-g.matches("BEGIN:VEVENT").len(), 1)
+#assert.eq(cal-g.matches("BEGIN:VTODO").len(), 1)
+#assert.eq(cal-g.matches("CATEGORIES:Course One\r\n").len(), 1)
+#assert(cal-g.contains("CATEGORIES:writing,Course One\r\n"))
+#assert.eq(cal-g.matches("RELATED-TO;RELTYPE=PARENT:course-1\r\n").len(), 2)
+#assert(cal-g.contains("UID:course-1/1\r\n"))
+// An entry naming its own parent keeps it.
+#assert(not _ics1(("@type": "Group", uid: "g", entries: (("@type": "Task", relatedTo: (p: (relation: (parent: true)))),))).contains("PARENT:g"))

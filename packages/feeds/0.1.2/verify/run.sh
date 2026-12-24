@@ -116,7 +116,7 @@ rm -f /tmp/feeds-verify-override.log
 
 # ---- iCalendar: a `format: "ics"` feed writes a calendar file and advertises
 # it with a `text/calendar` autodiscovery link.
-echo "== ics (must build, one VTODO and one VEVENT) =="
+echo "== ics (must build, two VTODO, three VEVENT, two RRULE) =="
 if ! rheo compile ics >/tmp/feeds-verify-ics.log 2>&1; then
   note "ics: build FAILED"
   cat /tmp/feeds-verify-ics.log
@@ -126,8 +126,11 @@ else
     note "ics: calendar.ics missing or empty"
   else
     head -c 15 "$C" | grep -qF "BEGIN:VCALENDAR" || note "ics: calendar.ics does not start with BEGIN:VCALENDAR"
-    [ "$(grep -c '^BEGIN:VTODO' "$C")" = 1 ] || note "ics: expected exactly one BEGIN:VTODO"
-    [ "$(grep -c '^BEGIN:VEVENT' "$C")" = 1 ] || note "ics: expected exactly one BEGIN:VEVENT"
+    [ "$(grep -c '^BEGIN:VTODO' "$C")" = 2 ] || note "ics: expected exactly two BEGIN:VTODO"
+    [ "$(grep -c 'BEGIN:VEVENT' "$C")" = 3 ] || note "ics: expected exactly three BEGIN:VEVENT"
+    [ "$(grep -c 'RRULE:' "$C")" = 2 ] || note "ics: expected exactly two RRULE lines"
+    [ "$(grep -c '^EXDATE;TZID=Europe/Lisbon:20270405T180000' "$C")" = 1 ] || note "ics: expected one EXDATE in Europe/Lisbon"
+    [ "$(grep -c '^RELATED-TO;RELTYPE=PARENT:course' "$C")" = 2 ] || note "ics: expected both Group entries to name the Group as parent"
   fi
   grep -q 'type="text/calendar"' ics/build/html/index.html 2>/dev/null \
     || note "ics: index.html carries no text/calendar autodiscovery link"
