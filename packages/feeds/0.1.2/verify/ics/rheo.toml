@@ -1,0 +1,6 @@
+# A `format: "ics"` feed over one hand-written Task and Event. See ../run.sh.
+#
+# Needs rheo >= 0.6.0, as ../override does.
+version = "0.6.0"
+content_dir = "content"
+formats = ["html"]

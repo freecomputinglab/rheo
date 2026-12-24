@@ -7,7 +7,8 @@ priority: 3
 labels:
 - feat-feeds-calendar
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-24T10:35:21+01:00
 ---
 ## Goal
 
