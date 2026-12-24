@@ -26,6 +26,8 @@
 //     content model); a `format: "json"` without `content: none` (JSON Feed
 //     content needs a JSON-safe `<rheo-content>` encoding rheo lacks, so a
 //     json feed is summary-only and must say so).
+//   - `ics(...)` panics on: a Group entry with no `uid`; two base components
+//     sharing a `UID`.
 //   - the ONE non-empty-title rule (`_expect-title`) panics wherever a title
 //     arrives from outside the package — a source's entry, an
 //     `<feeds:item>` beacon read by `items()`, or an `item(...)` call — when
@@ -1581,17 +1583,19 @@ Para two]), "Para one Para two")
   title: "Course One",
   entries: (
     ("@type": "Event", uid: "course-1/meet", title: "Meeting", start: "2027-09-02T09:00:00", recurrenceRules: ((frequency: "weekly"),)),
-    ("@type": "Task", title: "Essay", due: "2027-10-01T23:59:00", keywords: (writing: true)),
+    ("@type": "Task", uid: "course-1/essay", title: "Essay", due: "2027-10-01T23:59:00", keywords: (writing: true)),
   ),
 ))
+// Members with distinct explicit uids both appear.
+#assert(cal-g.contains("UID:course-1/meet\r\n") and cal-g.contains("UID:course-1/essay\r\n"))
 #assert.eq(cal-g.matches("BEGIN:VEVENT").len(), 1)
 #assert.eq(cal-g.matches("BEGIN:VTODO").len(), 1)
 #assert.eq(cal-g.matches("CATEGORIES:Course One\r\n").len(), 1)
 #assert(cal-g.contains("CATEGORIES:writing,Course One\r\n"))
 #assert.eq(cal-g.matches("RELATED-TO;RELTYPE=PARENT:course-1\r\n").len(), 2)
-#assert(cal-g.contains("UID:course-1/1\r\n"))
+#assert(cal-g.contains("UID:course-1/essay\r\n"))
 // An entry naming its own parent keeps it.
-#assert(not _ics1(("@type": "Group", uid: "g", entries: (("@type": "Task", relatedTo: (p: (relation: (parent: true)))),))).contains("PARENT:g"))
+#assert(not _ics1(("@type": "Group", uid: "g", entries: (("@type": "Task", uid: "m", relatedTo: (p: (relation: (parent: true)))),))).contains("PARENT:g"))
 
 // ---- advertise — autodiscovery is per feed ---------------------------------
 #let _adv(path, ..a) = feed(path: path, title: "T " + path, base-url: "https://example.com", sources: (_stub-atom-struct,), ..a)

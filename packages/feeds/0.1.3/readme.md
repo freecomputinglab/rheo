@@ -310,7 +310,7 @@ a `calendar` are skipped; Atom, RSS and JSON ignore the field. Like JSON, an
 ics feed requires `content: none`. Any other `@type`, a `priority` outside
 0-9, an Event with no `start`, a Task `progress` or Event `status` outside its
 JSCalendar values, a recurrence rule with no `frequency`, and a recurrence rule
-or override key with no lowering below each fail the build, naming the entry.
+or override key with no lowering below, a Group entry with no `uid`, and a `UID` shared by two components each fail the build, naming the entry or the `UID`.
 
 | JSCalendar | iCalendar |
 | --- | --- |
@@ -327,7 +327,7 @@ or override key with no lowering below each fail the build, naming the entry.
 | `recurrenceOverrides` key -> `{excluded: true}` | `EXDATE` in `DTSTART`'s form |
 | `recurrenceOverrides` key -> other patch | a second component with the same `UID` and `RECURRENCE-ID`, carrying the patched `start`, `duration`, `title`, `locations` |
 | `relatedTo` | `RELATED-TO;RELTYPE=PARENT` for `parent`, `CHILD` for `child`, `SIBLING` for any other relation; plain `RELATED-TO` when none is set |
-| `@type: "Group"` | each of `entries` lowered on its own, with the Group's `title` added to its `CATEGORIES` and the Group's `uid` as `RELATED-TO;RELTYPE=PARENT` unless it names a parent; an entry without a `uid` gets `<group uid>/<index>` |
+| `@type: "Group"` | each of `entries` lowered on its own, with the Group's `title` added to its `CATEGORIES` and the Group's `uid` as `RELATED-TO;RELTYPE=PARENT` unless it names a parent; each entry must have its own `uid`. The Group's `uid` appears only as that parent reference: no component carries it, and clients ignore the dangling reference |
 | `priority` | `PRIORITY`, omitted when 0 |
 | `progress` (Task) | `STATUS`: `NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, `CANCELLED`; `failed` is `CANCELLED` |
 | `status` (Event) | `STATUS`, upper case |

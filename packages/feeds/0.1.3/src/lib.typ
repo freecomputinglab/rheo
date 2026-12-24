@@ -1773,14 +1773,17 @@
 
 // Every component an entry's `calendar` lowers to. A Group contributes one
 // component per entry; each takes the Group's `title` as a category and its
-// `uid` as parent, and an entry without a `uid` gets `<group uid>/<index>`.
+// `uid` as parent, and must carry its own `uid`. Returns `(lines:, uids:)`,
+// `uids` being the base components' UIDs (overrides share their parent's).
 #let _ics-components(e) = {
   let c = e.calendar
   if c.at("@type") != "Group" {
-    return _ics-component(c, e, e.title, c.at("uid", default: e.id))
+    let uid = c.at("uid", default: e.id)
+    return (lines: _ics-component(c, e, e.title, uid), uids: (uid,))
   }
   let group = (uid: c.at("uid", default: e.id), title: c.at("title", default: e.title))
   let lines = ()
+  let uids = ()
   for (i, x) in c.at("entries", default: ()).enumerate() {
     assert(
       type(x) == dictionary and x.at("@type", default: none) in ("Task", "Event"),
@@ -1788,9 +1791,15 @@
         + str(i) + " is not a JSCalendar Task or Event — got " + repr(x),
     )
     let who = e.title + " / " + x.at("title", default: str(i))
-    lines += _ics-component(x, e, who, x.at("uid", default: group.uid + "/" + str(i)), group: group)
+    assert(
+      "uid" in x,
+      message: "@rheo/feeds: entry '" + e.title + "' has a Group whose entry "
+        + str(i) + " has no `uid`; a stable `uid` is needed so calendars can track it across rebuilds.",
+    )
+    uids.push(x.uid)
+    lines += _ics-component(x, e, who, x.uid, group: group)
   }
-  lines
+  (lines: lines, uids: uids)
 }
 
 // Writes the calendar for `cfg`: the components of every entry that carries a
@@ -1813,7 +1822,19 @@
     "PRODID:-//rheo//feeds//EN",
     "X-WR-CALNAME:" + _ics-text(cfg.title),
   )
-  for e in entries { lines += _ics-components(e) }
+  let seen = (:)
+  for e in entries {
+    let parts = _ics-components(e)
+    for uid in parts.uids {
+      assert(
+        uid not in seen,
+        message: "@rheo/feeds: UID '" + uid + "' is used by more than one calendar component (entry '"
+          + e.title + "'); calendars would show only one of them.",
+      )
+      seen.insert(uid, true)
+    }
+    lines += parts.lines
+  }
   lines.push("END:VCALENDAR")
   lines.map(_ics-fold).join("\r\n") + "\r\n"
 }
