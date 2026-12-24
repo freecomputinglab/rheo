@@ -1564,6 +1564,10 @@ Para two]), "Para one Para two")
 #assert(cal-w.contains("DTSTART;TZID=Europe/Lisbon:20270310T140000\r\n"))
 #assert(cal-w.contains("SUMMARY:Seminar (moved)\r\n"))
 #assert.eq(cal-w.matches("RRULE:").len(), 1)
+#let cal-o12 = _ics1(("@type": "Event", start: "2027-03-03T10:00:00", timeZone: "Etc/GMT+12", recurrenceRules: ((frequency: "weekly", count: 4),), recurrenceOverrides: ("2027-03-10T10:00:00": (title: "Moved"),)))
+#assert(cal-o12.contains("RECURRENCE-ID;TZID=Etc/GMT+12:20270310T100000\r\n"))
+#assert(cal-o12.contains("SUMMARY:Moved\r\n"))
+#assert(_ics1(("@type": "Event", start: "2027-03-04", participants: ("a": (name: "Ada \"the Countess\" Lovelace", email: "ada@example.org")))).contains("ATTENDEE;CN=Ada the Countess Lovelace:mailto:ada@example.org\r\n"))
 // A UTC `until` stays UTC under a zoned DTSTART.
 #assert(_ics1(("@type": "Event", uid: "u1", start: "2027-03-01T10:00:00", timeZone: "Europe/Lisbon", recurrenceRules: ((frequency: "weekly", until: "2027-01-01T00:00:00Z"),))).contains("RRULE:FREQ=WEEKLY;UNTIL=20270101T000000Z\r\n"))
 // An all-day rule's UTC `until` is still a DATE.

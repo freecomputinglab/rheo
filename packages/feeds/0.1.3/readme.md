@@ -273,9 +273,9 @@ differences are mappings rather than omissions:
   than a package one: `<rheo-content>` transclusion has no JSON-safe encoding,
   so there is no way to put a page's compiled HTML inside a JSON string
   without either breaking the JSON or leaving the placeholder unresolved.
-  `format: "json"` therefore requires `content: none`, so the constraint is
-  something you acknowledge rather than something that silently drops your
-  content. Tracked in the rheo repo as bead `rheo-rheo-content-json-vxv`.
+  JSON therefore carries no content, and `content` defaults to `none` for it;
+  an explicit non-`none` value fails the build rather than silently dropping
+  your content. Tracked in the rheo repo as bead `rheo-rheo-content-json-vxv`.
 - **Only Atom keeps a full-text entry's relative URLs working.** A transcluded
   body is full of URLs written to resolve against the page's own host — a
   `./sibling.html` link, a `/static/img/x.png` image, the `ideas/<slug>.html`

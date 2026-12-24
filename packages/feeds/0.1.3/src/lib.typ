@@ -298,13 +298,13 @@
     message: "@rheo/feeds: `format: \"json\"` requires `content: none` — got "
       + repr(content) + ". JSON Feed content needs a JSON-safe "
       + "`<rheo-content>` encoding that rheo does not have yet, so entries "
-      + "carry their `summary` only.",
+      + "carry their `summary` only. Leaving `content` out gives `none`.",
   )
   assert(
     format != "ics" or content == none,
     message: "@rheo/feeds: `format: \"ics\"` requires `content: none` — got "
       + repr(content) + ". A calendar carries no page content; entries "
-      + "carry their `calendar` object and `summary` only.",
+      + "carry their `calendar` object and `summary` only. Leaving `content` out gives `none`.",
   )
   assert(
     format != "ics" or limit == none,
@@ -1493,14 +1493,12 @@
   let out = ()
   let cur = ""
   let used = 0
-  let limit = 75
   for c in line.codepoints() {
     let n = bytes(c).len()
-    if used + n > limit {
+    if used + n > 75 {
       out.push(cur)
       cur = " "
       used = 1
-      limit = 75
     }
     cur += c
     used += n
@@ -1734,8 +1732,8 @@
   let locs = c.at("locations", default: (:)).values().map(l => l.at("name", default: none)).filter(n => n != none)
   if locs.len() > 0 { lines.push("LOCATION:" + _ics-text(locs.join(", "))) }
   for (id, p) in c.at("participants", default: (:)) {
-    let name = p.at("name", default: id)
-    let cn = if name.contains(regex("[,;:]")) { "\"" + name.replace("\"", "") + "\"" } else { name }
+    let name = p.at("name", default: id).replace(regex("[\"\r\n]"), "")
+    let cn = if name.contains(regex("[,;:]")) { "\"" + name + "\"" } else { name }
     let email = p.at("email", default: none)
     lines.push("ATTENDEE;CN=" + cn + ":" + if email != none { "mailto:" + email } else { "urn:x-feeds:" + id })
   }
@@ -1833,9 +1831,10 @@
       assert(
         uid not in seen,
         message: "@rheo/feeds: UID '" + uid + "' is used by more than one calendar component (entry '"
-          + e.title + "'); calendars would show only one of them.",
+          + e.title + "'); calendars would show only one of them. Already used by entry '"
+          + seen.at(uid, default: "") + "'.",
       )
-      seen.insert(uid, true)
+      seen.insert(uid, e.title)
     }
     lines += parts.lines
   }
