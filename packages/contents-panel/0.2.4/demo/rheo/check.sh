@@ -884,6 +884,8 @@ def chk(ok, msg):
 if "error" in r:
     chk(False, "stack-test.js threw: " + r["error"])
     sys.exit(1)
+for u in r.get("unsettled", []):
+    chk(False, f"the stack never came to rest after {u['at']}: {u}")
 f, lv = r["final"], r["levels"]
 chk(f["active"] == r["target"], f"the active row should be {r['target']}, got {f['active']}")
 deep_open = sorted(i for i in f["open"] if lv[i] >= 2)
@@ -919,7 +921,8 @@ for s in r["steps"]:
 if not bad:
     print(f"  book-2.html: {len(r['steps'])} scroll steps, path {deep_path} open alone, row {abs(f['off'] - f['focal']):.1f}px off the focal line, hats stuck at their offsets, strips {r['stripHeight']:g}px"
           + ("" if r["interpolateSize"] else " (grid fallback)")
-          + (f", {r['stalled']} stalled transitions started by hand" if r.get("stalled") else ""))
+          + (f", {r['stalled']} stalled transitions started by hand" if r.get("stalled") else "")
+          + (f", {r['frozen']} frozen ones finished" if r.get("frozen") else ""))
 sys.exit(1 if bad else 0)
 PY
   fi
@@ -969,6 +972,8 @@ def chk(ok, msg):
 if "error" in r:
     chk(False, "stack-test.js threw: " + r["error"])
     sys.exit(1)
+for u in r.get("unsettled", []):
+    chk(False, f"the stack never came to rest after {u['at']}: {u}")
 if "live" not in r:
     chk(False, "stack-test.js did not see a live stack")
     sys.exit(1)
@@ -993,7 +998,8 @@ chk(L["two"]["strips"] == [False, False, False, True], f"in chapter Two only End
 chk(L["top"]["strips"] == [False, False, True, True], f"at the top Three and End should be strips, got {L['top']['strips']}")
 if not bad:
     print("  one-book.html: live stack switched One -> Two -> One, active rows in the current panel only, strips and page hat followed"
-          + (f", {r['stalled']} stalled transitions started by hand" if r.get("stalled") else ""))
+          + (f", {r['stalled']} stalled transitions started by hand" if r.get("stalled") else "")
+          + (f", {r['frozen']} frozen ones finished" if r.get("frozen") else ""))
 sys.exit(1 if bad else 0)
 PY
   fi
@@ -1038,6 +1044,8 @@ def chk(ok, msg):
 if "error" in r:
     chk(False, "stack-test.js threw: " + r["error"])
     sys.exit(1)
+for u in r.get("unsettled", []):
+    chk(False, f"the stack never came to rest after {u['at']}: {u}")
 if "live" not in r:
     chk(False, "stack-test.js did not see a live stack")
     sys.exit(1)
@@ -1168,6 +1176,8 @@ def chk(ok, msg):
 if "error" in r:
     chk(False, "stack-test.js threw: " + r["error"])
     sys.exit(1)
+for u in r.get("unsettled", []):
+    chk(False, f"the stack never came to rest after {u['at']}: {u}")
 F = r["fold"]
 if page == "still.html":
     rows = F["rowStrips"]
@@ -1282,6 +1292,8 @@ def chk(ok, msg):
 if "error" in r:
     chk(False, "stack-test.js threw: " + r["error"])
     sys.exit(1)
+for u in r.get("unsettled", []):
+    chk(False, f"the stack never came to rest after {u['at']}: {u}")
 S = r["fit"]["settled"]
 if height == 250:
     chk(S["fitScroll"], f"a stack that cannot fit should fall back to scrolling: {S}")

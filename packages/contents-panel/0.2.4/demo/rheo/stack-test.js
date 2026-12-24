@@ -30,6 +30,7 @@
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     await sleep(400);
     const scroller = document.querySelector(".rheo-stack .rheo-stack-scroll");
+    const aside = scroller.closest(".rheo-stack");
     const currentBody = () => scroller.querySelector('.rheo-panel-body[data-state="current"]');
     const hats = [...scroller.querySelectorAll(":scope > .rheo-panel-header")];
     const focal = () => scroller.clientHeight * 0.33;
@@ -82,26 +83,80 @@
       };
     }
 
-    // A transition the browser has not yet STARTED stays pending under
-    // virtual time until something makes Chromium commit a frame, which
-    // nothing here reliably does: MEASURED, the last open or close of a run
-    // sat at `startTime: null` for twenty seconds. A started one runs to the
-    // end. So after each step any transition still pending is started by
-    // hand, and the page is told it scrolled, waking the package's loop to
-    // compensate as it would in a real browser.
+    // Under virtual time a transition can STALL in two ways. One the browser
+    // has not yet started stays pending until something makes Chromium
+    // commit a frame, which nothing here reliably does: MEASURED, the last
+    // open or close of a run sat at `startTime: null` for twenty seconds. One
+    // that has started can stop advancing, `running` with a `currentTime`
+    // that never moves; the package's loop waits on every running transition
+    // before it fits, so one such transition keeps the loop spinning and the
+    // stack unfitted, and an open list can be read at 0px mid-fold.
+    //
+    // So no measurement follows a fixed sleep alone. `settle` polls every
+    // 50ms, starting by hand a transition still pending on two reads in a
+    // row and finishing one whose `currentTime` did not move between them,
+    // and waking the loop after either, as a real browser's frame would. The
+    // stack is at rest once no transition is pending or running, the loop
+    // asked for no frame, and what a measurement reads is the same on two
+    // reads. A stack not at rest within 50 reads is reported as unsettled,
+    // with its state, which `check.sh` fails on.
     let stalled = 0;
+    let frozen = 0;
+    const unsettled = [];
+    const rest = () => JSON.stringify([
+      aside.dataset.fitLevel ?? null,
+      aside.dataset.fitScroll ?? null,
+      Math.round(scrollY),
+      Math.round(scroller.scrollTop),
+      scroller.scrollHeight,
+      [...scroller.querySelectorAll(":scope > .rheo-panel-body, .rheo-contents-kids")].map((k) => Math.round(k.getBoundingClientRect().height)),
+    ]);
+    async function settle(at) {
+      let last = null;
+      let seen = new Map();
+      for (let i = 0; i < 50; i++) {
+        const live = scroller.getAnimations({ subtree: true }).filter((a) => a.pending || a.playState === "running");
+        const pending = live.filter((a) => a.startTime === null && seen.has(a));
+        const stuck = live.filter((a) => a.startTime !== null && seen.has(a) && seen.get(a) === a.currentTime);
+        if (pending.length || stuck.length) {
+          stalled += pending.length;
+          frozen += stuck.length;
+          for (const a of pending) a.startTime = document.timeline.currentTime;
+          for (const a of stuck) a.finish();
+          window.dispatchEvent(new Event("scroll"));
+        }
+        seen = new Map(live.map((a) => [a, a.currentTime]));
+        const now = live.length ? null : rest() + frames;
+        if (now !== null && now === last) return;
+        last = now;
+        await sleep(50);
+      }
+      unsettled.push({
+        at,
+        state: rest(),
+        animations: scroller.getAnimations({ subtree: true }).map((a) => ({
+          target: a.effect && a.effect.target ? a.effect.target.className : null,
+          property: a.transitionProperty || null,
+          playState: a.playState,
+          pending: a.pending,
+          currentTime: a.currentTime,
+        })),
+      });
+    }
+    // A step: the page scrolled and told so, a settle time for the loop to
+    // follow it, then a settle.
     async function go(y) {
       window.scrollTo(0, y);
       window.dispatchEvent(new Event("scroll"));
       await sleep(800);
-      const pending = scroller.getAnimations({ subtree: true }).filter((a) => a.startTime === null);
-      if (pending.length) {
-        stalled += pending.length;
-        for (const a of pending) a.startTime = document.timeline.currentTime;
-        window.dispatchEvent(new Event("scroll"));
-        await sleep(800);
-      }
+      await settle(`a scroll to ${Math.round(y)}`);
     }
+    // A click or a pointer event, given its own settle time first.
+    async function after(what, ms = 400) {
+      await sleep(ms);
+      await settle(what);
+    }
+    await settle("load");
 
     // THE CHAPTER FOLD ARROWS, when the copy is opened with `?test=fold`:
     // the last folded hat with an arrow is unfolded by it, the page is
@@ -159,13 +214,13 @@
         fold.label = hat.dataset.label;
         fold.before = look();
         button.click();
-        await sleep(400);
+        await after("the hat's arrow opened it");
         fold.opened = look();
         const two = document.getElementById("c2-2") || document.getElementById("s2-2");
         await go(two ? two.getBoundingClientRect().top + scrollY - 20 : scrollY + 700);
         fold.scrolled = look();
         button.click();
-        await sleep(400);
+        await after("the hat's arrow folded it");
         fold.closed = look();
         // A close lasts until the reader reaches another section, not until
         // the page merely moves. A NUDGE of a few pixels, which leaves the
@@ -188,7 +243,7 @@
             .find((li) => li.querySelector(":scope > .rheo-contents-toggle"));
           if (openRow) {
             openRow.querySelector(":scope > .rheo-contents-toggle").click();
-            await sleep(400);
+            await after("a row's arrow closed it");
             const before = activeLabel();
             await nudge();
             fold.rowNudged = {
@@ -196,7 +251,7 @@
               sameRow: activeLabel() === before,
             };
             openRow.querySelector(":scope > .rheo-contents-toggle").click();
-            await sleep(400);
+            await after("a row's arrow opened it");
           }
           const state = () => ({
             folded: cur.classList.contains("rheo-panel-folded"),
@@ -205,7 +260,7 @@
           });
           fold.ownLabel = cur.dataset.label;
           curButton.click();
-          await sleep(400);
+          await after("the current panel's arrow folded it");
           fold.ownClosed = state();
           const before = activeLabel();
           await nudge();
@@ -223,7 +278,7 @@
       }
       const pre = document.createElement("pre");
       pre.id = "REPORT";
-      pre.textContent = JSON.stringify({ fold });
+      pre.textContent = JSON.stringify({ fold, stalled, frozen, unsettled });
       document.body.appendChild(pre);
       return;
     }
@@ -235,7 +290,6 @@
     // reader unfolds something by its arrow (a closed row left whole, else a
     // folded chapter hat), and nothing inside it may be a sliver.
     if (new URLSearchParams(location.search).get("test") === "fit") {
-      const aside = scroller.closest(".rheo-stack");
       const budget = () => {
         const probe = document.createElement("div");
         probe.style.cssText = "position:absolute;visibility:hidden;height:var(--rheo-stack-bottom)";
@@ -284,7 +338,6 @@
       const fit = {};
       const target = document.getElementById("f2-5");
       await go(target.getBoundingClientRect().top + scrollY - 20);
-      await sleep(400);
       fit.settled = look();
       // A LABEL AT THE FOOT OVERFLOWS. Under the scrolling fallback, the
       // scroller is brought to sit a sliver at its foot and the pointer over
@@ -301,10 +354,10 @@
         const link = links.reverse().find(seen) || links.find((l) => l.getClientRects().length > 0);
         if (link) {
           scroller.scrollTop += link.getBoundingClientRect().bottom - box().bottom;
-          await sleep(100);
+          await after("the scroller brought a sliver to its foot", 100);
           const at = link.querySelector("a") || link;
           at.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-          await sleep(200);
+          await after("the pointer went over the sliver", 200);
           const tip = aside.querySelector(":scope > .rheo-stack-tip");
           const t = tip && !tip.hidden ? tip.getBoundingClientRect() : null;
           const l = link.getBoundingClientRect();
@@ -325,12 +378,12 @@
             afterVisibility: getComputedStyle(link, "::after").visibility,
           };
           scroller.dispatchEvent(new PointerEvent("pointerleave"));
-          await sleep(100);
+          await after("the pointer left the stack", 100);
           fit.foot.hiddenAfterLeave = tip ? tip.hidden : null;
           // The same sliver takes keyboard focus and shows its label.
           const anchor = link.querySelector("a");
           anchor.focus({ preventScroll: true });
-          await sleep(200);
+          await after("the sliver took focus", 200);
           fit.foot.focusTaken = document.activeElement === anchor;
           fit.foot.focusTipShown = tip ? !tip.hidden : null;
           fit.foot.focusTipText = tip
@@ -340,12 +393,13 @@
                 .trim()
             : null;
           document.activeElement.blur();
-          await sleep(100);
+          await after("focus left the sliver", 100);
           fit.foot.focusTipHiddenAfterBlur = tip ? tip.hidden : null;
         }
       }
       // AT REST THE LOOP STOPS: nothing scrolls or resizes for a second, so
       // a fitted stack asks for no more than a few frames, not one per frame.
+      // The second is a fixed sleep on purpose: it is what is measured.
       const framesBefore = frames;
       await sleep(1000);
       fit.idleFrames = frames - framesBefore;
@@ -375,17 +429,14 @@
         inside = () => [...body.querySelectorAll(".rheo-contents-item")];
       }
       if (fit.unfolded) {
-        await sleep(800);
-        const pending = scroller.getAnimations({ subtree: true }).filter((a) => a.startTime === null);
-        for (const a of pending) a.startTime = document.timeline.currentTime;
-        await sleep(800);
+        await after(`the ${fit.unfolded.kind}'s arrow unfolded it`, 800);
         fit.unfolded.rows = inside().length;
         fit.unfolded.slivers = inside().filter(slivered).map(rowId);
         fit.after = look();
       }
       const pre = document.createElement("pre");
       pre.id = "REPORT";
-      pre.textContent = JSON.stringify({ fit });
+      pre.textContent = JSON.stringify({ fit, stalled, frozen, unsettled });
       document.body.appendChild(pre);
       return;
     }
@@ -474,7 +525,7 @@
       report.live.two = liveSnap("c2-2");
       await go(0);
       report.live.top = liveSnap(0);
-      report.stalled = stalled;
+      Object.assign(report, { stalled, frozen, unsettled });
       const pre = document.createElement("pre");
       pre.id = "REPORT";
       pre.textContent = JSON.stringify(report);
@@ -503,7 +554,7 @@
       [...current.querySelectorAll(".rheo-contents-item")].map((li) => [itemId(li), +li.dataset.level]),
     );
     report.final = snap("target");
-    report.stalled = stalled;
+    Object.assign(report, { stalled, frozen, unsettled });
 
     const pre = document.createElement("pre");
     pre.id = "REPORT";

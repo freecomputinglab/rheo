@@ -8,7 +8,8 @@ labels:
 - fix-contents-panel-flaky-checks
 - human
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-24T14:36:23+01:00
 ---
 # contents-panel's runtime checks pass and fail on the same tree
 
