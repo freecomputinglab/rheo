@@ -760,6 +760,9 @@ It was dropped when the rookery family moved to its own repository
 of it to import against; see that section for where the worked example
 lives on.
 
+`demo/rheo.toml` sets `[packages.rheo] path` to this checkout's `packages/`
+directory, so the demo builds the in-tree `@rheo/feeds`, released or not.
+
 Needs the same rheo >= 0.6.0 the PACKAGE needs — see "Requirements" at the top
 for the floor and the evidence; it is not a constraint peculiar to this demo.
 Below the floor the package's own guard fails the compile, so `rheo compile demo`
@@ -783,6 +786,10 @@ not the site root — needed for `posts/deep/three.typ`'s relative link to its
 sibling to resolve at all) and retained no `<rheo-content>` placeholder.
 
 ## Verify
+
+Like the demo, every fixture's `rheo.toml` points the `rheo` namespace at this
+checkout's `packages/` directory, so `demo/` and `verify/` build the in-tree
+version of this package, released or not.
 
 `verify/` pins the retired Rust generator's parity matrix (bead
 rheo-packages-parity-qrd) that `demo/` above cannot exercise without changing

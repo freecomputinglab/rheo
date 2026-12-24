@@ -10,3 +10,7 @@
 version = "0.6.0"
 content_dir = "content"
 formats = ["html"]
+
+# Builds the in-tree @rheo/feeds, released or not.
+[packages.rheo]
+path = "../../.."
