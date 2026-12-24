@@ -278,3 +278,18 @@ starts `BEGIN:VCALENDAR`, holds two `BEGIN:VTODO`, three `BEGIN:VEVENT`, two
 `type="text/calendar"`.
 
 PASS — pinned by `verify/run.sh`.
+
+## iCalendar build failures
+
+`verify/ics-fail` is built once per `--input case=<name>`; each build exits
+non-zero with the package's own message.
+
+- `zoned-until`: a zoned Event whose recurrence rule has a local `until`
+  names the rule's `until` and asks for `Z` or `count`.
+- `no-start`: an Event with no `start` says it is a JSCalendar Event with no `start`.
+- `ics-limit`: `limit` on an ics feed says the feed takes no `limit`.
+- `group-no-uid`: a Group member with no `uid` says it has no `uid`.
+- `duplicate-uid`: two components sharing a UID say the UID is used by more
+  than one calendar component.
+
+PASS — pinned by `verify/run.sh`.

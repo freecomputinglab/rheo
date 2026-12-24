@@ -16,7 +16,7 @@ trap 'rm -rf "$log_dir"' EXIT
 fail=0
 note() { echo "FAIL: $*"; fail=1; }
 
-for d in no-title no-configure override ics; do
+for d in no-title no-configure override ics ics-fail; do
   rm -rf "$d/build"
 done
 
@@ -136,7 +136,25 @@ else
     || note "ics: index.html carries no text/calendar autodiscovery link"
 fi
 
-for d in no-title no-configure override ics; do
+# ---- iCalendar build failures: each malformed calendar must fail the build
+# with the package's own message. One fixture, one `--input case=` per failure.
+echo "== ics-fail (each case must fail, with the package's message) =="
+for pair in \
+  'zoned-until:recurrence rule whose' \
+  'no-start:JSCalendar Event with no' \
+  'ics-limit:takes no `limit`' \
+  'group-no-uid:has no `uid`' \
+  'duplicate-uid:is used by more than one calendar component'; do
+  c="${pair%%:*}"; msg="${pair#*:}"
+  if out="$(rheo compile ics-fail --input "case=$c" 2>&1)"; then
+    note "ics-fail $c: build SUCCEEDED, expected it to fail"
+  elif ! printf '%s' "$out" | grep -qF "$msg"; then
+    note "ics-fail $c: build failed, but not with the package's own message — got:"
+    printf '%s\n' "$out"
+  fi
+done
+
+for d in no-title no-configure override ics ics-fail; do
   rm -rf "$d/build"
 done
 
