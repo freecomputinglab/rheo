@@ -1,4 +1,4 @@
-# Bead rheo-packages-parity-qrd, rows 2, 11, 12:
+# Three per-feed cases in one project:
 #   - row 2: no `author:` on this project's one `feed(...)` call — must emit
 #     the default `<author><name>Rheo</name></author>`.
 #   - row 11: `<published>` distinct from `<updated>` (and omitted when an

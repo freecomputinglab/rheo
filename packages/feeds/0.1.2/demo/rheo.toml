@@ -1,7 +1,6 @@
 # Exercises @rheo/feeds's headline capability: a spine-filtered feed of
 # posts (feed.xml), with each entry's full page content transcluded in. See
-# content/index.typ for the one `configure(...)` call, and for where a
-# second feed sourced from @rookery/core's `ideas(tags:)` used to live.
+# content/index.typ for the one `configure(...)` call.
 #
 # Needs an UNRELEASED rheo (>= 0.6.0, currently the feat/transclusion line):
 # `<rheo-content>` transclusion and `.rheo/` control assets (the

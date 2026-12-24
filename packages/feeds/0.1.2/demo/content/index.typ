@@ -44,13 +44,6 @@ One Atom feed comes out of this small site:
 - `feed.xml` — the three dated posts under `posts/`, selected by filtering
   the spine on each vertebra's handle.
 
-// A SECOND feed used to live here too — `notes.xml`, sourced from
-// `@rookery/core`'s (formerly `@rheo/rookery`'s) `ideas(tags:)` primitive
-// rather than this package's own `<feeds:item>` beacon protocol, and the
-// more interesting half of what this demo showed: a minted note page's
-// FULL CONTENT transcluded into a feed entry via `content: "html"`. It was
-// dropped when the rookery family moved to its own repository
-// (`freecomputinglab/rookery`) and this repo stopped carrying a working
-// copy of it. See this package's readme, "Sourcing from another package",
-// for the worked example in prose, and revisit once a project here depends
-// on `@rookery/core` again.
+// The demo ships one feed. The worked example of a feed sourced through
+// `ideas(tags:)` from `@rookery/core` is in this package's readme, under
+// "Sourcing from another package".

@@ -1,4 +1,4 @@
-# Observed output — bead rheo-packages-parity-qrd
+# Observed output of the feed parity matrix
 
 Recorded from one real compile of each fixture (`demo/` and the three
 `verify/*/` projects) under the `feat/transclusion` branch build of rheo

@@ -1,5 +1,5 @@
-// Bead rheo-packages-parity-qrd, rows 2/11/12. See ../rheo.toml for the
-// row-by-row summary; ../../run.sh (well, ../run.sh) for the assertions.
+// Per-entry overrides composed over spine(). See ../rheo.toml for the
+// case-by-case summary; ../run.sh for the assertions.
 //
 // This page itself is undated, so its own raw entry from `spine()` (page
 // "index.html") has neither `published` nor `updated` and is dropped by

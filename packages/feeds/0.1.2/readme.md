@@ -381,12 +381,7 @@ replaces.
 Reach for this first whenever the data you want to syndicate already has a
 synchronous accessor — a function you can call, right now, that hands back an
 array. `@rookery/core`'s (formerly `@rheo/rookery`'s) `ideas(tags:)` is
-exactly that. This recipe used to live, verbatim, in
-`demo/content/index.typ`, building a second feed (`notes.xml`) alongside the
-one the demo still ships; it was dropped from the demo when the rookery
-family moved to its own repository (`freecomputinglab/rookery`) and this
-repo stopped carrying a working copy of it to import against. The pattern
-itself is unchanged and worth keeping here as a worked example:
+exactly that. The worked example below shows the pattern:
 
 ```typst
 #import "@rheo/feeds:0.1.2": feed, configure, spine
@@ -683,9 +678,8 @@ comes from composing a small function over a built-in source (`spine()`,
 already built for that page — every other field (`published`, `categories`,
 `author`, ...) passes through untouched. This composes with any source, not
 only `spine()`, and needs no `#set document` on the overridden page at all.
-See `verify/override/` for a working fixture (bead rheo-packages-parity-qrd,
-rows 2, 11, 12) — its `content/index.typ` is this exact pattern, adjusted only
-to that fixture's own page names.
+See `verify/override/` for a working fixture — its `content/index.typ` is
+this exact pattern, adjusted only to that fixture's own page names.
 
 ## Migrating from the retired Rust feed generator
 
@@ -784,14 +778,9 @@ page content transcluded in.
   above). One of them (`posts/deep/three.typ`) is nested a directory deep, to
   show the entry model doesn't care.
 
-A SECOND feed used to live here too — `notes.xml`, sourced through
-`ideas(tags:)` from `@rookery/core` (formerly `@rheo/rookery`) exactly as
-shown in "Sourcing from another package" above, and the demo's only exercise
-of a MINTED (rather than compiled) page being transcluded into a feed entry.
-It was dropped when the rookery family moved to its own repository
-(`freecomputinglab/rookery`) and this repo stopped carrying a working copy
-of it to import against; see that section for where the worked example
-lives on.
+The demo does not pin a MINTED (rather than compiled) page being transcluded
+into a feed entry. The worked example of a feed sourced through `ideas(tags:)`
+from `@rookery/core` is in "Sourcing from another package" above.
 
 `demo/rheo.toml` sets `[packages.rheo] path` to this checkout's `packages/`
 directory, so the demo builds the in-tree `@rheo/feeds`, released or not.
@@ -824,8 +813,7 @@ Like the demo, every fixture's `rheo.toml` points the `rheo` namespace at this
 checkout's `packages/` directory, so `demo/` and `verify/` build the in-tree
 version of this package, released or not.
 
-`verify/` pins the retired Rust generator's parity matrix (bead
-rheo-packages-parity-qrd) that `demo/` above cannot exercise without changing
+`verify/` pins the parity cases that `demo/` above cannot exercise without changing
 what that demo demonstrates: a `feed(...)` call missing `title` (must fail the
 build), a project that imports the package but never calls `configure(...)`
 (must mint nothing), and per-entry overrides composed over `spine()` (see

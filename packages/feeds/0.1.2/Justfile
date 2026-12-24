@@ -23,7 +23,7 @@ test:
 #
 # It proves the headline capability — a project minting an Atom feed from its
 # own marrow. A second feed, sourced from another package's accessor, is the
-# readme's "Sourcing from another package" recipe.
+# readme's "Sourcing from another package: the `ideas(tags:)` recipe" section.
 demo:
     rheo compile demo
 

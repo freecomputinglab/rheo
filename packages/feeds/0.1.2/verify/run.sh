@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pins the rows of bead rheo-packages-parity-qrd's parity matrix that cannot
+# Pins the parity cases that cannot
 # coexist with ../demo's own content/config: each needs a project that
 # configures something ../demo deliberately does NOT (no title, no
 # `configure(...)` call at all, or entry overrides composed over `spine()`).

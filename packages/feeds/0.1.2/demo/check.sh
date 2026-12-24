@@ -9,19 +9,12 @@
 # ../verify/atomlib.py — add to that module rather than copying them into a
 # third script.
 #
-# A SECOND feed used to live in this demo too — `notes.xml`, sourced from
-# `@rookery/core`'s (formerly `@rheo/rookery`'s) `ideas(tags:)` primitive,
-# and the one place this demo pinned rheo 0.6.0's transclusion of a MINTED
-# (rather than compiled) page's full content into a feed entry. It was
-# dropped, along with the assertions below that pinned it, when the rookery
-# family moved to its own repository and this repo stopped carrying a
-# working copy of it. See content/index.typ for where the example went; the
-# xml:base coverage below still pins ordinary vertebra-page transclusion,
-# which `feed.xml` alone continues to exercise.
+# The xml:base coverage below pins ordinary vertebra-page transclusion, which
+# `feed.xml` alone exercises.
 #
-# ALSO pins the parity matrix of bead rheo-packages-parity-qrd (rows 1, 3, 5,
-# 6, 8, 9, 10 land here — see ../verify/ for rows 2, 4, 7, 11, 12, which
-# cannot coexist with this demo's own content/config). Each block below is
+# ALSO pins the feed parity cases that land here (rows 1, 3, 5, 6, 8, 9, 10
+# of EXPECTED.md). See ../verify/ for the rest, which cannot coexist with this
+# demo's own content/config. Each block below is
 # labelled with its row number. Row 9 — entry title from the AUTHORED
 # `#set document(title: ..)`, not spine()'s filename-derived fallback — was
 # recorded unpinnable in ../verify/EXPECTED.md until bead rheo-packages-mxqa
