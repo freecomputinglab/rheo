@@ -8,7 +8,9 @@ labels:
 - feat-feeds-advertise
 deps:
 - blocked-by:rh-feeds-writes-icalendar-af3b10e6
-closed: false
+- blocked-by:rh-feeds-fixtures-build-the-in-tree-version-d832a612
+closed: true
+closed-at: 2026-12-24T10:43:16+01:00
 ---
 ## Goal
 

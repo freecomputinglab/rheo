@@ -8,7 +8,9 @@ labels:
 - feat-feeds-calendar
 deps:
 - blocked-by:rh-feeds-writes-icalendar-af3b10e6
-closed: false
+- blocked-by:rh-feeds-fixtures-build-the-in-tree-version-d832a612
+closed: true
+closed-at: 2026-12-24T10:41:09+01:00
 ---
 ## Goal
 
@@ -32,9 +34,10 @@ Paths are relative to `/home/lox/code/_tangled/fcl.ohrg.org/rheo/packages`. Prec
 ## Steps
 
 1. In `feeds/0.1.2/src/lib.typ`, extend the `ics` lowering with the table above (helpers beside the existing `_ics-*` ones). Accept `Group` where the earlier bird rejected it.
-2. Tests in `test/units.typ`: a weekly Event with `byDay` mo and we and `until` gives `RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=...`; an excluded override gives one `EXDATE`; `timeZone: "Europe/Lisbon"` gives `DTSTART;TZID=Europe/Lisbon:...`; a Group of one Event and one Task gives one `VEVENT` and one `VTODO`, each with the group's title in `CATEGORIES`; a patch override gives a second `VEVENT` with `RECURRENCE-ID`.
-3. Extend `verify/ics/` with one recurring Event and one Group, and its `run.sh` row with `grep -c 'RRULE:'` and `grep -c 'BEGIN:VEVENT'` counts. Update `verify/EXPECTED.md`.
-4. Readme "Calendars" section: add the table rows and the `VTIMEZONE` sentence.
+2. Fix two gaps in the lowering that landed with `format: "ics"`: in `_ics-date` (`rg -nF '#let _ics-date(' feeds/0.1.2/src/lib.typ`), a value with no time part (`YYYY-MM-DD`) passed without `showWithoutTime` currently comes out as `20270304` with no `T`, which is malformed; write it as `;VALUE=DATE:` instead. In the component builder, clamp or reject `priority` outside 0-9 (RFC 5545 `PRIORITY` is 0-9), failing the build naming the entry.
+3. Tests in `test/units.typ`: a date-only `start` without `showWithoutTime` gives `DTSTART;VALUE=DATE:...`; a weekly Event with `byDay` mo and we and `until` gives `RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=...`; an excluded override gives one `EXDATE`; `timeZone: "Europe/Lisbon"` gives `DTSTART;TZID=Europe/Lisbon:...`; a Group of one Event and one Task gives one `VEVENT` and one `VTODO`, each with the group's title in `CATEGORIES`; a patch override gives a second `VEVENT` with `RECURRENCE-ID`.
+4. Extend `verify/ics/` with one recurring Event and one Group, and its `run.sh` row with `grep -c 'RRULE:'` and `grep -c 'BEGIN:VEVENT'` counts. Update `verify/EXPECTED.md`.
+5. Readme "Calendars" section: add the table rows and the `VTIMEZONE` sentence.
 
 ## Non-goals
 
