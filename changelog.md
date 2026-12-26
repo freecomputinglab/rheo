@@ -1,4 +1,4 @@
-# Unreleased — user-visible changes
+# 0.7.1 — user-visible changes
 
 ## VS Code's Tinymist extension can run `rheo lsp`
 
@@ -12,6 +12,24 @@ by running `<serverPath> probe`, which rheo now answers with a hidden
 Release builds of rheo now carry tinymist, so `rheo lsp` needs nothing else
 installed. A build from `cargo install` still uses the `tinymist` on `PATH`,
 and `RHEO_TINYMIST=<path>` selects another.
+
+## Project CSS loads after package CSS
+
+Package stylesheets and scripts are now linked before the project's own, so a
+project's rules win over a package's rules of equal specificity. A site that
+relied on a package's rule winning may look different.
+
+## Packages can load their scripts first with `js_first`
+
+A package that sets `js_first = true` under `[tool.rheo.html]` in its
+`typst.toml` has its scripts loaded before every other script on the page,
+without `defer`. It suits a runtime that other packages' scripts read as they
+load, such as `@rheo/rehydrate`.
+
+## A package's missing asset is reported
+
+rheo now warns when a stylesheet or script that a package declares in its
+`typst.toml` does not exist, instead of leaving it out silently.
 
 # 0.7.0 — user-visible changes
 

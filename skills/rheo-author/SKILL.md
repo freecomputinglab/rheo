@@ -78,7 +78,7 @@ my-project/
 Defaults (applied when keys are omitted):
 
 ```toml
-version = "0.7.0"
+version = "0.7.1"
 content_dir = "./"
 build_dir   = "build"
 formats     = ["pdf", "html", "epub"]
