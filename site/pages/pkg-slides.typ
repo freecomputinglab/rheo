@@ -11,7 +11,7 @@ Write a talk's script in Typst, insert slides into sections of it (also written 
 Import the package at the top of your slides source file:
 
 ```typ
-#import "@rheo/slides:0.1.0": template, slide
+#import "@rheo/slides:0.1.1": template, slide
 ```
 
 == Defining slides

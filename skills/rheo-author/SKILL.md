@@ -394,7 +394,7 @@ Atom only. Requires rheo >= 0.6.0 (the package asserts this itself and fails
 the build below that floor).
 
 ```typst
-#import "@rheo/feeds:0.1.0": feed, configure, spine
+#import "@rheo/feeds:0.1.3": feed, configure, spine
 
 #configure(feeds: (
   feed(
@@ -460,9 +460,10 @@ A built-in source takes its options and *returns* the source, so call it as
 function that then refuses the positional `cfg` and fails with
 `error: unexpected argument`.
 
-`@rheo/rookery` notes are syndicated the direct way first: a hand-written
-source calls `ideas(tags:)` and reshapes its rows onto the entry shape (see
-the package readme's "Sourcing from another package" for the worked recipe).
+`@rookery/core` notes are syndicated the direct way first: `idea-source(..)`
+reads `ideas()` and returns a ready-made source (`sources:
+(idea-source(tagged: "note"),)`), or a hand-written source reshapes the rows
+of `ideas(tagged:)` onto the entry shape.
 `#show: rookery.with(syndicate: true)` is the fallback — it makes each minted
 note page emit a `<feeds:item>` beacon for `items()` to pick up, for sources
 with no accessor to call.
@@ -882,13 +883,13 @@ Gotcha: `[tool.rheo]` must be the LAST table in the file. A
 `[tool.rheo.<format>]` subtable declared after it would capture `min_version`
 into that subtable instead.
 
-## Notes (`@rheo/rookery`)
+## Notes (`@rookery/core`)
 
 Zettelkasten-style atomic notes — interlinked, transcludable, with their own
 minted pages under rheo.
 
 ```typst
-#import "@rheo/rookery:0.5.0": idea, window
+#import "@rookery/core:0.2.1": idea, window
 
 #idea("etal")[A pinned note — id is always `idea:etal`.]
 #window("etal")   // transcludes it inline, foldable
@@ -901,16 +902,15 @@ needs nothing extra. `#show: rookery.with(...)` (optional) wires up
 prefix/theme/bibliography config; see the package readme for the full option
 set.
 
-`tagged-idea(tag, value: none)` returns an `#idea` variant that prepends a tag,
-so a project builds its own constructors — two lines get the familiar pair
-back:
+A project builds its own constructors over `idea`'s `tag:` argument — two
+lines get the familiar pair:
 
 ```typst
-#let note = tagged-idea("note")
-#let todo = tagged-idea("todo")
+#let note = idea.with(tag: "note")
+#let todo = idea.with(tag: "todo")
 ```
 
-There is no exported `#note`/`#todo` as of 0.5.0; the factory replaced them.
+There is no exported `#note`/`#todo`, and no `tagged-idea`.
 
 A note's tags are a DICTIONARY — keys are tag names, values are arbitrary Typst
 values, `none` for a plain tag — and `tags:` accepts `none`, a string, an array
@@ -920,20 +920,19 @@ unordered. `show-tags:` renders pills for flat tags only (value `none`), while
 
 Note ids are FLAT and globally unique (`idea:name`, no per-file prefix) — a
 note keeps its id when it moves between files, and a duplicate id is a build
-error naming it. `#ideas()` (inside `#context`) hands back every note as
-data — `id`/`name`/`title`/`text`/`tags`/`body`/`href`/`page`/`minted`/
-`updated` per entry, where `tags` is a flat array of every tag NAME — the seam
-for a custom index, feed, or search over the corpus; see "Sourcing from another
-package" in the Feeds section above for the worked recipe feeding
-`@rheo/feeds` from it. Tag VALUES are deliberately kept off those rows: reach
+error naming it. `#ideas(tagged:, match:)` (inside `#context`) hands back every note as
+data — `id`/`name`/`title`/`text`/`tags`/`body`/`href`/`page`/`created` per
+entry, where `tags` is a flat array of every tag NAME — the seam for a custom
+index, feed, or search over the corpus; `idea-source(..)` feeds
+`@rheo/feeds` from it directly (see the Feeds section above). Tag VALUES are deliberately kept off those rows: reach
 for `tag-data()` (bulk, id → dict) or `tag-value(name, key, default: none)`.
 
-Two sibling packages build on that tag dictionary: `@rheo/rookery-dates`
-(`scheduled`/`deadline` dates, merged in through `tags:`) and
-`@rheo/rookery-todos` (todos, epics and a dependency DAG).
+Sibling packages under `@rookery/` (`todos`, `events`, `courses`, ...) build on
+that tag dictionary.
 
-Full docs: `rheo-packages/rookery/<version>/readme.md`; a worked multi-page
-example lives at `rookery.ohrg.org`.
+Full docs: the `@rookery/core` readme, in the rookery repo's
+`packages/core/<version>/readme.md`; a worked multi-page example lives at
+`rookery.ohrg.org`.
 
 ## Marrow (`.marrow.typ`)
 
@@ -1158,7 +1157,7 @@ The `@rheo/slides` package compiles a single `.typ` file to both a RevealJS HTML
 ### Import
 
 ```typst
-#import "@rheo/slides:0.1.0": template, slide
+#import "@rheo/slides:0.1.1": template, slide
 ```
 
 ### Defining slides

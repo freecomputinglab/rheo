@@ -18,7 +18,7 @@ Run `typst info` to see your package cache path.
 Once you have cloned rheo and linked `packages/` as per above, you can import these packages through the `@rheo` namespace in any Typst file.
 
 ```typ
-#import "@rheo/slides:0.1.0": slides
+#import "@rheo/slides:0.1.1": template, slide
 ```
 
 `@rheo/sitemap` also ships spine-derived views (`sitemap`, `blogfeed`,

@@ -458,7 +458,7 @@ in core reads it today — it rides along for a plugin that might one day
 declare a matching `AssetConfig` name.
 
 **Could not verify: the "`[tool.rheo]` must come last" ordering claim.**
-`rheo-packages/feeds/0.1.0/typst.toml` carries a comment asserting
+`packages/feeds/0.1.3/typst.toml` carries a comment asserting
 `[tool.rheo]` (holding `min_version`) must be the last table in the file, or a
 later `[tool.rheo.<format>]` subtable would "capture `min_version` into the
 subtable instead." Testing both orderings directly against the exact `toml`

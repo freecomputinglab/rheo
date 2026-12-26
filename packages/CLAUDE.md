@@ -19,7 +19,7 @@ a git-backed namespace. See that repo's `CLAUDE.md` and this repo's
 `rheo-packages-prerelease-coords` decision record (`br show
 rheo-packages-prerelease-coords-c48`) for why. Nothing in this repo imports
 across that boundary any more — `feeds`'s demo used to source a second feed
-from `@rookery/core`'s `ideas(tags:)`; see `feeds/0.1.2/readme.md`,
+from `@rookery/core`'s `ideas(tagged:)`; see `feeds/0.1.3/readme.md`,
 "Sourcing from another package", for where that worked example lives on.
 
 ## Build
@@ -229,7 +229,7 @@ and `dist/` (the JS bundle).
 A package can contribute data to another package it has no import
 relationship with, in either direction, by emitting a `#metadata((..))
 <label>` beacon and letting the other side `query()` for it back.
-`@rheo/feeds`'s `<feeds:item>` protocol (`feeds/0.1.0/src/lib.typ`'s
+`@rheo/feeds`'s `<feeds:item>` protocol (`feeds/0.1.3/src/lib.typ`'s
 `items()`/`item()`) is the first instance of this pattern in the repo: any
 vertebra, or any package, can emit `#metadata((title: ..., ...))
 <feeds:item>`, and its `items()` source reads every one of them back

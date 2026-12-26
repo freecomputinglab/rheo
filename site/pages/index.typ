@@ -1,4 +1,4 @@
-#import "@rheo/sidebar:0.1.0": sidebar
+#import "@rheo/sidebar:0.1.1": sidebar
 
 #let rheo-version = "0.7.0"
 #let code-with-version(lang: none, body) = raw(

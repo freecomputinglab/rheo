@@ -19,7 +19,7 @@ It asserts that floor itself rather than failing quietly on an older Rheo, which
 Import the package in whichever vertebra you want to configure your feeds from:
 
 ```typ
-#import "@rheo/feeds:0.1.0": feed, configure, spine
+#import "@rheo/feeds:0.1.3": feed, configure, spine
 ```
 
 == Configuring a feed
@@ -273,32 +273,12 @@ Only `title` is mandatory on the way in; the package resolves the rest, and chec
 == Sourcing from another package
 
 Because a source is only a function, a package that already exposes its own data can be read directly.
-`@rheo/rookery`'s labelled notes are the case to reach for first: `ideas(tags:)` hands back an array of every matching note, synchronously, so a source can call it rather than going by way of a beacon.
-Rookery's own `href` field is relative to wherever a note happens to be read from, and a source runs at the bundle root, so the leading `../` run has to be stripped first:
+`@rookery/core`'s labelled notes are the case to reach for first, and `idea-source(..)` is the source it ships for them: it reads the notes synchronously, with no beacon, and returns entries already in the shape `@rheo/feeds` expects.
+`tagged:` selects notes by tag:
 
 ```typ
-#import "@rheo/feeds:0.1.0": feed, configure
-#import "@rheo/rookery:0.5.0": ideas
-
-#let root-relative(h) = {
-  let out = h
-  while out.starts-with("../") { out = out.slice(3) }
-  out
-}
-
-#let from-ideas(tags: none) = cfg => (
-  ideas(tags: tags)
-    .filter(e => e.href != none and e.updated != none)
-    .map(e => (
-      id: e.id,
-      title: e.text,
-      page: root-relative(e.href),
-      updated: e.updated,
-      published: e.minted,
-      summary: e.body,
-      categories: e.tags,
-    ))
-)
+#import "@rheo/feeds:0.1.3": feed, configure
+#import "@rookery/core:0.2.1": idea-source
 
 #configure(feeds: (
   feed(
@@ -306,15 +286,15 @@ Rookery's own `href` field is relative to wherever a note happens to be read fro
     title: "My Site --- Notes",
     base-url: "https://example.com",
     content: none,
-    sources: (from-ideas(tags: "note"),),
+    sources: (idea-source(tagged: "note"),),
   ),
 ))
 ```
 
-Neither package imports the other: `from-ideas` is a plain function reshaping rookery's own row shape (`href`, `text`, `minted`) into the entry shape `@rheo/feeds` expects (`page`, `title`, `published`).
-Reshaping one vocabulary into the other is the project's job, and getting it wrong surfaces at build time as `dictionary does not contain key "page"` --- an error naming the key you asked for rather than the one that exists, so read the accessor's own row shape rather than assuming it matches the entry table above.
-The parentheses wrapping the `.filter(...).map(...)` chain are load-bearing, not decorative#footnote[Spread across lines without them, the chained calls fall out of the `#let`'s single expression and back into markup, which typesets as a paragraph of code rather than binding a function.].
-`content: none` is required here rather than a preference --- a rookery note's page is minted rather than compiled, so it has no rendered body to splice into an entry, and these entries carry rookery's plain-text `body` as a summary instead.
+Neither package imports the other: rookery's `idea-source` is a plain function from `cfg` to an array of entries, which is all a source is.
+`content: none` is required here rather than a preference --- a rookery note's page is minted rather than compiled, so it has no rendered body to splice into an entry.
+
+A source of your own, written against rookery's `ideas(tagged:)`, works the same way; reshaping its row (`href`, `text`, `created`) into the entry shape (`page`, `title`, `published`) is then your job, and getting it wrong surfaces at build time as `dictionary does not contain key "page"` --- an error naming the key you asked for rather than the one that exists.
 
 Anything with its own array-returning accessor becomes a source the same way, in a few lines that reshape its fields into the entry table above.
 
