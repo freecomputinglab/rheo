@@ -22,7 +22,8 @@ and 24.04), macOS and Windows (MSVC).
 Each build embeds a tinymist (`--features rheo/bundled-tinymist`), so `rheo lsp` needs no separate install. The
 tinymist version and a sha256 digest per target are pinned in `.github/scripts/tinymist.sh`. To bump it, change
 `VERSION` and every per-target digest together, taking the digests from the `sha256.sum` asset of the upstream
-release at `github.com/Myriad-Dreamin/tinymist`. The nix package does not bundle tinymist; it puts nixpkgs' on `PATH`.
+release at `github.com/Myriad-Dreamin/tinymist`. The workflow caches the downloaded archive per target, keyed on
+the pinned version and the script's hash, and `fetch` re-checks its digest on every run. The nix package does not bundle tinymist; it puts nixpkgs' on `PATH`.
 
 ## Steps to cut a release
 

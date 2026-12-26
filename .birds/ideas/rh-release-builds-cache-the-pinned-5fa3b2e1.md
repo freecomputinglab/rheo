@@ -7,7 +7,8 @@ priority: 1
 labels:
 - feat-lsp-bundled-tinymist
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T16:57:32+01:00
 ---
 ## Goal
 

@@ -4,8 +4,12 @@
 #
 # Usage:
 #   tinymist.sh version                  print the pinned tinymist version
-#   tinymist.sh fetch <target> <dir>     download, verify and extract tinymist for
-#                                        <target> into <dir>; print the executable's path
+#   tinymist.sh fetch <target> <dir> [<dl-dir>]
+#                                        download, verify and extract tinymist for
+#                                        <target> into <dir>; print the executable's path.
+#                                        An archive already in <dl-dir> (or $TINYMIST_DL_DIR)
+#                                        is reused when its sha256 still matches the pin;
+#                                        otherwise it is downloaded there. Default: a temp dir.
 #
 # To bump: change VERSION and every digest below together, taking the digests
 # from the `sha256.sum` asset of the upstream release. The digests are pinned
@@ -46,9 +50,10 @@ extract_zip() { # <zip> <dir>
   fi
 }
 
-fetch() { # <target> <dest-dir>
-  local target=${1:?usage: tinymist.sh fetch <target> <dest-dir>}
-  local dest=${2:?usage: tinymist.sh fetch <target> <dest-dir>}
+fetch() { # <target> <dest-dir> [<dl-dir>]
+  local target=${1:?usage: tinymist.sh fetch <target> <dest-dir> [<dl-dir>]}
+  local dest=${2:?usage: tinymist.sh fetch <target> <dest-dir> [<dl-dir>]}
+  local dl=${3:-${TINYMIST_DL_DIR:-}}
   local want ext exe tool
   want=$(printf '%s\n' "$DIGESTS" | awk -v t="$target" '$1 == t {print $2}')
   if [ -z "$want" ]; then
@@ -65,11 +70,24 @@ fetch() { # <target> <dest-dir>
   work=$(mktemp -d)
   trap "rm -rf '$work'" EXIT
   local archive="$work/tinymist-$target.$ext"
-  curl -fsSL -o "$archive" "$BASE_URL/tinymist-$target.$ext"
-
   local got
+  if [ -n "$dl" ]; then
+    mkdir -p "$dl"
+    archive="$dl/tinymist-$target.$ext"
+    # A cached archive is only reused when it still matches the pin.
+    if [ -f "$archive" ] && [ "$(sha256_of "$archive")" != "$want" ]; then
+      echo "cached tinymist-$target.$ext does not match the pinned digest; downloading again" >&2
+      rm -f "$archive"
+    fi
+  fi
+  if [ ! -f "$archive" ]; then
+    curl -fsSL -o "$archive.part" "$BASE_URL/tinymist-$target.$ext"
+    mv "$archive.part" "$archive"
+  fi
+
   got=$(sha256_of "$archive")
   if [ "$got" != "$want" ]; then
+    [ -z "$dl" ] || rm -f "$archive"
     echo "tinymist-$target.$ext digest mismatch: pinned $want, got $got" >&2
     exit 1
   fi
@@ -94,5 +112,5 @@ fetch() { # <target> <dest-dir>
 case "${1:-}" in
   version) echo "$VERSION" ;;
   fetch) shift; fetch "$@" ;;
-  *) echo "usage: tinymist.sh version | fetch <target> <dest-dir>" >&2; exit 2 ;;
+  *) echo "usage: tinymist.sh version | fetch <target> <dest-dir> [<dl-dir>]" >&2; exit 2 ;;
 esac
