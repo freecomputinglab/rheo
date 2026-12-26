@@ -83,10 +83,13 @@ mod bundled {
                 "-",
                 env!("RHEO_BUNDLED_TINYMIST_HASH")
             ));
-        Extraction { dir }
+        let extraction = Extraction { dir };
+        let path = extraction
             .run(GzDecoder::new(GZ))
             .inspect_err(|err| warn!(%err, "could not extract the bundled tinymist"))
-            .ok()
+            .ok()?;
+        extraction.prune_stale_siblings();
+        Some(path)
     }
 }
 
@@ -133,6 +136,26 @@ impl Extraction {
             // Another `rheo lsp` renamed its copy into place first.
             Err(_) if target.is_file() => Ok(target),
             Err(err) => Err(err.error),
+        }
+    }
+
+    /// Removes every sibling of `dir` left behind by other tinymist versions.
+    /// Failures are only logged: another `rheo lsp` may still be running an
+    /// old copy, and on Windows its executable is locked.
+    fn prune_stale_siblings(&self) {
+        let Some(parent) = self.dir.parent() else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return;
+        };
+        for path in entries.filter_map(|entry| entry.ok()).map(|e| e.path()) {
+            if path == self.dir || !path.is_dir() {
+                continue;
+            }
+            if let Err(err) = std::fs::remove_dir_all(&path) {
+                tracing::debug!(%err, path = %path.display(), "could not prune a stale tinymist extraction");
+            }
         }
     }
 }
@@ -196,5 +219,26 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o111, 0o111, "extracted tinymist is not executable");
         }
+    }
+
+    #[test]
+    fn pruning_keeps_only_the_current_extraction() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        for stale in ["0.15.0-old", "0.14.9-older"] {
+            let dir = tmp.path().join(stale);
+            std::fs::create_dir_all(&dir).expect("stale dir");
+            std::fs::write(dir.join("tinymist"), b"stale").expect("stale file");
+        }
+        let extraction = Extraction {
+            dir: tmp.path().join("0.15.14-abc"),
+        };
+        let path = extraction.run(&b"current"[..]).expect("extraction");
+        extraction.prune_stale_siblings();
+        let names: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["0.15.14-abc"]);
+        assert!(path.is_file());
     }
 }
