@@ -135,6 +135,11 @@ opt-level = 3
 lto = true
 codegen-units = 1
 
+# The bundled-tinymist build script gzips a ~78 MB binary; at the build-script
+# default opt-level 0 that takes about 20 s on every release build.
+[profile.release.build-override]
+opt-level = 3
+
 [profile.local-dev]
 inherits = "dev"
 

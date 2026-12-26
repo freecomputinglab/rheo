@@ -44,7 +44,9 @@
         };
       in
       {
-        packages.default = craneLib.buildPackage {
+        # Built without the bundled-tinymist feature (upstream's linux binaries
+        # do not run on NixOS); `rheo lsp` finds nixpkgs' tinymist on PATH.
+        packages.rheo-unwrapped = craneLib.buildPackage {
           inherit cargoArtifacts src;
 
           buildInputs = with pkgs; [
@@ -57,6 +59,16 @@
             rustToolchain
             git
           ];
+        };
+
+        packages.default = pkgs.symlinkJoin {
+          name = "rheo-${self.packages.${system}.rheo-unwrapped.version}";
+          paths = [ self.packages.${system}.rheo-unwrapped ];
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          postBuild = ''
+            wrapProgram $out/bin/rheo --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.tinymist ]}
+          '';
+          meta.mainProgram = "rheo";
         };
 
         devShells.default = pkgs.mkShell {

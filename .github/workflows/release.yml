@@ -63,8 +63,16 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      # The pinned tinymist is embedded in rheo by the bundled-tinymist feature.
+      - name: Fetch tinymist
+        shell: bash
+        run: |
+          tool=$(.github/scripts/tinymist.sh fetch ${{ matrix.target }} "$RUNNER_TEMP/tinymist")
+          echo "RHEO_BUNDLED_TINYMIST=$tool" >> "$GITHUB_ENV"
+          echo "RHEO_BUNDLED_TINYMIST_VERSION=$(.github/scripts/tinymist.sh version)" >> "$GITHUB_ENV"
+
       - name: Build
-        run: cargo build --locked --release --bin rheo --target ${{ matrix.target }}
+        run: cargo build --locked --release --bin rheo --features rheo/bundled-tinymist --target ${{ matrix.target }}
 
       - name: Zip
         if: runner.os != 'Windows'

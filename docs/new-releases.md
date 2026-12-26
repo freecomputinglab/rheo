@@ -19,6 +19,11 @@ environment. They publish the zips the dry run built, not a rebuild.
 It builds all six targets on native runners with plain `cargo build`: `x86_64`/`aarch64` for Linux (Ubuntu 22.04
 and 24.04), macOS and Windows (MSVC).
 
+Each build embeds a tinymist (`--features rheo/bundled-tinymist`), so `rheo lsp` needs no separate install. The
+tinymist version and a sha256 digest per target are pinned in `.github/scripts/tinymist.sh`. To bump it, change
+`VERSION` and every per-target digest together, taking the digests from the `sha256.sum` asset of the upstream
+release at `github.com/Myriad-Dreamin/tinymist`. The nix package does not bundle tinymist; it puts nixpkgs' on `PATH`.
+
 ## Steps to cut a release
 
 1. **Open a PR into `main`** that bumps `[workspace.package] version` in `Cargo.toml` (e.g. `0.7.0`) and
