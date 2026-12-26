@@ -3,7 +3,7 @@
 
 = Search
 
-#import "@rookery/search:0.1.1": search-bar, search-index
+#import "@rookery/search:0.2.2": search-bar, search-index
 
 #search-index()
 #search-bar()

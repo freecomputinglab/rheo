@@ -356,7 +356,7 @@ impl Model {
         let label = idea_label(&id);
         let content = format!(
             "#import \"../lib.typ\": demo\n\
-             #import \"@rookery/core:0.1.1\": idea, hyperlink, window\n\
+             #import \"@rookery/core:0.2.1\": idea, hyperlink, window\n\
              #show ref: hyperlink\n\
              #show: demo\n\n\
              = Note s{k}\n\n\

@@ -255,19 +255,23 @@ impl Scenario {
     }
 }
 
-/// Resolves the rookery checkout to test scenarios against: the `ROOKERY_DIR`
-/// env var if set, else `<CARGO_MANIFEST_DIR>/../rookery`. Returns `Some`
-/// only if `core/0.1.1/typst.toml` exists under it — i.e. it genuinely looks
-/// like a rookery checkout, not just a directory that happens to exist.
+/// Resolves the rookery package namespace root to test scenarios against: the
+/// `packages/` directory of the checkout named by the `ROOKERY_DIR` env var,
+/// else of `<CARGO_MANIFEST_DIR>/../../rookery` (a sibling of this repo).
+/// Returns `Some` only if `packages/core/<version>/typst.toml` exists for some
+/// version, so it genuinely looks like a rookery checkout without pinning a
+/// release.
 pub fn rookery_dir() -> Option<PathBuf> {
-    let candidate = match std::env::var("ROOKERY_DIR") {
+    let checkout = match std::env::var("ROOKERY_DIR") {
         Ok(dir) => PathBuf::from(dir),
-        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rookery"),
+        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rookery"),
     };
-    candidate
-        .join("core/0.1.1/typst.toml")
-        .is_file()
-        .then_some(candidate)
+    let packages = checkout.join("packages");
+    let has_core = fs::read_dir(packages.join("core"))
+        .ok()?
+        .flatten()
+        .any(|version| version.path().join("typst.toml").is_file());
+    has_core.then_some(packages)
 }
 
 /// Replaces the `ROOKERY_DIR` placeholder in `project`'s `rheo.toml` with the
@@ -276,8 +280,8 @@ pub fn rookery_dir() -> Option<PathBuf> {
 pub fn rookery_setup(project: &Path) {
     let dir = rookery_dir().unwrap_or_else(|| {
         panic!(
-            "rookery_setup: no rookery checkout found — set ROOKERY_DIR or check out \
-             ../rookery next to this project"
+            "rookery_setup: no rookery checkout found — set ROOKERY_DIR to a checkout \
+             or check out rookery next to the rheo repo (needs packages/core/<version>/)"
         )
     });
     let rheo_toml = project.join("rheo.toml");

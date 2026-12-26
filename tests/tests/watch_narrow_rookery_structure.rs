@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use walkdir::WalkDir;
 
 const N13_V1: &str = "#import \"../lib.typ\": demo\n\
-#import \"@rookery/core:0.1.1\": idea, hyperlink\n\
+#import \"@rookery/core:0.2.1\": idea, hyperlink\n\
 #show ref: hyperlink\n\
 #show: demo\n\
 \n\
@@ -23,7 +23,7 @@ const N13_V1: &str = "#import \"../lib.typ\": demo\n\
 ]\n";
 
 const N13_V2: &str = "#import \"../lib.typ\": demo\n\
-#import \"@rookery/core:0.1.1\": idea, hyperlink\n\
+#import \"@rookery/core:0.2.1\": idea, hyperlink\n\
 #show ref: hyperlink\n\
 #show: demo\n\
 \n\
@@ -351,8 +351,10 @@ fn revert_to_start() {
             }),
             // Compares the settled post-revert tree against the step-1
             // snapshot (the previous step's rebuild has already quiesced by
-            // the time this closure runs), then makes one more harmless
-            // same-bytes write so the runner sees a final rebuild line.
+            // the time this closure runs), then appends a trailing comment to
+            // search.typ so the runner sees a final rebuild line. A same-bytes
+            // write would not do: rheo skips byte-identical rewrites of files
+            // it has already seen.
             Step::new("compare against the initial snapshot", Expect::Any, {
                 let snapshot_path = snapshot_path.clone();
                 let revert_diffs = revert_diffs_for_step.clone();
@@ -364,7 +366,14 @@ fn revert_to_start() {
                     let search_typ = project.join("content/search.typ");
                     let src = fs::read_to_string(&search_typ)
                         .unwrap_or_else(|e| panic!("read {}: {e}", search_typ.display()));
-                    fs::write(&search_typ, src)
+                    // Idempotent: the runner may re-apply this step's edit.
+                    let marker = "\n// final rebuild trigger\n";
+                    let next = if src.ends_with(marker) {
+                        src
+                    } else {
+                        src + marker
+                    };
+                    fs::write(&search_typ, next)
                         .unwrap_or_else(|e| panic!("write {}: {e}", search_typ.display()));
                 }
             }),

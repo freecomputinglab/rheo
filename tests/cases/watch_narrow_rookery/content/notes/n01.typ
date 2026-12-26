@@ -1,5 +1,5 @@
 #import "../lib.typ": demo
-#import "@rookery/core:0.1.1": idea, hyperlink
+#import "@rookery/core:0.2.1": idea, hyperlink
 #show ref: hyperlink
 #show: demo
 
