@@ -12,7 +12,7 @@
 //! against a live directory listing — so the sequence never depends on
 //! timing or on what the previous step's rebuild actually did.
 
-use rheo_tests::helpers::scenario::{Expect, Scenario, Step, rookery_setup};
+use rheo_tests::helpers::scenario::{Expect, Scenario, Step, rookery_core_version, rookery_setup};
 use std::collections::{HashMap, HashSet};
 
 /// A ten-line xorshift64 PRNG — no RNG crate pulled in for one soak test.
@@ -372,9 +372,10 @@ impl Model {
         let id = format!("s{k}a");
         let path = format!("content/notes/s{k}.typ");
         let label = idea_label(&id);
+        let core = rookery_core_version();
         let content = format!(
             "#import \"../lib.typ\": demo\n\
-             #import \"@rookery/core:0.2.1\": idea, hyperlink, window\n\
+             #import \"@rookery/core:{core}\": idea, hyperlink, window\n\
              #show ref: hyperlink\n\
              #show: demo\n\n\
              = Note s{k}\n\n\

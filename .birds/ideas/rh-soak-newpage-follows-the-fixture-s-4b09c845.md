@@ -7,7 +7,8 @@ priority: 1
 labels:
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T17:30:59+01:00
 ---
 ## Problem
 

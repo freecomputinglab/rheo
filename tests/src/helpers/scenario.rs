@@ -274,6 +274,25 @@ pub fn rookery_dir() -> Option<PathBuf> {
     has_core.then_some(packages)
 }
 
+/// The `@rookery/core` version the rookery fixture pins, read from the
+/// `#import "@rookery/core:<v>"` in its `content/lib.typ`. Scenarios that
+/// write inline sources importing core use this so a repin of the fixture
+/// cannot leave them on a second version.
+pub fn rookery_core_version() -> String {
+    let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("cases/watch_narrow_rookery/content/lib.typ");
+    let src = fs::read_to_string(&lib).unwrap_or_else(|e| panic!("read {}: {e}", lib.display()));
+    const MARKER: &str = "@rookery/core:";
+    let start = src
+        .find(MARKER)
+        .unwrap_or_else(|| panic!("no {MARKER} import in {}", lib.display()))
+        + MARKER.len();
+    let len = src[start..]
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(src.len() - start);
+    src[start..start + len].to_string()
+}
+
 /// Replaces the `ROOKERY_DIR` placeholder in `project`'s `rheo.toml` with the
 /// absolute path [`rookery_dir`] resolves, for use as a `Scenario::run` setup
 /// closure. Panics with a clear message if no rookery checkout can be found.

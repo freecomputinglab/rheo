@@ -5,33 +5,40 @@
 //! left over from an earlier rebuild can leak into a later one.
 
 use rheo_tests::helpers::narrow::html_tree_diffs;
-use rheo_tests::helpers::scenario::{Expect, Scenario, Step, rookery_setup};
+use rheo_tests::helpers::scenario::{Expect, Scenario, Step, rookery_core_version, rookery_setup};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use walkdir::WalkDir;
 
-const N13_V1: &str = "#import \"../lib.typ\": demo\n\
-#import \"@rookery/core:0.2.1\": idea, hyperlink\n\
-#show ref: hyperlink\n\
-#show: demo\n\
-\n\
-= Note n13\n\
-\n\
-#idea(\"n13a\", title: [N13 A], tags: (\"alpha\",))[\n\
-  Links to @idea:n01a.\n\
-]\n";
+/// Page n13's source, importing whatever core version the fixture pins.
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
 
-const N13_V2: &str = "#import \"../lib.typ\": demo\n\
-#import \"@rookery/core:0.2.1\": idea, hyperlink\n\
+fn n13(link_text: &str) -> String {
+    let core = rookery_core_version();
+    format!(
+        "#import \"../lib.typ\": demo\n\
+#import \"@rookery/core:{core}\": idea, hyperlink\n\
 #show ref: hyperlink\n\
 #show: demo\n\
 \n\
 = Note n13\n\
 \n\
 #idea(\"n13a\", title: [N13 A], tags: (\"alpha\",))[\n\
-  Links again to @idea:n01a.\n\
-]\n";
+  {link_text} @idea:n01a.\n\
+]\n"
+    )
+}
+
+fn n13_v1() -> String {
+    n13("Links to")
+}
+
+fn n13_v2() -> String {
+    n13("Links again to")
+}
 
 #[test]
 #[ignore = "needs a rookery checkout (ROOKERY_DIR)"]
@@ -43,10 +50,10 @@ fn add_and_remove_pages() {
                 "create page n13",
                 Expect::Any,
                 "content/notes/n13.typ",
-                N13_V1,
+                leak(n13_v1()),
             ),
             Step::new("edit page n13 body", Expect::AnyNarrowed, |project| {
-                fs::write(project.join("content/notes/n13.typ"), N13_V2).unwrap_or_else(|e| {
+                fs::write(project.join("content/notes/n13.typ"), n13_v2()).unwrap_or_else(|e| {
                     panic!("write content/notes/n13.typ: {e}");
                 });
             }),
@@ -55,7 +62,7 @@ fn add_and_remove_pages() {
                 "recreate page n13",
                 Expect::Any,
                 "content/notes/n13.typ",
-                N13_V2,
+                leak(n13_v2()),
             ),
         ],
     };

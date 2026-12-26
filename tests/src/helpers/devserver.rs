@@ -191,11 +191,17 @@ impl DevServer {
     /// Once the rebuild count has grown, this keeps polling until it has held
     /// steady for [`REBUILD_QUIESCE`] — a re-applied `edit` can still be
     /// in flight and trigger one more rebuild, which must not leak into
-    /// whatever the caller does next. Panics with the full log if no new
+    /// whatever the caller does next. Panics at once, with the offending line, if
+    /// a new `rebuild failed` line is logged; otherwise panics with the full log if no new
     /// rebuild line appears within [`REBUILD_TIMEOUT`].
     pub fn edit_and_wait_for_rebuild(&self, edit: impl Fn()) -> String {
         let deadline = Instant::now() + REBUILD_TIMEOUT;
         let initial_count = self.rebuild_lines().len();
+        let initial_failures = self
+            .log()
+            .lines()
+            .filter(|l| l.contains("rebuild failed"))
+            .count();
         let mut last_edit: Option<Instant> = None;
         let mut grown_at: Option<Instant> = None;
         let mut last_count = initial_count;
@@ -207,6 +213,14 @@ impl DevServer {
             if grown_at.is_none() && last_edit.is_none_or(|t| t.elapsed() >= REEDIT_INTERVAL) {
                 edit();
                 last_edit = Some(Instant::now());
+            }
+            if let Some(failed) = self
+                .log()
+                .lines()
+                .filter(|l| l.contains("rebuild failed"))
+                .nth(initial_failures)
+            {
+                panic!("rebuild failed after edit: {failed}\nlog:\n{}", self.log());
             }
             let lines = self.rebuild_lines();
             if lines.len() > last_count {
