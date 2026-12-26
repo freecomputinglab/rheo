@@ -255,6 +255,7 @@ impl PackageManifest {
         }
         merged.js_module = source.js_module;
         merged.js_rehydrate = source.js_rehydrate;
+        merged.js_first = source.js_first;
         Some(merged)
     }
 
@@ -319,6 +320,10 @@ impl PackageManifest {
             .get("js_rehydrate")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let js_first = section
+            .get("js_first")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let copy = section
             .get("copy")
             .and_then(|v| v.as_array())
@@ -344,6 +349,7 @@ impl PackageManifest {
             source_root: self.pkg.source_root.clone(),
             js_module,
             js_rehydrate,
+            js_first,
         })
     }
 
@@ -1007,6 +1013,24 @@ css_stylesheet = "style.css"
         .unwrap();
         let pkg = make_resolved(&pkg_dir, "ns", "pkg", "1.0");
         assert_eq!(PackageManifest::load(&pkg).unwrap().min_version(), None);
+    }
+
+    #[test]
+    fn js_first_is_read_per_block_and_merged_from_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg_dir = make_pkg_dir(tmp.path(), "ns", "pkg", "1.0");
+        std::fs::write(
+            pkg_dir.join("typst.toml"),
+            "[tool.rheo.html]\njs_scripts = \"dist/lib.js\"\njs_first = true\n\n\
+             [tool.rheo.source.html]\njs_scripts = [\"src/a.js\"]\njs_module = true\n",
+        )
+        .unwrap();
+        let pkg = make_resolved(&pkg_dir, "ns", "pkg", "1.0");
+        let manifest = PackageManifest::load(&pkg).unwrap();
+
+        assert!(manifest.assets_for("html", false).unwrap().js_first);
+        // Merged key by key: the source block omits it, so it does not inherit.
+        assert!(!manifest.assets_for("html", true).unwrap().js_first);
     }
 
     #[test]

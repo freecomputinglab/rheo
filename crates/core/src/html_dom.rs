@@ -254,7 +254,11 @@ impl HtmlDom {
             );
             offset += 1;
         }
-        for script in scripts {
+        // A `first` script (`js_first = true`) leads every other script, a
+        // stable partition so each group keeps its own import order.
+        let (first, rest): (Vec<&ScriptRef>, Vec<&ScriptRef>) =
+            scripts.iter().partition(|s| s.first);
+        for script in first.into_iter().chain(rest) {
             head.insert_child_at(insert_pos + offset, Element::create_script(script));
             offset += 1;
         }
@@ -425,11 +429,15 @@ impl Element {
     /// `js_rehydrate = true` ALSO carries a bare `data-rheo-rehydrate`
     /// attribute, regardless of which of those two forms it takes — the flag
     /// is orthogonal to module vs. classic loading.
+    ///
+    /// A classic script with `first` set (`js_first = true`) gets NO `defer`: it
+    /// runs as the parser reaches it, ahead of every deferred or module script,
+    /// which only run after parsing. A `first` module stays a module.
     pub fn create_script(script: &ScriptRef) -> Self {
         let mut attrs: Vec<(&str, &str)> = vec![("src", &script.src)];
         if script.module {
             attrs.push(("type", "module"));
-        } else {
+        } else if !script.first {
             attrs.push(("defer", ""));
         }
         if script.rehydrate {
@@ -762,6 +770,9 @@ pub struct ScriptRef {
     pub module: bool,
     /// Whether to stamp `data-rheo-rehydrate` on the emitted `<script>` tag.
     pub rehydrate: bool,
+    /// Whether the script must run before every other script: emitted ahead of
+    /// them in `<head>`, and as a classic script without `defer`.
+    pub first: bool,
 }
 
 /// [`depth_relative_refs`] for scripts, carrying each one's module and
@@ -774,6 +785,7 @@ pub fn depth_relative_scripts(scripts: &[ScriptRef], output_rel_path: &str) -> V
             src: format!("{prefix}{}", s.src),
             module: s.module,
             rehydrate: s.rehydrate,
+            first: s.first,
         })
         .collect()
 }
@@ -1008,6 +1020,7 @@ mod tests {
             src: src.to_string(),
             module: false,
             rehydrate: false,
+            first: false,
         }
     }
 
@@ -1024,6 +1037,7 @@ mod tests {
                 src: "src/lib.js".to_string(),
                 module: true,
                 rehydrate: false,
+                first: false,
             }],
         )
         .unwrap();
@@ -1051,6 +1065,7 @@ mod tests {
                 src: "src/lib.js".to_string(),
                 module: false,
                 rehydrate: true,
+                first: false,
             }],
         )
         .unwrap();
@@ -1072,6 +1087,60 @@ mod tests {
         assert!(!result.contains("data-rheo-rehydrate"));
     }
 
+    /// A `first` script leads every other script, loses `defer`, and the two
+    /// groups keep their own relative order.
+    #[test]
+    fn test_inject_head_links_first_script_leads_without_defer() {
+        let html = "<!DOCTYPE html><html><head><title>Test</title></head><body></body></html>";
+        let mut dom = HtmlDom::parse(html).unwrap();
+        let first = ScriptRef {
+            src: "rehydrate.js".to_string(),
+            module: false,
+            rehydrate: true,
+            first: true,
+        };
+        let module = ScriptRef {
+            src: "mod.js".to_string(),
+            module: true,
+            rehydrate: false,
+            first: false,
+        };
+        dom.inject_head_links(&[], &[], &[module, classic("a.js"), first])
+            .unwrap();
+        let result = dom.serialize().unwrap();
+
+        let pos = |needle: &str| {
+            result
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {result}"))
+        };
+        assert!(pos("rehydrate.js") < pos("mod.js"));
+        assert!(pos("mod.js") < pos("a.js"));
+        let tag_start = result[..pos("rehydrate.js")].rfind("<script").unwrap();
+        let tag_end = pos("rehydrate.js") + result[pos("rehydrate.js")..].find('>').unwrap();
+        assert!(
+            !result[tag_start..tag_end].contains("defer"),
+            "a first script must not defer: {result}",
+        );
+        assert!(result[pos("a.js")..].contains("defer"));
+    }
+
+    #[test]
+    fn test_depth_relative_scripts_keeps_the_first_flag() {
+        let scripts = vec![
+            ScriptRef {
+                src: "a.js".to_string(),
+                module: false,
+                rehydrate: false,
+                first: true,
+            },
+            classic("b.js"),
+        ];
+        let out = depth_relative_scripts(&scripts, "deep/page.html");
+        assert!(out[0].first);
+        assert!(!out[1].first);
+    }
+
     #[test]
     fn test_depth_relative_scripts_keeps_the_module_flag() {
         let scripts = vec![
@@ -1079,6 +1148,7 @@ mod tests {
                 src: "a.js".to_string(),
                 module: true,
                 rehydrate: false,
+                first: false,
             },
             classic("b.js"),
         ];
@@ -1096,6 +1166,7 @@ mod tests {
                 src: "a.js".to_string(),
                 module: false,
                 rehydrate: true,
+                first: false,
             },
             classic("b.js"),
         ];

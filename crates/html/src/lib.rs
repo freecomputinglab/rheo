@@ -287,6 +287,7 @@ impl LiveReload for HtmlPlugin {
                 src: a.built_relative_path.clone(),
                 module: a.module,
                 rehydrate: a.rehydrate,
+                first: a.first,
             })
             .collect();
 
@@ -439,6 +440,7 @@ mod tests {
             },
             module: false,
             rehydrate: false,
+            first: false,
             source_path: Path::new("/project").join(name),
             resolved_path: Path::new("/build/html").join(name),
             built_relative_path: name.to_string(),

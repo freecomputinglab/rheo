@@ -83,6 +83,9 @@ pub struct Asset {
     /// Whether this script carries `data-rheo-rehydrate` on its emitted `<script>`
     /// tag. Set only by a package declaring `js_rehydrate = true`.
     pub rehydrate: bool,
+    /// Whether this script must run before every other script on the page
+    /// (`js_first = true`). Emitted first in `<head>` and without `defer`.
+    pub first: bool,
     /// Absolute path of the source file this asset was copied from.
     ///
     /// For user-declared assets this is under the project root; for
@@ -324,6 +327,8 @@ pub struct PackageAssets {
     /// Whether this block's scripts should be rehydrated client-side
     /// (`js_rehydrate = true`).
     pub js_rehydrate: bool,
+    /// Whether this block's scripts load before all others (`js_first = true`).
+    pub js_first: bool,
 }
 
 /// A resolved package specifier ready for asset block synthesis.

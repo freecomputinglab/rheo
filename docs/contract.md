@@ -448,6 +448,7 @@ never break the build):
 | `[tool.rheo.<format>]` | `css_stylesheet` | `str` (path, relative to the package's own root) | Consulted only by plugins that declare an `AssetConfig` under that name — today only `html` (`crates/html/src/lib.rs:48`). |
 | `[tool.rheo.<format>]` | `js_scripts` | `str` (path) | Same as above (`crates/html/src/lib.rs:49`). |
 | `[tool.rheo.<format>]` | `js_rehydrate` | `bool`, default `false` | Declares that every script this block ships can rebuild its own state on demand, and registers itself to be asked. Renders the script tag with `data-rheo-rehydrate`, which is what admits the page to the dev server's morph path — see **Dev-server rehydrate protocol** below. Absent or `false` is the safe reading, not a defect. |
+| `[tool.rheo.<format>]` | `js_first` | `bool`, default `false` | Loads this block's scripts before every other script on the page: emitted first among the `<script>` tags in `<head>`, and as a classic script without `defer`, so they run while the parser reaches them rather than after it. Meant for a runtime that other packages' scripts read at load, such as `@rheo/rehydrate`. A source-mode block repeats the key, since the source block merges over the release one key by key. An older rheo ignores it and keeps import order. See the exception in **Transitive package imports** below. |
 | `[tool.rheo.<format>]` | `copy` | `array` of glob strings | Copied into that format's output dir for every format `manifest_blocks_for` is called with (html/pdf/epub alike), independent of whether that format defines named asset keys. |
 | `[tool.rheo]` | `min_version` | `str`, semver | A floor: if this build's own version is below it, `check_package_min_versions` fails the build, naming every offending import in one error (`crates/core/src/plugins/typst_manifest.rs:199-219`). Runs for every scanned `@`-import **unconditionally** — unlike asset/marrow auto-detection, it is *not* gated by the package auto-detect opt-out (`crates/core/src/build.rs:920-927`, called from both the full-build and dev-server-preview paths). Absent or unparseable → no floor, not an error. |
 
@@ -579,6 +580,16 @@ to make any module-level registry releasable rather than write-once. A package
 that has not done this work should leave `js_rehydrate` unset and take the
 reload.
 
+**Availability of `RheoRehydrate`.** `@rheo/rehydrate` (0.1.1 and later)
+declares `js_first = true`, so a build by a rheo that understands the key loads
+`globalThis.RheoRehydrate` before every other package script, whatever their
+import order, and a package may read it while its own script evaluates. A rheo
+that predates the key, or a `@rheo/rehydrate` older than 0.1.1, links the script
+in import order and it can run after its dependents; a package that must work
+there reads the global lazily, falls back to a plain `AbortController`, or
+defers its first boot to `DOMContentLoaded`, which fires after every deferred
+and module script.
+
 Stability: Experimental — the attribute name, the global's name and the
 one-undeclared-script-disqualifies rule are all new with the morph path, and
 no first-party package has migrated yet.
@@ -619,6 +630,11 @@ directly keeps its position ahead of anything reached only through a package,
 and within each level first sight wins. Asset injection order is script
 execution order on the page, so adding a dependency to a package can never
 reorder the scripts a project already had.
+
+The one exception is `js_first = true` (see the manifest key table): a package
+declaring it has its scripts emitted ahead of every other script, and without
+`defer`, wherever it sits in the import order. Several `js_first` packages keep
+their import order among themselves.
 
 A transitive spec that resolves to no package is **skipped silently**. A
 dependency rheo cannot locate costs that package's assets and nothing else; it

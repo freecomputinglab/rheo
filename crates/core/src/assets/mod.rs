@@ -30,6 +30,7 @@ enum AssetSource<'b> {
         source_root: &'b Path,
         module: bool,
         rehydrate: bool,
+        first: bool,
     },
     /// The project-root filename convention, pushed by [`gather_entries`]
     /// only when the project declared no `User` entry of its own.
@@ -53,9 +54,14 @@ impl<'b> AssetSource<'b> {
             self,
             AssetSource::Package {
                 rehydrate: true,
+                first: false,
                 ..
             }
         )
+    }
+
+    fn first(&self) -> bool {
+        matches!(self, AssetSource::Package { first: true, .. })
     }
 
     /// A project override or a package-declared file warns when missing;
@@ -70,6 +76,7 @@ impl<'b> AssetSource<'b> {
 struct ScriptFlags {
     module: bool,
     rehydrate: bool,
+    first: bool,
 }
 
 /// One candidate source for a declared asset, gathered from user overrides,
@@ -116,6 +123,7 @@ fn gather_entries<'b>(
                 source_root: &pkg.source_root,
                 module: pkg.js_module,
                 rehydrate: pkg.js_rehydrate,
+                first: pkg.js_first,
             },
         }));
     }
@@ -281,6 +289,7 @@ impl<'a> AssetResolver<'a> {
                 flags.push(ScriptFlags {
                     module: entry.source.module(),
                     rehydrate: entry.source.rehydrate(),
+                    first: entry.source.first(),
                 });
             } else if entry.source.warns_on_missing() {
                 match entry.source {
@@ -328,6 +337,7 @@ impl<'a> AssetResolver<'a> {
                     config: asset_config.clone(),
                     module: flags.module,
                     rehydrate: flags.rehydrate,
+                    first: flags.first,
                     source_path: src.clone(),
                     resolved_path: abs,
                     built_relative_path: rel,
@@ -374,6 +384,7 @@ impl<'a> AssetResolver<'a> {
             config: asset_config.clone(),
             module: false,
             rehydrate: false,
+            first: false,
             source_path: dest.clone(),
             resolved_path: dest,
             built_relative_path: rel,
@@ -751,6 +762,7 @@ mod tests {
                 source_root: Path::new("/tmp"),
                 module: false,
                 rehydrate: false,
+                first: false,
             }
             .warns_on_missing()
         );
@@ -1217,6 +1229,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir.clone(),
         }];
 
@@ -1262,6 +1275,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir,
         }];
 
@@ -1316,6 +1330,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir,
         }];
 
@@ -1378,6 +1393,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir,
         }];
 
@@ -1449,6 +1465,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir,
         }];
 
@@ -1511,6 +1528,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir,
         }];
 
@@ -1588,6 +1606,7 @@ mod tests {
             },
             js_module: false,
             js_rehydrate: false,
+            js_first: false,
             source_root: pkg_dir,
         }];
 
