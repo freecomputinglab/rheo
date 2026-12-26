@@ -267,7 +267,8 @@ fn run_test_case(name: &str) {
             verify_epub_output(test_name, dir);
         }
     };
-    let checks: [(&str, bool, &dyn Fn(&Path)); 3] = [
+    type Check<'a> = (&'static str, bool, &'a dyn Fn(&Path));
+    let checks: [Check<'_>; 3] = [
         ("html", run_html, &check_html),
         ("pdf", run_pdf, &check_pdf),
         ("epub", run_epub, &check_epub),
@@ -542,14 +543,14 @@ fn test_asset_patterns() {
         .expect("Failed to write main.typ");
 
     // rheo.toml: global copies readme.txt; html-only copies assets/logo.png
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          copy = [\"readme.txt\"]\n\
          \n\
          [html.assets]\n\
          copy = [\"assets/logo.png\"]\n",
-    ));
+    );
 
     let build_dir = project.build_dir();
 
@@ -600,7 +601,7 @@ fn test_asset_patterns_multiple_blocks() {
         .expect("Failed to write main.typ");
 
     // rheo.toml: two [[html.assets]] blocks each with their own copy patterns
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          \n\
@@ -609,7 +610,7 @@ fn test_asset_patterns_multiple_blocks() {
          \n\
          [[html.assets]]\n\
          copy = [\"js/**/*\"]\n",
-    ));
+    );
 
     let build_dir = project.build_dir();
 
@@ -651,13 +652,13 @@ fn test_asset_patterns_glob_recursive() {
         .expect("Failed to write main.typ");
 
     // rheo.toml with recursive glob pattern
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          \n\
          [html.assets]\n\
          copy = [\"images/**/*\"]\n",
-    ));
+    );
 
     let build_dir = project.build_dir();
 
@@ -708,7 +709,7 @@ fn test_asset_patterns_dest_preserves_structure() {
         .expect("Failed to write main.typ");
 
     // rheo.toml: one block with dest, one without
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          \n\
@@ -718,7 +719,7 @@ fn test_asset_patterns_dest_preserves_structure() {
          \n\
          [[html.assets]]\n\
          copy = [\"main.typ\"]\n",
-    ));
+    );
 
     let build_dir = project.build_dir();
 
@@ -762,7 +763,7 @@ fn test_asset_dest_subdirectory() {
     std::fs::create_dir_all(project_path.join("dist")).unwrap();
     std::fs::write(project_path.join("dist/index.js"), "console.log(\"hi\");").unwrap();
 
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          \n\
@@ -771,7 +772,7 @@ fn test_asset_dest_subdirectory() {
          copy = [\"image.png\"]\n\
          js_scripts     = \"dist/index.js\"\n\
          css_stylesheet = \"index.css\"\n",
-    ));
+    );
 
     let build_dir = project.build_dir();
     let output = project.compile(&["--html"]);
@@ -840,13 +841,13 @@ fn test_copy_glob_brace_alternation_matches_watch_engine() {
     std::fs::write(project_path.join("main.typ"), "= Hello\n\nTest document.\n")
         .expect("write main.typ");
 
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          \n\
          [html.assets]\n\
-         copy = [\"assets/*.{{png,jpg}}\"]\n",
-    ));
+         copy = [\"assets/*.{png,jpg}\"]\n",
+    );
 
     let build_dir = project.build_dir();
     let output = project.compile(&["--html"]);
@@ -962,13 +963,13 @@ fn test_asset_path_override() {
         .expect("Failed to write main.typ");
 
     // rheo.toml with asset path override
-    project.manifest(&format!(
+    project.manifest(
         "\
         formats = [\"html\"]\n\
         \n\
         [html.assets]\n\
         css_stylesheet = \"custom.css\"\n",
-    ));
+    );
 
     let output = project.compile(&["--html"]);
 
@@ -1017,13 +1018,13 @@ fn test_asset_path_override_subdirectory() {
         .expect("Failed to write main.typ");
 
     // rheo.toml with subdirectory override
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          \n\
          [html.assets]\n\
          css_stylesheet = \"styles/custom.css\"\n",
-    ));
+    );
 
     let output = project.compile(&["--html"]);
 
@@ -1061,7 +1062,7 @@ fn test_asset_multiple_blocks_inject_all() {
     std::fs::write(project_path.join("two.js"), "// two").unwrap();
     std::fs::write(project_path.join("hello.typ"), "Hello").unwrap();
 
-    project.manifest(&format!(
+    project.manifest(
         "\
          formats = [\"html\"]\n\
          [[html.assets]]\n\
@@ -1070,7 +1071,7 @@ fn test_asset_multiple_blocks_inject_all() {
          [[html.assets]]\n\
          css_stylesheet = \"two.css\"\n\
          js_scripts     = \"two.js\"\n",
-    ));
+    );
 
     let build_dir = project.build_dir();
     let output = project.compile(&["--html"]);
@@ -1188,7 +1189,7 @@ fn test_merged_imports_missing_file() {
     let content_dir = project_path.join("content");
     std::fs::create_dir_all(&content_dir).expect("Failed to create content dir");
 
-    project.manifest(&format!(
+    project.manifest(
         "\
         formats = [\"pdf\"]\n\
         \n\
@@ -1196,7 +1197,7 @@ fn test_merged_imports_missing_file() {
         title = \"Missing Import Test\"\n\
         vertebrae = [\"content/chapter.typ\"]\n\
         merge = true\n",
-    ));
+    );
 
     // chapter.typ imports a file that does not exist
     std::fs::write(
@@ -1247,7 +1248,7 @@ fn test_escape_label_collision_error() {
     let sub_dir = content_dir.join("a");
     std::fs::create_dir_all(&sub_dir).expect("Failed to create content/a");
 
-    project.manifest(&format!(
+    project.manifest(
         "\
         formats = [\"html\"]\n\
         content_dir = \"content\"\n\
@@ -1255,7 +1256,7 @@ fn test_escape_label_collision_error() {
         [html.spine]\n\
         title = \"Escape Collision Test\"\n\
         vertebrae = [\"root.typ\", \"a/file.typ\"]\n",
-    ));
+    );
 
     // root.typ hand-authors <a:file.typ>, which is the escape alias rheo would
     // synthesize for content/a/file.typ.
@@ -1298,14 +1299,14 @@ fn test_spine_section_no_match_error() {
     let project = TempProject::new(&["html"]);
     let project_path = project.path();
 
-    project.manifest(&format!(
+    project.manifest(
         "\
         formats = [\"html\"]\n\
         \n\
         [[spine.section]]\n\
         name = \"ghost\"\n\
         include = [\"nope.typ\"]\n",
-    ));
+    );
 
     std::fs::write(project_path.join("intro.typ"), "= Intro\n\nContent.\n")
         .expect("Failed to write intro.typ");
@@ -2152,7 +2153,7 @@ fn test_marrow_asset_embedded_in_epub() {
         .manifest
         .items
         .iter()
-        .find(|item| item.href.to_string() == "extra/hello.txt")
+        .find(|item| item.href == "extra/hello.txt")
         .unwrap_or_else(|| {
             panic!(
                 "no manifest item for extra/hello.txt: {:?}",

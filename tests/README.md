@@ -79,8 +79,8 @@ cargo test -- --nocapture
 
 The `rheo_cli_command()` helper builds a `Command` that invokes rheo. It respects:
 
-- **`RHEO_MANIFEST=<path>`** — Optional. Path to a rheo `Cargo.toml`; defaults to the repo's root `Cargo.toml`, so `cargo run -p rheo` finds the package.
-- **`RHEO_BIN=<path>`** — Optional. Path to a prebuilt rheo binary. When set, invokes the binary directly instead of `cargo run -p rheo --`. Useful for testing a built artifact without recompiling.
+- **`RHEO_MANIFEST=<path>`** — Optional. Path to a rheo `Cargo.toml` passed to `cargo build -p rheo --manifest-path`; defaults to the repo's root `Cargo.toml`.
+- **`RHEO_BIN=<path>`** — Optional. Path to a prebuilt rheo binary. When set, invokes the binary directly and skips the build. Useful for testing a built artifact without recompiling.
 
 ### Test Filtering
 
