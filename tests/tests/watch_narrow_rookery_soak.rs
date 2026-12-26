@@ -107,6 +107,9 @@ struct Model {
     /// leave a dangling `@idea:` ref behind in a surviving file.
     base_ideas: Vec<String>,
     post_titles: [String; 3],
+    /// Edit targets (a note path, or an idea id) currently in their swapped
+    /// state, so the next `BodyWord`/`Retitle` on one swaps it back.
+    swapped: HashSet<String>,
     next_new: u32,
 }
 
@@ -198,15 +201,16 @@ impl Model {
                 "Post 2".to_string(),
                 "Post 3".to_string(),
             ],
+            swapped: HashSet::new(),
             next_new: 0,
         }
     }
 
     /// A fixed word pair guaranteed present in `path`'s *current* body text —
     /// the original fixture sentence for a base note, or the soak's own
-    /// template sentence for a created one. Reapplying the same pair to the
-    /// same note a second time is harmless: `Step::replace` rewrites the
-    /// already-swapped text unchanged rather than toggling back.
+    /// template sentence for a created one. Callers swap it back on every second
+    /// application: rheo skips a same-bytes rewrite, so a repeat of the same
+    /// swap would fire no rebuild.
     fn body_word_pair(path: &str) -> (&'static str, &'static str) {
         match short_name(path) {
             "n01" => ("first note", "initial note"),
@@ -245,6 +249,12 @@ impl Model {
         let idx = rng.below(self.notes.len());
         let path = self.notes[idx].path.clone();
         let (from, to) = Self::body_word_pair(&path);
+        let (from, to) = if self.swapped.insert(path.clone()) {
+            (from, to)
+        } else {
+            self.swapped.remove(&path);
+            (to, from)
+        };
         let name = leak(format!("BodyWord {}", short_name(&path)));
         Step::replace(name, Expect::Any, leak(path), from, to)
     }
@@ -255,8 +265,16 @@ impl Model {
         let id = note.ideas[rng.below(note.ideas.len())].clone();
         let path = note.path.clone();
         let label = idea_label(&id);
-        let from = format!("title: [{label}]");
-        let to = format!("title: [{label} Soak]");
+        let (from, to) = (
+            format!("title: [{label}]"),
+            format!("title: [{label} Soak]"),
+        );
+        let (from, to) = if self.swapped.insert(id.clone()) {
+            (from, to)
+        } else {
+            self.swapped.remove(&id);
+            (to, from)
+        };
         let name = leak(format!("Retitle {id}"));
         Step::replace(name, Expect::Any, leak(path), leak(from), leak(to))
     }
