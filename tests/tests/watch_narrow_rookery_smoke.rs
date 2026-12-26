@@ -6,7 +6,7 @@
 use rheo_tests::helpers::scenario::{Expect, Scenario, Step, rookery_setup};
 
 #[test]
-#[ignore = "needs ../rookery checkout"]
+#[ignore = "needs a rookery checkout (ROOKERY_DIR)"]
 fn rookery_smoke() {
     let scenario = Scenario {
         name: "rookery_smoke",

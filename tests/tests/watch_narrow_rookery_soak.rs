@@ -417,7 +417,7 @@ fn build_steps(seed: u64, count: u64) -> Vec<Step> {
 }
 
 #[test]
-#[ignore = "soak; needs ../rookery checkout"]
+#[ignore = "soak; needs a rookery checkout (ROOKERY_DIR)"]
 fn rookery_soak() {
     let seed = env_u64("RHEO_SOAK_SEED", 1);
     let count = env_u64("RHEO_SOAK_STEPS", 25);
