@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> **This GitHub repository is a read-only mirror.** The source of truth is on Tangled:
+> **https://tangled.org/fcl.ohrg.org/rheo**
+>
+> Open issues and pull requests there. Anything pushed here is overwritten by the next mirror run.
+
 <p align="center">
   <img src="./header.svg" alt="Project header" width="600px">
 </p>
