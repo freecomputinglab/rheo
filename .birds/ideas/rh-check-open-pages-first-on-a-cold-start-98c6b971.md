@@ -13,7 +13,7 @@ closed: false
 ---
 ## Problem
 
-On a cold start (the first check of an editor session) `rheo lsp` publishes nothing of its own until the whole project compiles: about 47 s on waterline's rookery. The persisted label index (filed separately) fixes label navigation across sessions, but not diagnostics. On the very first session in a fresh checkout, it fixes nothing at all.
+On a cold start (the first check of an editor session) `rheo lsp` publishes nothing of its own until the whole project compiles: about 47 s on waterline's rookery. The persisted label index (its own bird, `rh-persist-the-label-index-across-sessions-cb83f104`, now retired) fixes label navigation across sessions, but not diagnostics. On the very first session in a fresh checkout, it fixes nothing at all.
 
 ## Solution
 

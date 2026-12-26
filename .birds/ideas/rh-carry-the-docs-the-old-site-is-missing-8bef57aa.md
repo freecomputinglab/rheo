@@ -557,3 +557,7 @@ neighbouring paragraphs.
 2. `rg -n '__rheoRehydrate' pages/packages.typ` prints at least one hit.
 3. `rg -n 'morph' pages/format-html.typ` prints at least one hit.
 4. The compile command above exits 0.
+
+## Since filing (2026-12-26)
+
+The old site has since gained `site/pages/cli.typ`, `inputs.typ`, `lsp.typ` and `package-namespaces.typ`, and "Documents rheo lsp and rheo watch --lsp on rheo.ohrg.org" landed. By this bird's own rule, what is now on the old site is carried by the port (bird 9d), not this ledger: before porting, re-check items 2-6 against `site/pages/{migrate,inputs,cli,lsp}.typ` and drop the ones already there.

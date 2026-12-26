@@ -36,7 +36,7 @@ the old site says is lost, and the hand-written site in `site/` is retired once 
 - `site/` in this repo: built by Cloudflare Pages (`rheo-ohrg-org`) from `site/` of the GitHub mirror, with
   `site/build.sh` (downloads a pinned rheo release) and `site/wrangler.toml`. See
   `/home/lox/code/_tangled/infra/docs/tangled.md` (rheo, Site).
-- Pages to port (26): `404.typ`, `assets.typ`, `atom-feeds.typ`, `beacons.typ`, `build-dir.typ`, `content-dir.typ`, `core.typ`, `endmatter.typ`, `faq.typ`, `format-epub.typ`, `format-html.typ`, `format-pdf.typ`, `frontmatter.typ`, `getting-started.typ`, `head-control.typ`, `index.typ`, `init.typ`, `marrow.typ`, `migrate.typ`, `packages.typ`, `pkg-slides.typ`, `relative-linking.typ`, `rheo-context.typ`, `rheotoml.typ`, `spines.typ`, `why-is-rheo.typ`.
+- Pages to port (30, recounted 2026-12-26 with `ls site/pages/*.typ`): `404.typ`, `assets.typ`, `atom-feeds.typ`, `beacons.typ`, `build-dir.typ`, `cli.typ`, `content-dir.typ`, `core.typ`, `endmatter.typ`, `faq.typ`, `format-epub.typ`, `format-html.typ`, `format-pdf.typ`, `frontmatter.typ`, `getting-started.typ`, `head-control.typ`, `index.typ`, `init.typ`, `inputs.typ`, `lsp.typ`, `marrow.typ`, `migrate.typ`, `package-namespaces.typ`, `packages.typ`, `pkg-slides.typ`, `relative-linking.typ`, `rheo-context.typ`, `rheotoml.typ`, `spines.typ`, `why-is-rheo.typ`.
   Navigation order and titles: the `site-nav` list in `site/pages/index.typ`; PDF order: `[pdf.spine]` in
   `site/rheo.toml`. Shared helpers (`code-with-version`, `rheo-version`, source URLs) are in `site/pages/index.typ`.
 - Bower's own docsite skin (`packages/docsite/` in the bower repo) is the likely template.
