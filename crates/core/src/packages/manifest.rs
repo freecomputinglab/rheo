@@ -82,8 +82,15 @@ fn scan_transitive_in(
     let mut specs = scan_project_package_imports(typ_files);
     // `specs` doubles as the breadth-first queue. A spec enters it only by
     // passing the `seen` guard, so it is descended into at most once and two
-    // packages importing each other terminate.
+    // packages importing each other terminate. One version per package is
+    // kept: the first reached wins, the project's own imports first, because
+    // a package's output path carries no version.
     let mut seen: HashSet<String> = specs.iter().cloned().collect();
+    let mut packages: HashSet<(String, String)> = specs
+        .iter()
+        .filter_map(|s| parse_package_spec(s))
+        .map(|(ns, name, _)| (ns.to_string(), name.to_string()))
+        .collect();
     let mut next = 0;
     while next < specs.len() {
         let spec = specs[next].clone();
@@ -100,9 +107,17 @@ fn scan_transitive_in(
             }
         };
         for path in scan_project_package_imports(&package_files) {
-            if seen.insert(path.clone()) {
-                specs.push(path);
+            if seen.contains(&path) {
+                continue;
             }
+            if let Some((ns, name, _)) = parse_package_spec(&path)
+                && !packages.insert((ns.to_string(), name.to_string()))
+            {
+                debug!(spec = %path, from = %spec, "another version of this package is already in use; skipping");
+                continue;
+            }
+            seen.insert(path.clone());
+            specs.push(path);
         }
     }
     specs
@@ -750,6 +765,23 @@ mod tests {
         make_pkg_source(&pkgs, "ns", "b", "1.0.0", r#"#import "@ns/a:1.0.0": *"#);
         let result = scan_transitive_in(&[project], &unconfigured_resolver(), &[pkgs]);
         assert_eq!(result, vec!["@ns/a:1.0.0", "@ns/b:1.0.0"]);
+    }
+
+    #[test]
+    fn one_version_per_package_project_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project.typ");
+        std::fs::write(
+            &project,
+            "#import \"@ns/a:2.0.0\": *\n#import \"@ns/b:1.0.0\": *",
+        )
+        .unwrap();
+        let pkgs = dir.path().join("pkgs");
+        make_pkg_source(&pkgs, "ns", "a", "1.0.0", "#let x = 1");
+        make_pkg_source(&pkgs, "ns", "a", "2.0.0", "#let x = 1");
+        make_pkg_source(&pkgs, "ns", "b", "1.0.0", r#"#import "@ns/a:1.0.0": *"#);
+        let result = scan_transitive_in(&[project], &unconfigured_resolver(), &[pkgs]);
+        assert_eq!(result, vec!["@ns/a:2.0.0", "@ns/b:1.0.0"]);
     }
 
     #[test]
