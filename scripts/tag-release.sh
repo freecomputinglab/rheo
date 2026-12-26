@@ -5,7 +5,9 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-remote=tangled
+# Found by URL, since checkouts name it differently (`origin`, `tangled`).
+remote=$(jj git remote list | awk '$2 ~ /tangled\.org[:\/]fcl\.ohrg\.org\/rheo(\.git)?$/ {print $1; exit}')
+[ -n "$remote" ] || { echo "no git remote points at tangled.org/fcl.ohrg.org/rheo" >&2; exit 1; }
 
 jj git fetch --remote "$remote"
 commit=$(jj log -r "main@$remote" --no-graph -T commit_id)

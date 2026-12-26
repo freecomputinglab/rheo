@@ -32,7 +32,7 @@ the pinned version and the script's hash, and `fetch` re-checks its digest on ev
 
 2. **Merge the PR** once `ci` is green and the changes are reviewed. Nothing publishes on merge.
 
-3. **Tag the release**: `just tag-release`. It fetches Tangled, tags `main@tangled` as `v<version>` from its
+3. **Tag the release**: `just tag-release`. It fetches Tangled, tags Tangled's `main` (whatever this checkout calls the remote) as `v<version>` from its
    `Cargo.toml`, with that version's `changelog.md` section as the annotated message, and asks before pushing the
    tag to Tangled. `just tag-release --dry-run` shows the commit and message without tagging. The `mirror` workflow
    copies the tag to GitHub.
