@@ -164,11 +164,11 @@ fn test_package_block_additive_with_project_default() {
     );
 }
 
-/// A package block declaring a file that does not exist on disk is silently
-/// skipped: the build still succeeds and no warning is required for it (only
-/// a *user*-declared missing override warns).
+/// A package block declaring a file that does not exist on disk is skipped
+/// with a warning naming it: the build still succeeds, and the package's
+/// author learns the manifest points at nothing.
 #[test]
-fn test_package_block_missing_file_is_silent() {
+fn test_package_block_missing_file_warns() {
     let data_dir = tempfile::tempdir().unwrap();
     let cache_dir = tempfile::tempdir().unwrap();
 
@@ -210,8 +210,8 @@ fn test_package_block_missing_file_is_silent() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !stderr.contains("missing.css"),
-        "a package's missing declared file must not warn:\n{stderr}"
+        stderr.contains("package asset not found") && stderr.contains("missing.css"),
+        "a package's missing declared file must warn, naming it:\n{stderr}"
     );
 }
 
