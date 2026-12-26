@@ -19,8 +19,8 @@ use walkdir::WalkDir;
 /// that used to live only in a comment are now properties of the variant:
 /// [`Self::root`] sends `Package` to its own directory rather than the
 /// project root, so it can never collide with — or stand in for — a project
-/// source; [`Self::warns_on_missing`] is true only for `User`, since rheo
-/// proposes the other paths itself and their absence is routine.
+/// source; [`Self::warns_on_missing`] is false only for `ProjectDefault`, the one
+/// path rheo proposes itself and whose absence is routine.
 enum AssetSource<'b> {
     /// A project-authored `[[plugin.assets]]` override.
     User,
@@ -58,12 +58,10 @@ impl<'b> AssetSource<'b> {
         )
     }
 
-    /// Only a path the project wrote down in a `[[<plugin>.assets]]` block
-    /// warns when it's missing. A package file and the root convention are
-    /// paths rheo proposed itself, so their absence is routine rather than
-    /// misconfiguration.
+    /// A project override or a package-declared file warns when missing;
+    /// only the root-convention default is routinely absent.
     fn warns_on_missing(&self) -> bool {
-        matches!(self, AssetSource::User)
+        !matches!(self, AssetSource::ProjectDefault)
     }
 }
 
@@ -150,9 +148,8 @@ fn gather_entries<'b>(
 /// Group entries by (dest, resolution root), preserving first-seen order.
 /// An index `HashMap` gives each key's position in `groups` in O(1), so
 /// grouping stays linear despite the ordered output — `indexmap` would do
-/// this directly, but it isn't a dependency of rheo-core and this task's
-/// edits are scoped to this file, so it's a plain `Vec` plus an index map
-/// instead of a new external dependency.
+/// this directly, but rheo-core does not depend on it, so this is a plain
+/// `Vec` plus an index map.
 fn group_entries<'b>(entries: Vec<AssetEntry<'b>>, project_root: &'b Path) -> Vec<AssetGroup<'b>> {
     let mut index: HashMap<(Option<&'b str>, &'b Path), usize> = HashMap::new();
     let mut groups: Vec<AssetGroup<'b>> = Vec::new();
@@ -286,12 +283,21 @@ impl<'a> AssetResolver<'a> {
                     rehydrate: entry.source.rehydrate(),
                 });
             } else if entry.source.warns_on_missing() {
-                warn!(
-                    plugin = plugin.name(),
-                    asset = asset_config.name,
-                    path = %entry.path,
-                    "asset override path not found, skipping"
-                );
+                match entry.source {
+                    AssetSource::Package { source_root, .. } => warn!(
+                        plugin = plugin.name(),
+                        asset = asset_config.name,
+                        path = %entry.path,
+                        package_root = %source_root.display(),
+                        "package asset not found, skipping"
+                    ),
+                    _ => warn!(
+                        plugin = plugin.name(),
+                        asset = asset_config.name,
+                        path = %entry.path,
+                        "asset override path not found, skipping"
+                    ),
+                }
             }
         }
         if sources.is_empty() {
@@ -737,11 +743,11 @@ mod tests {
     }
 
     #[test]
-    fn test_warns_on_missing_only_for_user() {
+    fn test_warns_on_missing_except_project_default() {
         assert!(AssetSource::User.warns_on_missing());
         assert!(!AssetSource::ProjectDefault.warns_on_missing());
         assert!(
-            !AssetSource::Package {
+            AssetSource::Package {
                 source_root: Path::new("/tmp"),
                 module: false,
                 rehydrate: false,
