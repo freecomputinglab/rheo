@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-package-asset-resolution
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T15:57:46+01:00
 ---
 ## Problem
 

@@ -138,15 +138,15 @@ fn toml_strings(value: &toml::Value) -> Vec<String> {
     }
 }
 
-/// Locate one package: through `resolver` when its namespace is configured,
-/// else by probing `search_dirs`.
+/// Locate one package: through `resolver` when it serves the pair (configured
+/// namespace or built-in `@rheo`), else by probing `search_dirs`.
 fn resolve_package(
     spec: &str,
     resolver: &PackageResolver,
     search_dirs: &[PathBuf],
 ) -> Option<ResolvedPackage> {
     let (namespace, name, version) = parse_package_spec(spec)?;
-    if !resolver.is_configured(namespace, name) {
+    if !resolver.serves(namespace, name) {
         return find_package_in_dirs(spec, search_dirs);
     }
     let parsed = PackageSpec::from_str(spec).ok()?;
@@ -158,7 +158,7 @@ fn resolve_package(
             version: Some(version.to_string()),
         }),
         Err(e) => {
-            warn!(spec = %spec, error = ?e, "could not resolve a configured namespace");
+            warn!(spec = %spec, error = ?e, "could not resolve a package");
             None
         }
     }
@@ -1218,6 +1218,16 @@ css_stylesheet = "style.css"
         let resolver = PackageResolver::new(&sources);
         assert!(resolver.is_configured("rheo", "anything"));
         assert!(resolver.is_prewarmable("rheo", "anything"));
+    }
+
+    /// `@rheo` resolves through the resolver's backends even unconfigured, as
+    /// the compile does; other namespaces keep the directory probe.
+    #[test]
+    fn serves_covers_the_built_in_rheo_namespace() {
+        let resolver = unconfigured_resolver();
+        assert!(resolver.serves("rheo", "sidebar"));
+        assert!(!resolver.serves("preview", "cetz"));
+        assert!(!resolver.is_configured("rheo", "sidebar"));
     }
 
     /// A `packages` key limits a table to the names it lists: the rest of the

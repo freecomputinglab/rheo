@@ -197,6 +197,13 @@ impl PackageResolver {
             .is_some_and(|source| source.applies_to(name))
     }
 
+    /// Whether `obtain` serves this pair from one of rheo's own backends
+    /// (a `[packages.<ns>]` table or the built-in `@rheo` releases) rather
+    /// than Typst's system package directories.
+    pub fn serves(&self, namespace: &str, name: &str) -> bool {
+        self.is_configured(namespace, name) || namespace == "rheo"
+    }
+
     /// Whether this `(namespace, name)` pair is served from a repository ref or
     /// a directory on disk, rather than a releases host. Neither carries a
     /// build output, so their packages use their source-mode asset block.
