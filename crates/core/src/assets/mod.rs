@@ -89,10 +89,11 @@ struct AssetGroup<'b> {
     entries: Vec<AssetEntry<'b>>,
 }
 
-/// Gather every candidate source for `asset_config`: the project's own
-/// override blocks, each package's contribution, and — only when the
-/// project declared no `AssetSource::User` entry — the project-root
-/// convention. A package entry is additive and must never satisfy that
+/// Gather every candidate source for `asset_config`, in link order: each
+/// package's contribution first, then the project's own override blocks,
+/// then — only when the project declared no `AssetSource::User` entry —
+/// the project-root convention. Packages come first so the project's CSS
+/// and JS load last and win the cascade over a package's. A package entry is additive and must never satisfy that
 /// last test, which is why it checks the gathered `entries` themselves
 /// rather than a separately-tracked "user pairs" list.
 fn gather_entries<'b>(
@@ -100,15 +101,7 @@ fn gather_entries<'b>(
     section: &'b PluginSection,
     package_blocks: &'b [PackageAssets],
 ) -> Vec<AssetEntry<'b>> {
-    let mut entries: Vec<AssetEntry<'b>> = section
-        .get_strings_with_block(asset_config.name)
-        .into_iter()
-        .map(|(block, path)| AssetEntry {
-            dest: block.dest.as_deref(),
-            path,
-            source: AssetSource::User,
-        })
-        .collect();
+    let mut entries: Vec<AssetEntry<'b>> = Vec::new();
 
     for pkg in package_blocks {
         // A list as well as a bare string: source mode names every
@@ -128,6 +121,17 @@ fn gather_entries<'b>(
             },
         }));
     }
+
+    entries.extend(
+        section
+            .get_strings_with_block(asset_config.name)
+            .into_iter()
+            .map(|(block, path)| AssetEntry {
+                dest: block.dest.as_deref(),
+                path,
+                source: AssetSource::User,
+            }),
+    );
 
     if !entries
         .iter()
@@ -1392,6 +1396,75 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_resolve_assets_project_css_links_after_package_css() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_root = dir.path();
+        let output_dir = dir.path().join("build/html");
+        std::fs::create_dir_all(&output_dir).unwrap();
+
+        let pkg_dir = dir.path().join("pkg");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(pkg_dir.join("index.css"), "/* pkg */").unwrap();
+        std::fs::write(project_root.join("theme.css"), "/* user */").unwrap();
+
+        let plugin = MockPlugin {
+            plugin_name: "html",
+            declared_assets: vec![AssetConfig {
+                name: "css_stylesheet",
+                default_path: "style.css",
+                required: false,
+                default_content: None,
+            }],
+        };
+        let mut user_extra = toml::map::Map::new();
+        user_extra.insert(
+            "css_stylesheet".into(),
+            toml::Value::String("theme.css".into()),
+        );
+        let section = PluginSection {
+            assets: Some(AssetsField::Single(PluginAssets {
+                dest: None,
+                extra: user_extra,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut pkg_extra = toml::map::Map::new();
+        pkg_extra.insert(
+            "css_stylesheet".into(),
+            toml::Value::String("index.css".into()),
+        );
+        let package_blocks = vec![PackageAssets {
+            assets: PluginAssets {
+                copy: vec![],
+                dest: None,
+                extra: pkg_extra,
+            },
+            js_module: false,
+            js_rehydrate: false,
+            source_root: pkg_dir,
+        }];
+
+        let resolver = AssetResolver::new(project_root, &output_dir);
+        let resolved = resolver
+            .resolve(&plugin, &section, &package_blocks)
+            .unwrap();
+        let paths: Vec<&str> = resolved
+            .get("css_stylesheet")
+            .unwrap()
+            .iter()
+            .map(|a| a.built_relative_path.as_str())
+            .collect();
+        let pkg_idx = paths.iter().position(|p| *p == "index.css").unwrap();
+        let user_idx = paths.iter().position(|p| *p == "theme.css").unwrap();
+        assert!(
+            pkg_idx < user_idx,
+            "project css must link after package css, got: {:?}",
+            paths
+        );
+    }
+
     /// rheo-965: a package contributing `css_stylesheet` must not suppress the
     /// project's own conventional `style.css` — the two are additive, resolved
     /// against different roots, and the project declares no override block at all.
@@ -1457,6 +1530,13 @@ mod tests {
         assert!(
             !paths.contains(&"rheo-default.css"),
             "embedded fallback must not fire when the project has its own style.css, got: {:?}",
+            paths
+        );
+        let pkg_idx = paths.iter().position(|p| *p == "pkg/index.css").unwrap();
+        let proj_idx = paths.iter().position(|p| *p == "style.css").unwrap();
+        assert!(
+            pkg_idx < proj_idx,
+            "project style.css must link after package css, got: {:?}",
             paths
         );
     }

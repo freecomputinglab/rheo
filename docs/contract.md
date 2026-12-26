@@ -600,6 +600,11 @@ user-declared pairs alone, so a package dependency — an additive third scope,
 outside the CLI > `rheo.toml` > defaults chain — cannot answer the question of
 whether the project overrode its own default.
 
+Package stylesheets and scripts are linked **before** the project's own,
+whether the project names them in `[[html.assets]]` or relies on the
+`style.css`/`index.js` convention, so the project's rules win the CSS cascade
+over a package's rules of equal specificity.
+
 ### Transitive package imports
 
 The scan that finds package assets is **transitive**: a package's own

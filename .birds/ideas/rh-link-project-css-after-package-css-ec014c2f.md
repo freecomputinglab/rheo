@@ -7,7 +7,8 @@ priority: 3
 labels:
 - feat-custom-stylesheet
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T15:55:41+01:00
 ---
 ## Goal
 
