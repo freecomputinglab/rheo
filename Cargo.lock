@@ -2631,6 +2631,8 @@ dependencies = [
  "atty",
  "clap",
  "codespan-reporting",
+ "dirs",
+ "flate2",
  "glob",
  "rheo-core",
  "rheo-epub",

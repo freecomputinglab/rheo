@@ -173,7 +173,9 @@ fn write_project(dir: &Path, title: &str) {
 
 #[test]
 fn routes_each_project_to_its_own_child() {
-    if Command::new("tinymist").arg("--version").output().is_err() {
+    if !cfg!(feature = "bundled-tinymist")
+        && Command::new("tinymist").arg("--version").output().is_err()
+    {
         eprintln!("skipping: `tinymist` is not on PATH");
         return;
     }

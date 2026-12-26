@@ -32,6 +32,11 @@ timings = [
   "rheo-pdf/timings",
   "rheo-epub/timings",
 ]
+# Embeds a prebuilt tinymist in the binary so `rheo lsp` needs nothing else
+# installed. Off by default: tinymist is far past crates.io's crate size cap.
+# The build reads the executable from `RHEO_BUNDLED_TINYMIST` and its version
+# from `RHEO_BUNDLED_TINYMIST_VERSION` (see build.rs); it never downloads.
+bundled-tinymist = ["dep:flate2", "dep:dirs"]
 
 [dependencies]
 # Internal crates
@@ -63,6 +68,14 @@ glob = { workspace = true }
 
 # Disk backing for the language server's pinned mains
 tempfile = { workspace = true }
+
+# The embedded tinymist (feature `bundled-tinymist`): decompressed once into
+# the user cache dir
+flate2 = { workspace = true, optional = true }
+dirs = { workspace = true, optional = true }
+
+[build-dependencies]
+flate2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 toml = { workspace = true }

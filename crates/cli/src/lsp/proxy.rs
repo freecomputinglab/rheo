@@ -18,6 +18,7 @@ use super::follow;
 use super::framing::{Frame, Framing};
 use super::root::ProjectRoot;
 use super::synth::RheoProject;
+use super::tinymist::TinymistBinary;
 use crate::lsp::uri::FileUri;
 use completion::LabelCompletion;
 use definition::LabelQuery;
@@ -868,7 +869,8 @@ struct TinymistChild {
 
 impl TinymistChild {
     fn spawn() -> Result<Self> {
-        let mut process = Command::new("tinymist")
+        let tinymist = TinymistBinary::resolve();
+        let mut process = Command::new(tinymist.program())
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -876,11 +878,11 @@ impl TinymistChild {
             .spawn()
             .map_err(|err| match err.kind() {
                 io::ErrorKind::NotFound => RheoError::ProjectConfig {
-                    message: "`tinymist` was not found on PATH; `rheo lsp` proxies it".into(),
+                    message: tinymist.not_found(),
                 },
                 _ => RheoError::io(err, "spawning `tinymist lsp`"),
             })?;
-        debug!(pid = process.id(), "spawned tinymist");
+        debug!(pid = process.id(), ?tinymist, "spawned tinymist");
         let pipe = || io::Error::other("tinymist spawned without a piped stdio stream");
         let io_err = |err| RheoError::io(err, "taking tinymist's pipes");
         Ok(Self {
@@ -1080,8 +1082,9 @@ impl<W: Write> Write for Shared<W> {
 mod tests {
     use super::*;
 
-    fn tinymist_on_path() -> bool {
-        Command::new("tinymist").arg("--version").output().is_ok()
+    fn tinymist_available() -> bool {
+        cfg!(feature = "bundled-tinymist")
+            || Command::new("tinymist").arg("--version").output().is_ok()
     }
 
     /// Runs a whole session (`initialize` with `init`, `initialized`,
@@ -1140,7 +1143,7 @@ mod tests {
 
     #[test]
     fn supervises_the_child_and_answers_each_request_once() {
-        if !tinymist_on_path() {
+        if !tinymist_available() {
             eprintln!("skipping: `tinymist` is not on PATH");
             return;
         }
@@ -1154,7 +1157,7 @@ mod tests {
 
     #[test]
     fn initialize_opens_the_project_its_root_uri_names() {
-        if !tinymist_on_path() {
+        if !tinymist_available() {
             eprintln!("skipping: `tinymist` is not on PATH");
             return;
         }
@@ -1523,7 +1526,7 @@ mod tests {
 
     #[test]
     fn a_page_child_that_dies_ends_the_proxy_without_waiting_for_the_editor() {
-        if !tinymist_on_path() {
+        if !tinymist_available() {
             eprintln!("skipping: `tinymist` is not on PATH");
             return;
         }

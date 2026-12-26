@@ -21,7 +21,9 @@ impl Drop for KillOnDrop {
 
 #[test]
 fn passes_initialize_through_to_tinymist() {
-    if Command::new("tinymist").arg("--version").output().is_err() {
+    if !cfg!(feature = "bundled-tinymist")
+        && Command::new("tinymist").arg("--version").output().is_err()
+    {
         eprintln!("skipping: `tinymist` is not on PATH");
         return;
     }

@@ -17,6 +17,7 @@ mod router;
 // The proxy rewrites documents through `synth` in a later change.
 #[allow(dead_code)]
 mod synth;
+mod tinymist;
 pub(crate) mod uri;
 
 use rheo_core::Result;

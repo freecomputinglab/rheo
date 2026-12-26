@@ -196,7 +196,9 @@ fn file_uri(path: &Path) -> String {
 
 #[test]
 fn session() {
-    if Command::new("tinymist").arg("--version").output().is_err() {
+    if !cfg!(feature = "bundled-tinymist")
+        && Command::new("tinymist").arg("--version").output().is_err()
+    {
         eprintln!("skipping: `tinymist` is not on PATH");
         return;
     }
@@ -362,7 +364,9 @@ fn git_in(dir: &Path, args: &[&str]) {
 /// package directories and reporting it not found.
 #[test]
 fn tinymist_resolves_a_repo_backed_package() {
-    if Command::new("tinymist").arg("--version").output().is_err() {
+    if !cfg!(feature = "bundled-tinymist")
+        && Command::new("tinymist").arg("--version").output().is_err()
+    {
         eprintln!("skipping: `tinymist` is not on PATH");
         return;
     }
@@ -452,7 +456,9 @@ fn tinymist_resolves_a_repo_backed_package() {
 /// compiles there as it does in a build.
 #[test]
 fn tinymist_receives_project_inputs() {
-    if Command::new("tinymist").arg("--version").output().is_err() {
+    if !cfg!(feature = "bundled-tinymist")
+        && Command::new("tinymist").arg("--version").output().is_err()
+    {
         eprintln!("skipping: `tinymist` is not on PATH");
         return;
     }

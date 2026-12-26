@@ -8,7 +8,8 @@ labels:
 - feat-lsp-bundled-tinymist
 deps:
 - blocked-by:rh-in-process-tinymist-spike-8dc884a2
-closed: false
+closed: true
+closed-at: 2026-12-26T15:58:09+01:00
 ---
 # `rheo lsp` runs a tinymist bundled inside the `rheo` binary (feature `bundled-tinymist`)
 
