@@ -7,7 +7,8 @@ priority: 3
 labels:
 - rehydrate-load-order
 - austringer
-deps: []
+deps:
+- blocked-by:rh-link-project-css-after-package-css-ec014c2f
 closed: false
 ---
 ## Problem
@@ -30,7 +31,9 @@ Rookery has already worked around this with a module-local registry in each pack
 
 ## Decision (operator, 2026-12-26)
 
-Option (a): hoist rehydrate in core. Use a manifest key rather than hardcoding the package: `[tool.rheo.source.html] js_first = true` in a package's `typst.toml`, set in `@rheo/rehydrate`'s own manifest. A package with it set has its scripts emitted first in `<head>` and without `defer`. This touches `ScriptRef`, `create_script` and `inject_head_links`. Amend `docs/contract.md` to state the exception, and add tests next to `fn project_specs_precede_transitive_ones` (`manifest.rs`), `fn test_inject_head_links_with_scripts` (`html_dom.rs`) and the e2e ordering assertion `root package's <script> should appear before leaf's` (`tests/tests/manifest_packages.rs`). Setting the key in rehydrate's manifest changes a released package, so cut the next rehydrate version with `just bump` in `packages/` and put the key there.
+Fly after bird ec0 ("Link project CSS after package CSS"), which reorders asset entries in the same code path; build the hoist on top of its order.
+
+Option (a): hoist rehydrate in core. Use a manifest key rather than hardcoding the package: `js_first = true` under `[tool.rheo.html]` in a package's `typst.toml`, repeated under `[tool.rheo.source.html]` (rheo merges the source block over the release one key by key, as rehydrate's own manifest already does for `js_rehydrate`), and document it in `docs/contract.md`'s `[tool.rheo.<format>]` key table. Set it in `@rheo/rehydrate`'s manifest. An older rheo ignores the unknown key and keeps today's order, so no `min_version` change is needed. A package with it set has its scripts emitted first in `<head>` and without `defer`. This touches `ScriptRef`, `create_script` and `inject_head_links`. Amend `docs/contract.md` to state the exception, and add tests next to `fn project_specs_precede_transitive_ones` (`manifest.rs`), `fn test_inject_head_links_with_scripts` (`html_dom.rs`) and the e2e ordering assertion `root package's <script> should appear before leaf's` (`tests/tests/manifest_packages.rs`). Setting the key in rehydrate's manifest changes a released package, so cut the next rehydrate version with `just bump` in `packages/` and put the key there.
 
 Not chosen: (b) docs only, which leaves every package to defer its first pass; (c) dependency-first ordering, which breaks the project-first contract.
 
