@@ -13,7 +13,7 @@ path = "tests/compat.rs"
 
 [dependencies]
 # Internal crates (path deps to main rheo repo)
-rheo-core = { path = "../crates/core" }
+rheo-core = { path = "../crates/core", features = ["test-util"] }
 rheo-html = { path = "../crates/html" }
 rheo-pdf = { path = "../crates/pdf" }
 rheo-epub = { path = "../crates/epub" }

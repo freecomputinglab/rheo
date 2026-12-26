@@ -19,6 +19,8 @@ default = ["timings"]
 # rebuild the toolchain first. Off with `--no-default-features`, which is how
 # a binary that only ever publishes is built — see `docs/observability.md`.
 timings = ["dep:typst-timing"]
+# Test-only constructors that bypass production resolution. Off by default.
+test-util = []
 
 [dependencies]
 # Typst dependencies

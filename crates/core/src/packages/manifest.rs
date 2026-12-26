@@ -402,6 +402,8 @@ pub struct PackageIndex {
 
 impl PackageIndex {
     /// Resolve `import_paths` against `search_dirs`, in the given order.
+    /// Bypasses `PackageResolver`; exists for tests that point at a fixture directory.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn new(import_paths: &[String], search_dirs: &[PathBuf]) -> Self {
         let resolved = import_paths
             .iter()
@@ -420,6 +422,7 @@ impl PackageIndex {
     }
 
     /// Resolve `import_paths` against Typst's own data/cache directories.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn system(import_paths: &[String]) -> Self {
         Self::new(import_paths, &typst_package_search_dirs(None))
     }
