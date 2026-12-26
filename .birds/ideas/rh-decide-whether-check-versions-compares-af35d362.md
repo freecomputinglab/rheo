@@ -27,3 +27,6 @@ Decide whether `check-versions` in `packages/Justfile` (paths relative to `/home
 ## Touches
 
 Touches: packages/Justfile (check-versions)
+## Decision (operator, 2026-12-26): (d) drop
+
+Nothing reads `package.json` "version": Typst and rheo resolve by `typst.toml`, and the publish workflow only checks that `package.json` exists. `just bump` keeps new cuts tidy; no check needed.
