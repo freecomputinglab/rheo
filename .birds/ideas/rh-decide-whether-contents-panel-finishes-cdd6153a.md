@@ -8,6 +8,7 @@ labels:
 - fix-contents-panel-flaky-checks
 - austringer
 - human
+- parked
 deps: []
 closed: false
 ---
@@ -27,3 +28,7 @@ The CI flake was this mechanism under headless virtual time. A stub that froze e
 ## Then (if backstop)
 
 Extend `endRefit`'s clock-based finish to fold transitions in `src/contents.js`, cut 0.2.5 with `just bump`, and run `just check` in the package.
+
+## Decision (operator, 2026-12-26)
+
+Leave it for now: only headless virtual time has been seen to stall, and the test harness handles that. Parked. Unpark if a real browser is seen with a panel that never settles after a fold.

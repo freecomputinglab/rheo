@@ -6,7 +6,6 @@ created-at: 2026-12-18T11:08:41+01:00
 priority: 3
 labels:
 - rehydrate-load-order
-- human
 - austringer
 deps: []
 closed: false
@@ -29,11 +28,11 @@ Rookery has already worked around this with a module-local registry in each pack
 - Hoisting is safe. `rehydrate/lib.js` is an IIFE (`vite.config.js`, `formats: ["iife"]`) that reads nothing at load. The live client's `morphable` check (`crates/html/src/live/live-reload.js`) only requires the `data-rheo-rehydrate` attribute, not any position or `defer`.
 - Other in-tree packages are safe already. `contents-panel` uses only the `__rheoRehydrate ??=` registry, and `slides` reads the global lazily with a fallback.
 
-## Decide
+## Decision (operator, 2026-12-26)
 
-1. **(a) Hoist rehydrate in core (recommended).** Add a manifest key, e.g. `[tool.rheo.source.html] js_first = true` (or hardcode `@rheo/rehydrate`). Its scripts are emitted first in `<head>` and without `defer`. This touches `ScriptRef`, `create_script` and `inject_head_links`. Amend `docs/contract.md` to state the exception, and add tests next to `fn project_specs_precede_transitive_ones` (`manifest.rs`), `fn test_inject_head_links_with_scripts` (`html_dom.rs`) and the e2e ordering assertion `root package's <script> should appear before leaf's` (`tests/tests/manifest_packages.rs`).
-2. **(b) Docs only.** Change the readme example and `docs/contract.md` to say that a package must defer its FIRST pass to `DOMContentLoaded`, or keep a module-local registry. This is cheap, but every package carries the burden, and a forgotten case fails silently.
-3. **(c) Dependency-first ordering** in `scan_transitive_in`. This breaks the project-first contract and still needs every consumer to import `@rheo/rehydrate`. Not recommended.
+Option (a): hoist rehydrate in core. Use a manifest key rather than hardcoding the package: `[tool.rheo.source.html] js_first = true` in a package's `typst.toml`, set in `@rheo/rehydrate`'s own manifest. A package with it set has its scripts emitted first in `<head>` and without `defer`. This touches `ScriptRef`, `create_script` and `inject_head_links`. Amend `docs/contract.md` to state the exception, and add tests next to `fn project_specs_precede_transitive_ones` (`manifest.rs`), `fn test_inject_head_links_with_scripts` (`html_dom.rs`) and the e2e ordering assertion `root package's <script> should appear before leaf's` (`tests/tests/manifest_packages.rs`). Setting the key in rehydrate's manifest changes a released package, so cut the next rehydrate version with `just bump` in `packages/` and put the key there.
+
+Not chosen: (b) docs only, which leaves every package to defer its first pass; (c) dependency-first ordering, which breaks the project-first contract.
 
 ## Then
 
