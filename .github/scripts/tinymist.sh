@@ -31,11 +31,13 @@ aarch64-pc-windows-msvc eea7e49a9f1fbfd2026b4da87a097e9d605afa49adf68b694553e15a
 
 BASE_URL="https://github.com/Myriad-Dreamin/tinymist/releases/download/v$VERSION"
 
+# Hashes stdin: given a path containing `\` (every Windows path), sha256sum
+# escapes the filename and prefixes the digest with `\`.
 sha256_of() { # <file>
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
+    sha256sum <"$1" | cut -d' ' -f1
   else
-    shasum -a 256 "$1" | cut -d' ' -f1
+    shasum -a 256 <"$1" | cut -d' ' -f1
   fi
 }
 
