@@ -1094,9 +1094,13 @@ impl<W: Write> Write for Shared<W> {
 mod tests {
     use super::*;
 
+    /// Whether the tinymist the proxy would spawn actually runs: a stub
+    /// embedded for `--all-features` builds answers `--version` with failure.
     fn tinymist_available() -> bool {
-        cfg!(feature = "bundled-tinymist")
-            || Command::new("tinymist").arg("--version").output().is_ok()
+        Command::new(TinymistBinary::resolve().program())
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
     }
 
     /// Runs a whole session (`initialize` with `init`, `initialized`,
@@ -1156,7 +1160,7 @@ mod tests {
     #[test]
     fn supervises_the_child_and_answers_each_request_once() {
         if !tinymist_available() {
-            eprintln!("skipping: `tinymist` is not on PATH");
+            eprintln!("skipping: no working tinymist to spawn");
             return;
         }
         let init = json!({"processId": null, "rootUri": null, "capabilities": {}});
@@ -1170,7 +1174,7 @@ mod tests {
     #[test]
     fn initialize_opens_the_project_its_root_uri_names() {
         if !tinymist_available() {
-            eprintln!("skipping: `tinymist` is not on PATH");
+            eprintln!("skipping: no working tinymist to spawn");
             return;
         }
         let (_tmp, root) = project_dir();
@@ -1545,7 +1549,7 @@ mod tests {
     #[test]
     fn a_page_child_that_dies_ends_the_proxy_without_waiting_for_the_editor() {
         if !tinymist_available() {
-            eprintln!("skipping: `tinymist` is not on PATH");
+            eprintln!("skipping: no working tinymist to spawn");
             return;
         }
         let proxy = TinymistProxy::spawn(None).expect("spawn proxy");

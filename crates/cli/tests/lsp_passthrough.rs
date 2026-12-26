@@ -21,10 +21,19 @@ impl Drop for KillOnDrop {
 
 #[test]
 fn passes_initialize_through_to_tinymist() {
-    if !cfg!(feature = "bundled-tinymist")
-        && Command::new("tinymist").arg("--version").output().is_err()
-    {
-        eprintln!("skipping: `tinymist` is not on PATH");
+    // The embedded copy is whatever RHEO_BUNDLED_TINYMIST named at build time,
+    // which may be a stub that only forwards to PATH.
+    let probe = if cfg!(feature = "bundled-tinymist") {
+        option_env!("RHEO_BUNDLED_TINYMIST").unwrap_or("tinymist")
+    } else {
+        "tinymist"
+    };
+    let works = Command::new(probe)
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !works {
+        eprintln!("skipping: no working tinymist to spawn");
         return;
     }
     let mut child = Command::new(env!("CARGO_BIN_EXE_rheo"))

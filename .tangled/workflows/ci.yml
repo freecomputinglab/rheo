@@ -76,10 +76,14 @@ steps:
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
       cargo fmt --check
 
+  # --all-features turns on bundled-tinymist, whose build script needs a binary to
+  # embed; crates/cli/tinymist-stub lets the clippy and test steps compile that path. Only the
+  # release workflow embeds a real tinymist.
   - name: Run clippy
     command: |
       [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      export RHEO_BUNDLED_TINYMIST="$PWD/crates/cli/tinymist-stub" RHEO_BUNDLED_TINYMIST_VERSION=0.0.0-stub
       cargo clippy --all-targets --all-features -- -D warnings
 
   # tests/ finds rheo's manifest on its own (RHEO_MANIFEST defaults to ../Cargo.toml).
@@ -90,6 +94,7 @@ steps:
     command: |
       [ -e /usr/bin/env ] || { mkdir -p /usr/bin; ln -s "$(command -v env)" /usr/bin/env; }
       export RUSTUP_HOME="$PWD/.ci/rustup" CARGO_HOME="$PWD/.ci/cargo"
+      export RHEO_BUNDLED_TINYMIST="$PWD/crates/cli/tinymist-stub" RHEO_BUNDLED_TINYMIST_VERSION=0.0.0-stub
       cd tests && cargo test --lib --all-features --no-run
       cargo test --all-targets --all-features --no-run -j 2
       cargo test --all-targets --all-features

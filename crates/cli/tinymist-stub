@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for tinymist when --all-features builds bundled-tinymist without a
+# real binary (clippy and tests): forwards to a tinymist on PATH, else fails, so
+# tests that need a live tinymist run where there is one and skip elsewhere.
+# The release workflow embeds the real binary.
+command -v tinymist >/dev/null 2>&1 && exec tinymist "$@"
+echo "this rheo embeds a stub, and no tinymist is on PATH" >&2
+exit 1
