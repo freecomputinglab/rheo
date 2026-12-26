@@ -10,6 +10,9 @@ labels:
 deps: []
 closed: false
 ---
+
+> Parked 2026-12-26 by the operator: not to be implemented yet.
+
 # Drives `rheo lsp` over stdio from a test
 
 Goal: the `tests/` suite can start `rheo lsp` (rheo's new language server, which proxies a `tinymist lsp`
