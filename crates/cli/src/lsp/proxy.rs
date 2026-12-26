@@ -101,7 +101,7 @@ impl TinymistProxy {
         let editor_session = session.clone();
         let answers = editor_out.clone();
         let stdin_pump = thread::spawn(move || -> io::Result<()> {
-            while let Some(frame) = Framing::read_frame(&mut editor_in)? {
+            while let Some(frame) = next_frame(&mut editor_in, "editor")? {
                 let Frame::Message(message) = frame else {
                     let Frame::Raw(body) = frame else { continue };
                     page_input.send_raw(&body)?;
@@ -917,7 +917,7 @@ impl TinymistChild {
         let session = session.clone();
         let view = session.lock().view.clone();
         let stdout_pump = thread::spawn(move || -> io::Result<()> {
-            while let Some(frame) = Framing::read_frame(&mut stdout)? {
+            while let Some(frame) = next_frame(&mut stdout, "tinymist")? {
                 let Frame::Message(message) = frame else {
                     let Frame::Raw(body) = frame else { continue };
                     out.send_raw(&body)?;
@@ -951,6 +951,18 @@ impl TinymistChild {
             stdin: Arc::new(Mutex::new(stdin)),
         };
         (running, input)
+    }
+}
+
+/// Reads the next frame, treating a stream that ends part-way through one as
+/// a clean end: the peer died or closed mid-write, which is not a proxy error.
+fn next_frame(reader: &mut impl Read, peer: &str) -> io::Result<Option<Frame>> {
+    match Framing::read_frame(reader) {
+        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
+            debug!(peer, "the stream ended mid-frame");
+            Ok(None)
+        }
+        other => other,
     }
 }
 
@@ -1511,6 +1523,12 @@ mod tests {
             text.contains("rheo-context") && text.contains("= A2\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_stream_that_ends_mid_frame_ends_the_pump_quietly() {
+        let mut cut: &[u8] = b"Content-Length: ";
+        assert!(next_frame(&mut cut, "editor").unwrap().is_none());
     }
 
     #[test]
