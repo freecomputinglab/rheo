@@ -6,7 +6,6 @@ created-at: 2026-12-26T16:22:48+01:00
 priority: 2
 labels:
 - austringer
-- human
 deps: []
 closed: false
 ---
@@ -33,15 +32,35 @@ cd tests && ROOKERY_DIR=/home/lox/code/_tangled/fcl.ohrg.org/rookery RHEO_BIN=$P
   cargo test --test watch_narrow_rookery_soak -- --ignored
 ```
 
-## Decision needed (operator)
+## Found after filing (2026-12-26)
 
-How to widen narrowing. Options:
-(a) Track which vertebrae query which (Typst introspection dependencies) and re-render the dependents.
-(b) Re-render every page that runs a bundle-wide query (`query`, `metadata-of`, backlinks) whenever any page's metadata or labels change.
-(c) Fall back to a full rebuild whenever an edit changes a page's metadata or label set.
+rheo already tracks cross-vertebra dependencies explicitly. Pages declare them through the ligament attach/bind protocol (`docs/contract.md`, "Ligaments"), and `Build::narrow_one_plugin` re-renders the pages that bind a changed key. The contract says a page that reads metadata must place `rheo-metadata-bind(h)`, or `rheo-ligament-bind("rheo-meta:*")` when it reads every page's.
 
-Once decided, remove `human`, add Steps and Verify (soak passes), and fly.
+- `tests/cases/watch_narrow_rookery/content/posts-list.typ` calls `metadata-of("posts:pN")` three times and places no bind. Under the contract, its staleness is the fixture's bug.
+- The stale backlinks match `docs/spikes/narrowed-vs-full.md` finding 5, which is owned by rookery: a target note binds `backlinks:<id>` but not the linking notes' `idea:`/`idea-body:` keys.
+
+So "option (a)" can mean either of two things:
+- (a1) fix the missing binds in the fixture and in `@rookery/core`, which keeps the explicit protocol;
+- (a2) have rheo infer the dependencies automatically, replacing or backing up explicit binds. That is a larger design change.
+
+## Decision (operator, 2026-12-26): a1
+
+Keep the explicit ligament protocol. Fix the missing binds; do not make rheo infer dependencies.
+
+## Steps
+
+1. In `tests/cases/watch_narrow_rookery/content/posts-list.typ`, declare the dependency the contract asks for: `rheo-metadata-bind("posts:pN")` for each `metadata-of` read. Import it the way the contract says project code does (`#import "/typ/rheo.typ": rheo-metadata-bind`), or check how other fixtures under `tests/cases/` already do it.
+2. Rerun the soak (Repro above). `PostTitle` steps should now show `diffs=0`.
+3. For every step that still differs, find the cause. Read the diffed page's source and the `@rookery/core` code that renders it, under `$ROOKERY_DIR/packages/core/0.2.1/src/`, which is what the fixture pins. Name the key the stale page reads but never binds. Also check whether rookery's unreleased `core/0.2.2` already binds it. To test 0.2.2, repin the fixture to `@rookery/core:0.2.2` (and `@rookery/search:0.2.3`) in a scratch copy or temporarily, and do not land the repin.
+4. Fix in this bird only what rheo owns: fixture binds and rheo code. Do not edit rookery. Report each rookery-owned cause as a downstream finding: file and anchor, the key that should be bound, and whether 0.2.2 already fixes it.
+5. If the soak still fails only on rookery-owned causes, land the fixture fix anyway, and say so plainly in the report.
+
+## Verify
+
+1. The soak (Repro) shows `diffs=0` for every `PostTitle` step.
+2. Every remaining diff is explained in the report as rookery-owned, with an anchor.
+3. `(cd tests && cargo fmt --check && cargo clippy --all-targets -- -D warnings)` is clean.
 
 ## Touches
 
-Touches: crates/core/src/build.rs (narrowed path)
+Touches: tests/cases/watch_narrow_rookery/content/** (binds), crates/core/ only if a rheo-owned cause turns up
