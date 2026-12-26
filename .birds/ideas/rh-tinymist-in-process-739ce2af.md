@@ -36,7 +36,7 @@ tools that spawn `rheo lsp` (bower's language server among them), should need on
 ## Facts (verified 2026-12-11)
 
 - Spawn site: `rg -nF 'Command::new("tinymist")' crates/cli/src/lsp/proxy.rs` (one hit, in
-  `TinymistChild::spawn`, ~line 862). It pipes stdin/stdout/stderr and maps `NotFound` to the PATH error.
+  `TinymistChild::spawn`, ~line 871; a second hit near line 1084 is the test helper `tinymist_on_path`). It pipes stdin/stdout/stderr and maps `NotFound` to the PATH error.
   Nothing else in the proxy needs to change: the spike confirms only the program path moves.
 - Upstream releases: `https://github.com/Myriad-Dreamin/tinymist/releases/download/v<ver>/` has
   `tinymist-<target>.tar.gz` for linux/mac targets, `tinymist-<target>.zip` for windows, and a `sha256.sum`.

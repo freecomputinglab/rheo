@@ -29,8 +29,8 @@ prose, and match each file's own voice.
 - Find every site: `rg -n 'tinymist' crates/cli/src/lib.rs editors skills site/pages changelog.md README.md`.
   Known at filing: the clap `.about("Run the rheo language server (proxies tinymist) on stdio")` in
   `crates/cli/src/lib.rs`; `editors/nvim/README.md` line 4 ("`rheo` and `tinymist` must both be on `PATH`");
-  `skills/rheo-author/SKILL.md` (~line 27, "which must be on `PATH`"); `site/pages/lsp.typ` ("What it is, and
-  what it needs"); `site/pages/cli.typ`'s `rheo lsp` paragraph.
+  `skills/rheo-author/SKILL.md` (~line 27, "which must be on `PATH`"); `site/pages/lsp.typ` (rewritten as a how-to since filing; the "has to be on your `PATH`"
+  sentence is near line 13); `site/pages/cli.typ`'s `rheo lsp` paragraph.
 - The resolution order (read it in the landed `crates/cli/src/lsp/tinymist.rs`): `RHEO_TINYMIST`, then the
   bundled copy, then PATH. Bundled beats an editor's own tinymist on PATH.
 - `CLAUDE.md`: the rheo-author skill changes in the same commit as the behaviour it documents; this bird
@@ -41,7 +41,7 @@ prose, and match each file's own voice.
 ## Steps
 
 1. Update each site above. Keep the clap `about` to one line.
-2. `changelog.md`: under a `# Unreleased — user-visible changes` heading at the top (create it if the top
+2. `changelog.md` (has no Unreleased heading as of 2026-12-26): under a `# Unreleased — user-visible changes` heading at the top (create it if the top
    heading is a released version), add a `##` entry: release builds of rheo now carry tinymist, so `rheo lsp`
    needs nothing else installed; `RHEO_TINYMIST` selects another.
 3. Build the site (`cargo run -q --manifest-path ../Cargo.toml -- compile .` from `site/`) clean.

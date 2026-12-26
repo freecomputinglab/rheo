@@ -19,6 +19,7 @@ Touches: crates/cli/src/lsp/framing.rs
 
 1. In `write_raw`, build the whole frame (header plus body) in one `Vec<u8>` and send it with a single `write_all`, then `flush`.
 2. In `read_header_line` (same file), treat a header line cut off by EOF (no `\r\n`) as `io::ErrorKind::UnexpectedEof`, so a dead peer reads as EOF, not "invalid Content-Length header".
+   The `Content-Length` parse failure is mapped to `InvalidData` near the top of `framing.rs`; the EOF check must return before that parse is reached.
 3. Unit test: reading `b"Content-Length: "` gives `UnexpectedEof`.
 
 ## VERIFY
