@@ -8,7 +8,8 @@ labels:
 - austringer
 - human
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T16:47:24+01:00
 ---
 ## Goal
 
