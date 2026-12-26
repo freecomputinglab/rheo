@@ -1389,3 +1389,63 @@ fn packages_key_limits_path_table_to_named_packages() {
         "b is not named in `packages`, so it must resolve as if the table were absent:\n{html}"
     );
 }
+
+/// A `js_first = true` package's script leads every other package's in `<head>`
+/// and, being classic, carries no `defer`, even though the project imports it
+/// after the ordinary package.
+#[test]
+fn js_first_package_script_leads_head_without_defer() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let packages = data_dir.path().join("typst/packages");
+    let stage = |name: &str, tool: &str, script: &str| {
+        FakePackage::new(&packages, &format!("@firstns/{name}:0.1.0"))
+            .manifest(&format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n\n\
+                 [tool.rheo.html]\njs_scripts = \"{script}\"\n{tool}"
+            ))
+            .file(script, "console.log('x');");
+    };
+    stage("plain", "", "plain.js");
+    stage("early", "js_first = true\n", "first.js");
+
+    let project = TempProject::new(&["html"]).file(
+        "main.typ",
+        "#import \"@firstns/plain:0.1.0\"\n#import \"@firstns/early:0.1.0\"\n= Hello\n",
+    );
+    let output = project.compile_with_env(
+        &["--html"],
+        &[
+            ("XDG_CACHE_HOME", data_dir.path()),
+            ("XDG_DATA_HOME", data_dir.path()),
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "compilation failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let html = project.read_built("html/main.html");
+    let tag_of = |src: &str| {
+        let at = html
+            .find(src)
+            .unwrap_or_else(|| panic!("{src} should be referenced:\n{html}"));
+        let start = html[..at].rfind("<script").expect("script tag opens");
+        let end = at + html[at..].find('>').expect("script tag closes");
+        (start, &html[start..=end])
+    };
+    let (first_pos, first_tag) = tag_of("firstns/early/first.js");
+    let (plain_pos, plain_tag) = tag_of("firstns/plain/plain.js");
+    assert!(
+        first_pos < plain_pos,
+        "js_first script should precede the ordinary package's:\n{html}"
+    );
+    assert!(
+        !first_tag.contains("defer"),
+        "js_first classic script must not be deferred: {first_tag}"
+    );
+    assert!(
+        plain_tag.contains("defer"),
+        "ordinary script stays deferred: {plain_tag}"
+    );
+}
