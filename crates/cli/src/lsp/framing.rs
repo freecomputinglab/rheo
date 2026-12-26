@@ -67,13 +67,19 @@ impl Framing {
     /// Reads one `\r\n`- or `\n`-terminated header line into `out`,
     /// excluding the terminator. Returns `false` only for an EOF with no
     /// bytes read at all, which signals a clean end of stream between
-    /// messages.
+    /// messages. EOF part-way through a line is `UnexpectedEof`.
     fn read_header_line<R: Read>(reader: &mut R, out: &mut Vec<u8>) -> io::Result<bool> {
         let mut byte = [0u8; 1];
         let mut saw_any = false;
         loop {
             match reader.read(&mut byte)? {
-                0 => return Ok(saw_any),
+                0 if saw_any => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "peer closed in the middle of a header line",
+                    ));
+                }
+                0 => return Ok(false),
                 _ => {
                     saw_any = true;
                     if byte[0] == b'\n' {
@@ -90,8 +96,11 @@ impl Framing {
 
     /// Writes one frame of `body` bytes to `writer`.
     pub fn write_raw<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> {
-        write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
-        writer.write_all(body)?;
+        // One buffer, one write: a writer that dies mid-frame must not leave
+        // the peer a bare header.
+        let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+        frame.extend_from_slice(body);
+        writer.write_all(&frame)?;
         writer.flush()
     }
 
@@ -112,5 +121,31 @@ mod tests {
     fn an_oversized_content_length_is_an_error() {
         let mut reader = Cursor::new(b"Content-Length: 99999999999999\r\n\r\n".to_vec());
         assert!(Framing::read_frame(&mut reader).is_err());
+    }
+
+    #[test]
+    fn a_header_cut_off_by_eof_is_unexpected_eof() {
+        let mut reader = Cursor::new(b"Content-Length: ".to_vec());
+        let err = Framing::read_frame(&mut reader).err().expect("error");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn a_frame_is_written_in_one_write() {
+        struct Counting(usize, Vec<u8>);
+        impl Write for Counting {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0 += 1;
+                self.1.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut w = Counting(0, Vec::new());
+        Framing::write_raw(&mut w, b"{}").unwrap();
+        assert_eq!(w.0, 1);
+        assert_eq!(w.1, b"Content-Length: 2\r\n\r\n{}");
     }
 }
