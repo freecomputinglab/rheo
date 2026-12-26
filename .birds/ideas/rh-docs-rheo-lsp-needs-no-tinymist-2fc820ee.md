@@ -10,11 +10,12 @@ deps:
 - blocked-by:rh-tinymist-in-process-739ce2af
 - blocked-by:rh-release-zips-bundle-tinymist-2889eea4
 - blocked-by:rh-lsp-page-as-a-how-to-bb2a422d
-closed: false
+closed: true
+closed-at: 2026-12-26T16:23:11+01:00
 ---
 # Docs stop saying `rheo lsp` needs tinymist installed
 
-Touches: crates/cli/src/lib.rs, editors/nvim/README.md, skills/rheo-author/SKILL.md, site/pages/lsp.typ, site/pages/cli.typ, changelog.md
+Touches: crates/cli/src/lib.rs, editors/nvim/README.md, skills/rheo-author/SKILL.md, site/pages/lsp.typ, site/pages/cli.typ, changelog.md, docs/new-releases.md
 
 ## Goal
 
@@ -38,6 +39,10 @@ prose, and match each file's own voice.
 - The site documents the RELEASED rheo. Change `site/` only if the next release will include the bundle (it
   will if this bird is flown before that release is tagged); otherwise stop and report.
 
+## Also (added 2026-12-26)
+
+`docs/new-releases.md`, section "After the release": add a manual check. On a non-NixOS host with no tinymist on PATH, unzip one release zip and confirm `rheo lsp` starts and serves completions. The release workflow now bundles tinymist via `.github/scripts/tinymist.sh` with `--features rheo/bundled-tinymist`.
+
 ## Steps
 
 1. Update each site above. Keep the clap `about` to one line.
@@ -51,3 +56,7 @@ prose, and match each file's own voice.
 1. `rg -n 'tinymist.*PATH|PATH.*tinymist' editors skills site/pages crates/cli/src/lib.rs` shows only
    sentences describing the `cargo install`/devShell fallback.
 2. `cargo clippy -- -D warnings` passes; site builds clean.
+
+## Also (found while landing 739)
+
+- Document the `RHEO_TINYMIST` override (a path to another tinymist, for debugging) where the resolution order is described, and use the landed not-found wording from `crates/cli/src/lsp/tinymist.rs` (`rg -n 'fn not_found' crates/cli/src/lsp/tinymist.rs`) wherever a page quotes the old "not found on PATH" error.

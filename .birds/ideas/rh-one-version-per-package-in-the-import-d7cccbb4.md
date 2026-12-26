@@ -9,7 +9,8 @@ labels:
 - austringer
 deps:
 - blocked-by:rh-detect-rheo-package-assets-from-the-b7b49611
-closed: false
+closed: true
+closed-at: 2026-12-26T16:00:00+01:00
 ---
 ## Problem
 

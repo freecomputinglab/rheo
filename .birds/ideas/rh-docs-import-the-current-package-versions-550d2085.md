@@ -7,7 +7,8 @@ priority: 2
 labels:
 - docs-package-pins
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T16:07:23+01:00
 ---
 ## Problem
 

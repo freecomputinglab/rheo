@@ -7,7 +7,8 @@ priority: 2
 labels:
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T16:00:46+01:00
 ---
 `Framing::write_raw` in `crates/cli/src/lsp/framing.rs` (`rg -n 'fn write_raw' crates/cli/src/lsp`) writes an LSP frame as `write!(writer, "Content-Length: {}\r\n\r\n", …)` followed by `write_all(body)`. On an unbuffered `ChildStdin` that is several syscalls per frame. If the writer dies between them (for example the router is SIGKILLed by its own parent while forwarding to a project child), the child reads `Content-Length: ` and then EOF. `read_header_line` returns the partial line, `""` fails to parse, and the child prints `Error: IO error while proxying LSP traffic: invalid Content-Length header` (`proxy.rs`), which reads like a protocol bug although the peer just died.
 

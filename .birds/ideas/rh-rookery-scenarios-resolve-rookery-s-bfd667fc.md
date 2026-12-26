@@ -7,7 +7,8 @@ priority: 2
 labels:
 - fix-rookery-scenarios
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-26T16:10:31+01:00
 ---
 ## Problem
 

@@ -9,7 +9,8 @@ labels:
 - austringer
 deps:
 - blocked-by:rh-link-project-css-after-package-css-ec014c2f
-closed: false
+closed: true
+closed-at: 2026-12-26T16:05:16+01:00
 ---
 ## Problem
 

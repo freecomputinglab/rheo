@@ -30,9 +30,13 @@ Known sites: `rheo-packages-mxqa` (demo/check.sh, verify/EXPECTED.md, demo/conte
 1. Run the `rg` above; for each hit, drop the id or rewrite the sentence in present tense, keeping what it says about the code. "no longer" that states a present fact can stay.
 2. Delete EXPECTED.md's "bead's own matrix" sentence or say what the row numbers index.
 
+3. Same cut, two stale facts in 0.1.3 (verified 2026-12-26):
+   - `readme.md` ~389-432, "Sourcing from another package: the `ideas(tags:)` recipe": imports `@rookery/core:0.1.0` and calls `ideas(tags:, match:)`. In core 0.2.1 the argument is `tagged:` and `ideas` must run in `context`. Repin to `@rookery/core:0.2.1` and use `tagged:`, or replace the recipe with rookery's `idea-source(tagged: "note")`, as `site/pages/atom-feeds.typ` now does. Fix the mentions at ~547 and ~792 to match.
+   - `typst.toml:9` `repository` points at `https://github.com/freecomputinglab/rheo-packages`; set it to `https://tangled.org/fcl.ohrg.org/rheo`.
+
 ## Non-goals
 
-- No code or assertion change.
+- No code or assertion change (step 3 changes readme examples and manifest metadata only).
 
 ## Touches
 

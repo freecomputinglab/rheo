@@ -8,7 +8,8 @@ labels:
 - feat-lsp-bundled-tinymist
 deps:
 - blocked-by:rh-tinymist-in-process-739ce2af
-closed: false
+closed: true
+closed-at: 2026-12-26T16:21:17+01:00
 ---
 # Release zips carry a rheo built with tinymist bundled; the nix package gets tinymist on PATH
 
@@ -42,3 +43,8 @@ Every `rheo-<target>.zip` on releases.ohrg.org holds a `rheo` built with `--feat
 1. `.github/scripts/tinymist.sh fetch x86_64-unknown-linux-gnu <scratch>` prints a path whose `--version` names the pinned version; corrupting the pinned digest makes it fail.
 2. `nix build`, then `./result/bin/rheo lsp` finds tinymist with none on the user's PATH.
 3. Report as a step for the operator, not a claim: push a pre-release tag (or run the Release workflow in its dry-run mode, per `docs/new-releases.md`) and check all six `build` jobs go green.
+
+## Also (found while landing 739)
+
+- `crates/cli/build.rs` gzips the ~78 MB tinymist at build-script opt-level 0, about 20 s per build. Add `[profile.release.build-override] opt-level = 3` (or a per-package override for `flate2`/its backend) to the workspace `Cargo.toml` so release jobs do not pay it at debug speed; check the release build time before and after on one target if you can.
+- Upstream linux tarballs are generic-glibc binaries that do not run on NixOS unpatched; the nix package must keep using nixpkgs' `tinymist` on PATH (step 3), never the bundled feature.
