@@ -997,6 +997,11 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                 if build.rebuild_skipped() {
                     return Ok(None);
                 }
+                // An error raised before any plugin compiles (e.g. an asset
+                // path collision) is otherwise logged nowhere.
+                if let Err(e) = &result {
+                    warn!(error = %e, "rebuild failed");
+                }
                 let narrowed = build.take_narrowed_outputs();
                 let pruned = build.take_narrowed_pruned();
                 let kind = if narrowed.is_some() {
@@ -1054,6 +1059,9 @@ fn run_watch(sub: &ArgMatches, plugins: Vec<Box<dyn FormatPlugin>>) -> Result<()
                         }
                         refreshed = Some(build.watch_asset_spec());
                         let result = compile_and_report(&build).map(|_| ());
+                        if let Err(e) = &result {
+                            warn!(error = %e, "rebuild after config reload failed");
+                        }
                         if result.is_ok()
                             && let Some(server) = &server
                         {

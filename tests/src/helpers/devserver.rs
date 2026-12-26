@@ -273,6 +273,11 @@ impl StdinWatch {
         watch
     }
 
+    /// Everything the session has written to stdout and stderr so far.
+    pub fn log(&self) -> String {
+        self.log.lock().unwrap().clone()
+    }
+
     /// Every JSON line written to the events file so far.
     pub fn events(&self) -> Vec<String> {
         std::fs::read_to_string(&self.events)

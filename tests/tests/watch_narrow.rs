@@ -228,6 +228,23 @@ fn auto_narrow_with_cache_size_rebuilds() {
     );
 }
 
+/// A rebuild that fails before any plugin compiles still says why in the
+/// log, rather than leaving only "files changed, recompiling" behind.
+#[test]
+fn failed_rebuild_is_logged() {
+    let (dir, _events, mut watch) = stdin_watch("cases/watch_narrow_auto", &[]);
+    for name in ["a.typ", "b.typ", "c.typ"] {
+        fs::remove_file(dir.path().join(name)).expect("remove vertebra");
+    }
+    let event = watch.rebuild(&["a.typ", "b.typ", "c.typ"]);
+    assert!(event.contains(r#""ok":false"#), "{event}");
+    let log = watch.log();
+    assert!(
+        log.contains("rebuild failed") && log.contains("no .typ files found"),
+        "failure not logged:\n{log}"
+    );
+}
+
 /// An EPUB assembles the whole spine into one file, so with it among the
 /// formats an edit takes the full path and the EPUB is rewritten.
 #[test]
