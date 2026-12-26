@@ -7,6 +7,12 @@ starts `rheo lsp` in place of tinymist. The extension first checks its server
 by running `<serverPath> probe`, which rheo now answers with a hidden
 `rheo probe` that exits successfully.
 
+## `rheo lsp` needs no separate tinymist
+
+Release builds of rheo now carry tinymist, so `rheo lsp` needs nothing else
+installed. A build from `cargo install` still uses the `tinymist` on `PATH`,
+and `RHEO_TINYMIST=<path>` selects another.
+
 # 0.7.0 — user-visible changes
 
 ## Documents build with Typst 0.15.1

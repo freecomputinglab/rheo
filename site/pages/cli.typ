@@ -89,7 +89,7 @@ See #link(<migrate>)[Migrating projects].
 
 == `rheo lsp`
 
-`rheo lsp` runs Rheo's language server on stdio, proxying tinymist; you point an editor at it rather than run it by hand.
+`rheo lsp` runs Rheo's language server on stdio, proxying tinymist, which release builds carry; you point an editor at it rather than run it by hand.
 See #link(<lsp>)[LSP] for setting one up.
 
 `rheo lsp root [path]` prints the Rheo project root containing `path`, which defaults to `.`.

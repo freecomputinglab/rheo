@@ -64,6 +64,9 @@ release at `github.com/Myriad-Dreamin/tinymist`. The nix package does not bundle
 - `curl -sI https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/vX.Y.Z/rheo-x86_64-unknown-linux-gnu.zip` returns 200.
 - The same for `rheo-aarch64-apple-darwin.zip` and `rheo-x86_64-apple-darwin.zip`.
 - `curl -s https://releases.ohrg.org/tangled/fcl.ohrg.org/rheo/latest.txt` prints `vX.Y.Z`.
+- On a non-NixOS host with no tinymist on `PATH`, unzip one release zip and confirm `rheo lsp` starts and serves
+  completions. The zip carries its own tinymist, bundled by `.github/scripts/tinymist.sh` with
+  `--features rheo/bundled-tinymist`.
 - The crate is live on [crates.io/crates/rheo](https://crates.io/crates/rheo).
 - In `.tangled/workflows/packages-check.yml`, bump the `rheo-latest` URL, digest and expected version to `vX.Y.Z`
   (`curl -fsSL <url> | sha256sum`).

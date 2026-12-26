@@ -398,7 +398,7 @@ fn build_init_command() -> Command {
 
 fn build_lsp_command() -> Command {
     Command::new("lsp")
-        .about("Run the rheo language server (proxies tinymist) on stdio")
+        .about("Run the rheo language server on stdio")
         .subcommand_required(false)
         .subcommand(
             Command::new("root")

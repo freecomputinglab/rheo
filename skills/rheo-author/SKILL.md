@@ -24,13 +24,15 @@ delegate to the `typst-author` skill.
   `[packages.<ns>]` `repo` namespaces. Nothing prunes them during a build, and
   never run it while one is going.
 - `rheo migrate <path> [--apply]` — upgrade an older project; dry run without `--apply`.
-- `rheo lsp` — a language server on stdio that proxies `tinymist` (which must be
-  on `PATH`), so the editor sees rheo's injected context — `rheo-context()`,
+- `rheo lsp` — a language server on stdio that proxies `tinymist`, so the editor sees rheo's injected context — `rheo-context()`,
   prelude bindings, cross-file labels — instead of a wall of unknown-variable
   errors. It starts only inside a project with a `rheo.toml` (an empty one is
   enough), found by searching upward from the file. Use it **instead of**
   attaching tinymist to the same buffers, never alongside it. `rheo lsp root
-  [path]` prints the project root containing `path` (default `.`). A Neovim
+  [path]` prints the project root containing `path` (default `.`). Release
+  builds (zips, `cargo binstall rheo`) carry their own tinymist; a `cargo
+  install` build and the nix devShell use `tinymist` from `PATH`. Lookup order:
+  `RHEO_TINYMIST=<path>`, then the bundled copy, then `PATH`. A Neovim
   plugin lives in `editors/nvim` of the rheo repo.
 
 Flags on both `compile` and `watch`:

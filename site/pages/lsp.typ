@@ -10,7 +10,10 @@ It reads each page the way a build does, so your editor knows about #link(<rheo-
 rheo lsp
 ```
 
-It talks over stdio and runs tinymist underneath, so `tinymist` has to be on your `PATH` alongside `rheo`.
+It talks over stdio and runs tinymist underneath.
+The release binaries, and `cargo binstall rheo`, carry their own tinymist, so there is nothing else to install.
+A build from `cargo install` carries none and uses the `tinymist` on your `PATH`.
+To try a different tinymist, set `RHEO_TINYMIST` to its path; that wins over the bundled copy, which in turn wins over `PATH`.
 It finds a project by looking upward from a file for a `rheo.toml` (an empty one will do), and hands a Typst file outside any project to plain tinymist, so you can use it in place of tinymist everywhere.
 Attach it _instead of_ tinymist, not as well: with both attached you get two sets of answers, one of them wrong.
 
