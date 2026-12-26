@@ -421,12 +421,6 @@ impl PackageIndex {
         Self { resolved }
     }
 
-    /// Resolve `import_paths` against Typst's own data/cache directories.
-    #[cfg(any(test, feature = "test-util"))]
-    pub fn system(import_paths: &[String]) -> Self {
-        Self::new(import_paths, &typst_package_search_dirs(None))
-    }
-
     /// Resolve `import_paths`, routing a configured namespace through
     /// `resolver` and probing Typst's own directories for everything else.
     ///
