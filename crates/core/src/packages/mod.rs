@@ -81,25 +81,31 @@ fn cache_root() -> Option<PathBuf> {
 struct NotFound {
     /// The versioned path (`<name>/<version>/`), which didn't exist.
     dir: PathBuf,
-    /// The version a flat `<name>/typst.toml` declares, when it declares one
-    /// other than the one requested.
-    declared: Option<PackageVersion>,
+    /// What the flat `<name>/typst.toml` said, when it didn't match.
+    flat: Flat,
+}
+
+/// What a flat package directory's `typst.toml` yielded.
+#[derive(Debug, PartialEq)]
+enum Flat {
+    /// No `typst.toml` there.
+    Missing,
+    /// A `typst.toml` exists but can't be read, parsed, or lacks a valid
+    /// `[package] version`.
+    Unusable,
+    /// The manifest declares this version.
+    Declares(PackageVersion),
 }
 
 impl NotFound {
     /// The clause appended to a backend's not-found message, empty when no
     /// flat manifest disagreed.
     fn mismatch(&self) -> String {
-        match &self.declared {
-            Some(v) => format!(
-                ": {} declares {v}",
-                self.dir
-                    .parent()
-                    .unwrap_or(&self.dir)
-                    .join("typst.toml")
-                    .display()
-            ),
-            None => String::new(),
+        let manifest = self.dir.parent().unwrap_or(&self.dir).join("typst.toml");
+        match &self.flat {
+            Flat::Declares(v) => format!(": {} declares {v}", manifest.display()),
+            Flat::Unusable => format!(": {} has no readable [package] version", manifest.display()),
+            Flat::Missing => String::new(),
         }
     }
 }
@@ -119,21 +125,30 @@ fn package_dir(root: &Path, subdir: &str, spec: &PackageSpec) -> Result<PathBuf,
     if versioned.exists() {
         return Ok(versioned);
     }
-    let declared = flat_manifest_version(&flat);
-    match declared {
-        Some(v) if v == spec.version => Ok(flat),
-        declared => Err(NotFound {
+    match flat_manifest_version(&flat) {
+        Flat::Declares(v) if v == spec.version => Ok(flat),
+        found => Err(NotFound {
             dir: versioned,
-            declared,
+            flat: found,
         }),
     }
 }
 
-/// The `[package] version` of `<dir>/typst.toml`, if it exists and parses.
-fn flat_manifest_version(dir: &Path) -> Option<PackageVersion> {
-    let content = std::fs::read_to_string(dir.join("typst.toml")).ok()?;
-    let value: toml::Value = toml::from_str(&content).ok()?;
-    value.get("package")?.get("version")?.as_str()?.parse().ok()
+/// What `<dir>/typst.toml` says about its `[package] version`.
+fn flat_manifest_version(dir: &Path) -> Flat {
+    let path = dir.join("typst.toml");
+    if !path.exists() {
+        return Flat::Missing;
+    }
+    let version = (|| {
+        let content = std::fs::read_to_string(&path).ok()?;
+        let value: toml::Value = toml::from_str(&content).ok()?;
+        value.get("package")?.get("version")?.as_str()?.parse().ok()
+    })();
+    match version {
+        Some(v) => Flat::Declares(v),
+        None => Flat::Unusable,
+    }
 }
 
 /// A filesystem-safe stand-in for a source's URL — a git remote or a releases
@@ -566,15 +581,28 @@ mod tests {
         flat_package(tmp.path(), "core", "0.2.2");
         let err = package_dir(tmp.path(), "", &spec("0.2.1")).err().unwrap();
         assert_eq!(err.dir, tmp.path().join("core/0.2.1"));
-        assert_eq!(err.declared, Some("0.2.2".parse().unwrap()));
+        assert_eq!(err.flat, Flat::Declares("0.2.2".parse().unwrap()));
         assert!(err.mismatch().ends_with("core/typst.toml declares 0.2.2"));
         let missing = package_dir(tmp.path(), "", &spec("0.2.1").clone());
         assert!(missing.is_err());
         let none = package_dir(tmp.path(), "", &"@ns/other:1.0.0".parse().unwrap())
             .err()
             .unwrap();
-        assert_eq!(none.declared, None);
+        assert_eq!(none.flat, Flat::Missing);
         assert_eq!(none.mismatch(), "");
+    }
+
+    #[test]
+    fn package_dir_reports_unreadable_flat_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("core")).unwrap();
+        std::fs::write(tmp.path().join("core/typst.toml"), "not toml [[[").unwrap();
+        let err = package_dir(tmp.path(), "", &spec("0.2.1")).err().unwrap();
+        assert_eq!(err.flat, Flat::Unusable);
+        assert!(
+            err.mismatch()
+                .ends_with("core/typst.toml has no readable [package] version")
+        );
     }
 
     #[test]
