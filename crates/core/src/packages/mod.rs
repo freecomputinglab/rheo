@@ -298,11 +298,14 @@ impl PackageResolver {
     /// download cache, so `dir` takes the place of `local` (the user's
     /// `XDG_DATA_HOME/typst/packages`) and carries both what `local` held and
     /// every `[packages.<ns>]` table, which wins over it as it does here:
-    /// - a configured namespace is a symlink to its source's
-    ///   `<name>/<version>` tree (a repository checkout at the ref's current
-    ///   sha, a directory on disk, a releases cache);
-    /// - a namespace configured for some `packages` only is a directory of
-    ///   per-name symlinks, those names to the source and the rest to `local`;
+    /// - a configured namespace is a directory of `<name>/<version>` links
+    ///   into its source (a repository checkout at the ref's current sha, a
+    ///   directory on disk, a releases cache). A flat package, whose
+    ///   `typst.toml` declares its version, gets a `<version>` link to the
+    ///   `<name>` directory itself, since Typst knows only the versioned
+    ///   layout;
+    /// - a namespace configured for some `packages` only holds those names
+    ///   the same way, and the rest as symlinks to `local`;
     /// - every other namespace in `local` is a symlink to it.
     ///
     /// Anything already in `dir` is replaced. A configured source that cannot
@@ -339,11 +342,26 @@ impl PackageResolver {
             };
             let link = dir.join(namespace);
             match &source.only {
-                None => symlink_dir(&root, &link)?,
+                None => {
+                    std::fs::create_dir_all(&link)?;
+                    if let Ok(entries) = std::fs::read_dir(&root) {
+                        for entry in entries.filter_map(|entry| entry.ok()) {
+                            let Ok(name) = entry.file_name().into_string() else {
+                                continue;
+                            };
+                            if entry.path().is_dir() {
+                                link_package_versions(&entry.path(), &link.join(name))?;
+                            }
+                        }
+                    }
+                }
                 Some(names) => {
                     std::fs::create_dir_all(&link)?;
                     for name in names {
-                        symlink_dir(&root.join(name), &link.join(name))?;
+                        let source = root.join(name);
+                        if source.is_dir() {
+                            link_package_versions(&source, &link.join(name))?;
+                        }
                     }
                     for (name, path) in local_entries(Path::new(namespace)) {
                         if !names.contains(&name) {
@@ -371,6 +389,31 @@ impl PackageResolver {
     pub fn is_prewarmable(&self, namespace: &str, name: &str) -> bool {
         self.is_configured(namespace, name) || matches!(namespace, "preview" | "rheo")
     }
+}
+
+/// Lays out `link` as a Typst `<name>/` directory for the package at `source`:
+/// a link per versioned subdirectory, plus a `<version>` link to `source`
+/// itself when its `typst.toml` declares one. A versioned subdirectory wins
+/// over a flat manifest naming the same version, as in [`package_dir`].
+fn link_package_versions(source: &Path, link: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(link)?;
+    if let Ok(entries) = std::fs::read_dir(source) {
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.parse::<PackageVersion>().is_ok() && entry.path().is_dir() {
+                symlink_dir(&entry.path(), &link.join(name))?;
+            }
+        }
+    }
+    if let Flat::Declares(version) = flat_manifest_version(source) {
+        let flat_link = link.join(version.to_string());
+        if flat_link.symlink_metadata().is_err() {
+            symlink_dir(source, &flat_link)?;
+        }
+    }
+    Ok(())
 }
 
 /// A symlink at `link` to the directory `target`.
@@ -661,6 +704,32 @@ mod tests {
         assert!(dir.join("part/other/0.1.0/typst.toml").exists());
         assert!(dir.join("plain/thing/1.0.0/typst.toml").exists());
         assert!(!dir.join("stale").exists());
+    }
+
+    /// A flat package gets a `<version>` link, and a versioned one keeps its
+    /// own, so tinymist finds both under Typst's layout.
+    #[test]
+    fn package_path_links_flat_packages_under_their_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        flat_package(&source, "core", "0.2.2");
+        package_at(&source, "search/0.2.3");
+        let resolver = PackageResolver::new(&HashMap::from([(
+            "ns".to_string(),
+            NamespaceEntry::new(
+                NamespaceSource::Path(PathSource {
+                    root: source.clone(),
+                    subdir: String::new(),
+                }),
+                None,
+            ),
+        )]));
+
+        let dir = tmp.path().join("packages");
+        resolver.link_package_path(&dir, None).unwrap();
+
+        assert!(dir.join("ns/core/0.2.2/typst.toml").exists());
+        assert!(dir.join("ns/search/0.2.3/typst.toml").exists());
     }
 
     fn parse_source(releases: &str) -> NamespaceSource {
