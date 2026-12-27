@@ -794,14 +794,14 @@ choosing. Exactly one source per namespace:
 [packages.mypkgs]              # a git repository at a ref
 repo   = "https://example.org/me/my-packages.git"
 tag    = "v0.1.0"          # or rev = "<sha>" / branch = "..." (default branch "main")
-subdir = "packages"            # optional; where `<name>/<version>/` lives in the repo
+subdir = "packages"            # optional; where `<name>/<version>/` (or flat `<name>/`) lives in the repo
 
 [packages.acme]                # release tarballs
 releases = "acme/acme-packages"  # GitHub `<owner>/<repo>` shorthand, or a URL
                                  # template containing {name} and {version}
 
 [packages.local]               # a directory on disk (0.6.3)
-path = "../pkgs"               # holds `<name>/<version>/`, read in place
+path = "../pkgs"               # holds `<name>/<version>/` or flat `<name>/`, read in place
 ```
 
 - Ref precedence is `rev` > `tag` > `branch`; setting more than one warns and

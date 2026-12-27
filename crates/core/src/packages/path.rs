@@ -39,13 +39,14 @@ impl PathPackages {
 
         package_dir(&self.source.root, &self.source.subdir, spec)
             .map(FsRoot::new)
-            .map_err(|dir| {
+            .map_err(|not_found| {
                 PackageError::Other(Some(eco_format!(
-                    "@{namespace}/{name}:{version} not found at {dir}",
+                    "@{namespace}/{name}:{version} not found at {dir}{mismatch}",
                     namespace = self.namespace,
                     name = spec.name,
                     version = spec.version,
-                    dir = dir.display(),
+                    dir = not_found.dir.display(),
+                    mismatch = not_found.mismatch(),
                 )))
             })
     }

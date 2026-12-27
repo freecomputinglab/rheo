@@ -10,7 +10,7 @@ use typst_kit::downloader::{Downloader, SystemDownloader};
 use typst_kit::files::FsRoot;
 use typst_kit::packages::{FsPackages, SystemPackages};
 use typst_library::diag::{PackageError, PackageResult};
-use typst_syntax::package::PackageSpec;
+use typst_syntax::package::{PackageSpec, PackageVersion};
 
 use crate::config::{NamespaceEntry, NamespaceSource, ReleasesSource};
 
@@ -77,17 +77,63 @@ fn cache_root() -> Option<PathBuf> {
     dirs::cache_dir()
 }
 
-/// The directory for `@<ns>/<name>:<version>` under `root` (and `subdir`, when
-/// set). `Err` carries that same path when it doesn't exist, so each backend
-/// can word its own not-found error around it.
-fn package_dir(root: &Path, subdir: &str, spec: &PackageSpec) -> Result<PathBuf, PathBuf> {
-    let mut dir = root.to_path_buf();
-    if !subdir.is_empty() {
-        dir.push(subdir);
+/// Why [`package_dir`] found no directory for a spec.
+struct NotFound {
+    /// The versioned path (`<name>/<version>/`), which didn't exist.
+    dir: PathBuf,
+    /// The version a flat `<name>/typst.toml` declares, when it declares one
+    /// other than the one requested.
+    declared: Option<PackageVersion>,
+}
+
+impl NotFound {
+    /// The clause appended to a backend's not-found message, empty when no
+    /// flat manifest disagreed.
+    fn mismatch(&self) -> String {
+        match &self.declared {
+            Some(v) => format!(
+                ": {} declares {v}",
+                self.dir
+                    .parent()
+                    .unwrap_or(&self.dir)
+                    .join("typst.toml")
+                    .display()
+            ),
+            None => String::new(),
+        }
     }
-    dir.push(spec.name.as_str());
-    dir.push(spec.version.to_string());
-    if dir.exists() { Ok(dir) } else { Err(dir) }
+}
+
+/// The directory for `@<ns>/<name>:<version>` under `root` (and `subdir`, when
+/// set). Typst's `<name>/<version>/` wins when it exists; otherwise a flat
+/// `<name>/` serves the package if its `typst.toml` declares exactly that
+/// version. `Err` carries the versioned path, so each backend can word its own
+/// not-found error around it, plus any version the flat manifest declared.
+fn package_dir(root: &Path, subdir: &str, spec: &PackageSpec) -> Result<PathBuf, NotFound> {
+    let mut flat = root.to_path_buf();
+    if !subdir.is_empty() {
+        flat.push(subdir);
+    }
+    flat.push(spec.name.as_str());
+    let versioned = flat.join(spec.version.to_string());
+    if versioned.exists() {
+        return Ok(versioned);
+    }
+    let declared = flat_manifest_version(&flat);
+    match declared {
+        Some(v) if v == spec.version => Ok(flat),
+        declared => Err(NotFound {
+            dir: versioned,
+            declared,
+        }),
+    }
+}
+
+/// The `[package] version` of `<dir>/typst.toml`, if it exists and parses.
+fn flat_manifest_version(dir: &Path) -> Option<PackageVersion> {
+    let content = std::fs::read_to_string(dir.join("typst.toml")).ok()?;
+    let value: toml::Value = toml::from_str(&content).ok()?;
+    value.get("package")?.get("version")?.as_str()?.parse().ok()
 }
 
 /// A filesystem-safe stand-in for a source's URL — a git remote or a releases
@@ -472,6 +518,74 @@ mod tests {
         let dir = root.join(rel);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("typst.toml"), "[package]\n").unwrap();
+    }
+
+    /// A `typst.toml` declaring `version`, at `<root>/<rel>`.
+    fn flat_package(root: &Path, rel: &str, version: &str) {
+        let dir = root.join(rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("typst.toml"),
+            format!("[package]\nname = \"x\"\nversion = \"{version}\"\n"),
+        )
+        .unwrap();
+    }
+
+    fn spec(version: &str) -> PackageSpec {
+        format!("@ns/core:{version}").parse().unwrap()
+    }
+
+    #[test]
+    fn package_dir_resolves_versioned_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        package_at(tmp.path(), "core/0.2.1");
+        let dir = package_dir(tmp.path(), "", &spec("0.2.1")).ok().unwrap();
+        assert_eq!(dir, tmp.path().join("core/0.2.1"));
+    }
+
+    #[test]
+    fn package_dir_resolves_flat_dir_with_matching_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        flat_package(tmp.path(), "core", "0.2.1");
+        let dir = package_dir(tmp.path(), "", &spec("0.2.1")).ok().unwrap();
+        assert_eq!(dir, tmp.path().join("core"));
+    }
+
+    #[test]
+    fn package_dir_prefers_versioned_over_flat() {
+        let tmp = tempfile::tempdir().unwrap();
+        flat_package(tmp.path(), "core", "0.2.1");
+        package_at(tmp.path(), "core/0.2.1");
+        let dir = package_dir(tmp.path(), "", &spec("0.2.1")).ok().unwrap();
+        assert_eq!(dir, tmp.path().join("core/0.2.1"));
+    }
+
+    #[test]
+    fn package_dir_reports_flat_version_mismatch() {
+        let tmp = tempfile::tempdir().unwrap();
+        flat_package(tmp.path(), "core", "0.2.2");
+        let err = package_dir(tmp.path(), "", &spec("0.2.1")).err().unwrap();
+        assert_eq!(err.dir, tmp.path().join("core/0.2.1"));
+        assert_eq!(err.declared, Some("0.2.2".parse().unwrap()));
+        assert!(err.mismatch().ends_with("core/typst.toml declares 0.2.2"));
+        let missing = package_dir(tmp.path(), "", &spec("0.2.1").clone());
+        assert!(missing.is_err());
+        let none = package_dir(tmp.path(), "", &"@ns/other:1.0.0".parse().unwrap())
+            .err()
+            .unwrap();
+        assert_eq!(none.declared, None);
+        assert_eq!(none.mismatch(), "");
+    }
+
+    #[test]
+    fn package_dir_respects_subdir_for_flat_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        flat_package(tmp.path(), "packages/core", "0.2.1");
+        let dir = package_dir(tmp.path(), "packages", &spec("0.2.1"))
+            .ok()
+            .unwrap();
+        assert_eq!(dir, tmp.path().join("packages/core"));
+        assert!(package_dir(tmp.path(), "", &spec("0.2.1")).is_err());
     }
 
     /// The package path serves a configured namespace from its source over

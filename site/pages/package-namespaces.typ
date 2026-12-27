@@ -46,13 +46,13 @@ Select the ref with `branch` (default `main`), `tag` or `rev`.
 If you set more than one, `rev` wins over `tag`, and `tag` over `branch`, and rheo warns about the ones that lost.
 
 `subdir` is a path prefix inside the repository, empty by default.
-With it, `@<namespace>/<name>:<version>` lives at `<subdir>/<name>/<version>/`.
+With it, `@<namespace>/<name>:<version>` lives at `<subdir>/<name>/<version>/` (Typst's layout) or at `<subdir>/<name>/`, holding the version its `typst.toml` declares. The versioned directory wins when both exist.
 Checkouts are cached under your user cache directory.
 
 == `path`
 
 `path` reads packages from a directory on disk.
-The directory holds `<name>/<version>/` package trees.
+The directory holds `<name>/<version>/` package trees, or flat `<name>/` directories holding the version their `typst.toml` declares.
 
 ```toml
 [packages.demo]

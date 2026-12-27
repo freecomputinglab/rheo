@@ -70,7 +70,8 @@ pub struct RepoSource {
     pub url: String,
     pub git_ref: GitRef,
     /// Path prefix inside the repository — a package `@<ns>/<name>:<version>`
-    /// lives at `<subdir>/<name>/<version>/`. Empty when packages sit at the root.
+    /// lives at `<subdir>/<name>/<version>/` or, flat, at `<subdir>/<name>/`
+    /// holding the version its `typst.toml` declares. Empty when packages sit at the root.
     pub subdir: String,
 }
 
@@ -117,7 +118,8 @@ impl ReleasesSource {
 /// tree, read in place. No ref, because there is nothing to check out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathSource {
-    /// The directory holding `<name>/<version>/` package trees.
+    /// The directory holding `<name>/<version>/` package trees, or flat `<name>/` trees
+    /// whose `typst.toml` declares the version.
     pub root: PathBuf,
     /// Path prefix inside it, the same meaning `RepoSource::subdir` has.
     pub subdir: String,

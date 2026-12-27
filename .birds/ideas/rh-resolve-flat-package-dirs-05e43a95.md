@@ -7,7 +7,8 @@ priority: 3
 labels:
 - feat-flat-package-dirs
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-27T10:54:42+01:00
 ---
 Lets a `[packages.<ns>]` namespace backed by a directory on disk (`path = "..."`) or a git ref (`git = ...`, optional `subdir`) hold a package in a **flat** directory, `<root>/<subdir>/<name>/typst.toml`, as well as in Typst's usual `<root>/<subdir>/<name>/<version>/` layout. The `@rookery` package repo (a sibling checkout, `fcl.ohrg.org/rookery`) is moving to one directory per package holding only its current source, with older versions served from releases.ohrg.org. rheo must keep supporting the normal Typst structure: the versioned directory is checked first and wins whenever it exists.
 

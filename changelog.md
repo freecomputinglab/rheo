@@ -13,6 +13,13 @@ Release builds of rheo now carry tinymist, so `rheo lsp` needs nothing else
 installed. A build from `cargo install` still uses the `tinymist` on `PATH`,
 and `RHEO_TINYMIST=<path>` selects another.
 
+## Package directories can be flat
+
+A `path` or `git` namespace can hold a package at `<name>/` instead of
+`<name>/<version>/`, provided its `typst.toml` declares the requested version.
+A versioned directory still wins when both exist, and a version mismatch is
+reported in the not-found error.
+
 ## Project CSS loads after package CSS
 
 Package stylesheets and scripts are now linked before the project's own, so a

@@ -56,14 +56,15 @@ impl GitPackages {
 
         package_dir(&checkout, &self.source.subdir, spec)
             .map(FsRoot::new)
-            .map_err(|_| {
+            .map_err(|not_found| {
                 PackageError::Other(Some(eco_format!(
-                    "@{namespace}/{name}:{version} not found in {url} at {git_ref} ({sha})",
+                    "@{namespace}/{name}:{version} not found in {url} at {git_ref} ({sha}){mismatch}",
                     namespace = self.namespace,
                     name = spec.name,
                     version = spec.version,
                     url = self.source.url,
                     git_ref = self.source.git_ref,
+                    mismatch = not_found.mismatch(),
                 )))
             })
     }
