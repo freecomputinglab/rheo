@@ -24,3 +24,7 @@ Decide: 0.7.2 (additive: a flat directory is only tried after the versioned layo
 Then: tell the agent the version and asset URL. rookery e9 pins its URL and sha256 in both CI workflows and raises the floors.
 
 Done when: the release zips are at releases.ohrg.org and `rheo --version` prints the new version.
+
+## Decision
+
+Decided 2026-12-27: 0.7.2. The version bump is committed locally as "Bumps rheo to 0.7.2", following the 0.7.1 bump's file set: Cargo.toml, both Cargo.locks, the rheo-author skill's default, and the changelog heading. What remains is to push, tag, release and install.
