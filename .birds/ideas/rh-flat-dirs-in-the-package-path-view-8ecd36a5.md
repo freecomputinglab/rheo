@@ -8,7 +8,8 @@ labels:
 - feat-flat-package-dirs
 deps:
 - blocked-by:rh-resolve-flat-package-dirs-05e43a95
-closed: false
+closed: true
+closed-at: 2026-12-27T10:59:50+01:00
 ---
 Makes the language server's package-path view resolve flat package directories. `link_package_path` in `crates/core/src/packages/mod.rs` builds a Typst-shaped `--package-path` for the tinymist child: for a configured namespace it symlinks `<dir>/<ns>` straight at the source's package root, which is only correct when that root uses Typst's `<name>/<version>/` layout. Bird `rh-resolve-flat-package-dirs-05e43a95` teaches `path` and git-ref sources to also resolve `<root>/<subdir>/<name>/typst.toml` when its `[package] version` matches. Tinymist knows only Typst's layout, so for such a package the view must provide a `<ns>/<name>/<version>` symlink pointing at the flat `<name>/` directory.
 
