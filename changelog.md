@@ -1,4 +1,4 @@
-# Unreleased — user-visible changes
+# 0.7.2 — user-visible changes
 
 ## Package directories can be flat
 
