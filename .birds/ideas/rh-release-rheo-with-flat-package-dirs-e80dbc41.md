@@ -27,4 +27,4 @@ Done when: the release zips are at releases.ohrg.org and `rheo --version` prints
 
 ## Decision
 
-Decided 2026-12-27: 0.7.2. The version bump is committed locally as "Bumps rheo to 0.7.2", following the 0.7.1 bump's file set: Cargo.toml, both Cargo.locks, the rheo-author skill's default, and the changelog heading. What remains is to push, tag, release and install.
+Decided 2026-12-27: 0.7.2. The version bump is committed locally as "Bumps rheo to 0.7.2", following the 0.7.1 bump's file set: Cargo.toml, both Cargo.locks, the rheo-author skill's default, and the changelog heading. The bump was pushed to `main` on 2026-12-27; pushing `main` publishes nothing, since the Release workflow runs only on a `v*` tag. The tag is held back deliberately so development can continue first: work landing on `main` in the meantime goes under the `0.7.2` changelog heading, and `just tag-release` cuts the release when it is ready. Until then, builds from `main` already report 0.7.2. What remains is to tag, release and install.
