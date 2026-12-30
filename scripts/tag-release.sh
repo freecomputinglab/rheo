@@ -5,8 +5,9 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# Found by URL, since checkouts name it differently (`origin`, `tangled`).
-remote=$(jj git remote list | awk '$2 ~ /tangled\.org[:\/]fcl\.ohrg\.org\/rheo(\.git)?$/ {print $1; exit}')
+# Found by URL, since checkouts name it differently (`origin`, `tangled`). A
+# Tangled SSH remote may name the repository by its DID instead of its path.
+remote=$(jj git remote list | awk '$2 ~ /tangled\.org[:\/]fcl\.ohrg\.org\/rheo(\.git)?$/ || $2 ~ /tangled\.org:did:plc:duht2ot2akz3dqvktfu6bwxy$/ {print $1; exit}')
 [ -n "$remote" ] || { echo "no git remote points at tangled.org/fcl.ohrg.org/rheo" >&2; exit 1; }
 
 jj git fetch --remote "$remote"
