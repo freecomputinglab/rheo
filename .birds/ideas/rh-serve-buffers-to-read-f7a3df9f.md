@@ -8,7 +8,8 @@ labels:
 - fix-lsp-package-diagnostics
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:47:50+01:00
 ---
 # Serves unsaved editor buffers to read()
 

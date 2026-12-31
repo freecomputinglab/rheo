@@ -626,6 +626,18 @@ impl RheoWorld {
         world.compile_pdf()
     }
 
+    /// The project-relative key for `id`; a package file gets a `@…`-prefixed one.
+    fn rel_key(id: FileId) -> String {
+        match id.root() {
+            VirtualRoot::Package(spec) => package_qualified(spec, id.vpath()),
+            _ => id
+                .vpath()
+                .get_with_slash()
+                .trim_start_matches('/')
+                .to_string(),
+        }
+    }
+
     /// `id`'s text as Typst sees it — rheo's own modules, the bundle main, or
     /// a file wrapped in whatever this world injects around it — and its map.
     fn synthesize(&self, id: FileId) -> FileResult<Synthesized> {
@@ -647,14 +659,7 @@ impl RheoWorld {
         // bare vpath: the leading `@` keeps it out of the project-relative
         // template, overlay, buffer and injection namespaces, and names it
         // correctly in diagnostics.
-        let rel = match id.root() {
-            VirtualRoot::Package(spec) => package_qualified(spec, id.vpath()),
-            _ => id
-                .vpath()
-                .get_with_slash()
-                .trim_start_matches('/')
-                .to_string(),
-        };
+        let rel = Self::rel_key(id);
         if let Some(template) = injector.template_at(&rel) {
             return Ok(template);
         }
@@ -728,9 +733,13 @@ impl World for RheoWorld {
             return Ok(file.clone());
         }
 
-        let path = self.path_for_id(id)?;
-        let data = fs::read(&path).map_err(|e| FileError::from_io(e, &path))?;
-        let bytes = Bytes::new(data);
+        let bytes = match self.buffers.get(&Self::rel_key(id)) {
+            Some(text) => Bytes::new(text.as_bytes().to_vec()),
+            None => {
+                let path = self.path_for_id(id)?;
+                Bytes::new(fs::read(&path).map_err(|e| FileError::from_io(e, &path))?)
+            }
+        };
 
         self.slots.lock().entry(id).or_insert_with(|| FileSlot {
             source: None,
@@ -872,6 +881,30 @@ mod tests {
         let map = world.source_map(id);
         let (file, _) = map.resolve(&(at..at + 1)).expect("authored segment");
         assert_eq!(file.name, "@ns/core:0.2.2/src/lib.typ");
+    }
+
+    /// `read()` of a project file sees its unsaved editor buffer, not the disk.
+    #[test]
+    fn file_serves_the_editor_buffer() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join("content")).unwrap();
+        std::fs::write(tmp.path().join("content/a.typ"), "on disk").unwrap();
+        let world = RheoWorld::new_for_bundle(
+            tmp.path(),
+            "#document(\"a.html\", format: \"html\")[]".to_string(),
+            WorldSpec {
+                format_name: Some("html".to_string()),
+                buffers: HashMap::from([("content/a.typ".to_string(), "in buffer".to_string())]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let id = RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new("content/a.typ").unwrap(),
+        )
+        .intern();
+        assert_eq!(World::file(&world, id).unwrap().as_slice(), b"in buffer");
     }
 
     /// A bundle world compiling `main` with `ligaments` fed back.
