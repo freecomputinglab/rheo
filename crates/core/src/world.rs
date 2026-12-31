@@ -263,6 +263,13 @@ struct FileSlot {
     map: SourceMap,
 }
 
+/// The package-qualified name of a file in a package, `@ns/name:ver/path`.
+/// Both the source-map key and the diagnostic display name are built from
+/// this, so the two cannot drift apart.
+fn package_qualified(spec: &typst_syntax::package::PackageSpec, vpath: &VirtualPath) -> String {
+    format!("{spec}{}", vpath.get_with_slash())
+}
+
 impl RheoWorld {
     /// Assemble a world once `root` and `main` are resolved — the part both
     /// constructors below share.
@@ -632,7 +639,7 @@ impl RheoWorld {
         // template, overlay, buffer and injection namespaces, and names it
         // correctly in diagnostics.
         let rel = match id.root() {
-            VirtualRoot::Package(spec) => format!("{spec}{}", id.vpath().get_with_slash()),
+            VirtualRoot::Package(spec) => package_qualified(spec, id.vpath()),
             _ => id
                 .vpath()
                 .get_with_slash()
@@ -752,7 +759,7 @@ impl<'a> Files<'a> for RheoWorld {
     fn name(&'a self, id: FileId) -> std::result::Result<Self::Name, CodespanError> {
         let vpath = id.vpath();
         Ok(if let VirtualRoot::Package(package) = id.root() {
-            format!("{package}{}", vpath.get_with_slash())
+            package_qualified(package, vpath)
         } else {
             vpath
                 .realize(&self.root)

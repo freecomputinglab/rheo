@@ -8,7 +8,8 @@ labels:
 - fix-lsp-package-diagnostics
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:03:53+01:00
 ---
 # Names a package file in one place
 
