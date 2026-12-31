@@ -3,8 +3,8 @@
 # run must not be gated on a demo build, and a pull request needs these checks
 # before merge, where the publish workflow only runs on push to main.
 #
-# No package version is written in this file: each step tests the NEWEST
-# version directory of its package, found from the tree, so a version bump
+# No package version is written in this file: each package lives flat at
+# packages/<name>/ at the version its typst.toml declares, so a version bump
 # needs no edit here.
 when:
   - event: [push]
@@ -93,8 +93,8 @@ steps:
         e9e10ce5b24bb88fc2e5968b9c0509989335aaf57c43e641b206e2d08ba07385 rheo-latest 0.7.0
 
   # First, because it is the cheapest failure in the repo and the one that
-  # silently ships a broken release: a version directory cut by copying and
-  # bumping only the manifest leaves `.marrow.typ` importing its predecessor.
+  # silently ships a broken release: a version bumped in the manifest alone
+  # leaves `.marrow.typ` importing its predecessor.
   - name: Package specs agree with their manifests
     command: cd packages && just check-versions
 
@@ -105,31 +105,31 @@ steps:
   # by relative path, so without this step they die with
   # `error: package not found`.
   #
-  # THE WHOLE NAMESPACE, not one package, and this is the same one-line setup
-  # CLAUDE.md prescribes for a developer's machine. Linking a single package in
-  # is the documented mistake: under a namespace link the target resolves back
-  # into the repo, where `<pkg>/` already exists, and `ln -sfn TARGET DIR` then
-  # writes the link INSIDE it, leaving a self-referential `<pkg>/<pkg>`.
+  # Typst resolves `@rheo/<name>:<version>` at `rheo/<name>/<version>/`, but the
+  # repo keeps each package flat at `<name>/`, so the cache links the generated
+  # namespace view (scripts/namespace-view.sh, a symlink farm keyed by each
+  # typst.toml), the same setup CLAUDE.md prescribes for a developer's machine.
+  # THE WHOLE VIEW, not one package: a package directory has no `<version>/`
+  # below it, and `ln -sfn TARGET DIR` onto an existing directory writes the
+  # link INSIDE it rather than replacing it.
   - name: Resolve the @rheo namespace from this checkout
     command: |
       cd packages
       set -euo pipefail
-      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       cache="${XDG_CACHE_HOME:-$HOME/.cache}/typst/packages"
       mkdir -p "$cache"
-      ln -s "$PWD" "$cache/rheo"
+      ln -s "$(scripts/namespace-view.sh)" "$cache/rheo"
       # Fail HERE with something legible rather than inside a typst error later.
-      test -f "$cache/rheo/$(latest feeds)/typst.toml"
+      v=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' feeds/typst.toml); test -f "$cache/rheo/feeds/$v/typst.toml"
 
   - name: feeds unit fixture, demo assertions and verify matrix
     command: |
       cd packages
       set -euo pipefail
-      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       for bin in rheo-bin rheo-latest; do
         echo "=== feeds under $bin ==="
         (export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/$bin:$PATH"
-         cd "$(latest feeds)" && just test && just check && just verify)
+         cd feeds && just test && just check && just verify)
       done
 
   # @rheo/sidebar's rheo demo. The nav and the active page are DERIVED from the
@@ -143,11 +143,10 @@ steps:
     command: |
       cd packages
       set -euo pipefail
-      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       for bin in rheo-bin rheo-latest; do
         echo "=== sidebar under $bin ==="
         (export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/$bin:$PATH"
-         cd "$(latest sidebar)" && just check)
+         cd sidebar && just check)
       done
 
   # contents-panel's demo runtime checks drive headless Chromium by name:
@@ -157,16 +156,16 @@ steps:
   - name: chromium is available
     command: cd packages && chromium --version
 
-  # Only the newest version; older ones are released and frozen. `just check` builds
+  # Every published version stays on releases.ohrg.org; the tree holds only
+  # the current one. `just check` builds
   # `dist/`, compiles the rheo demo, asserts on the built HTML, and runs the
   # headless-Chromium runtime checks.
   - name: contents-panel builds and its rheo demo asserts
     command: |
       cd packages
       set -euo pipefail
-      latest() { ls -d "$1"/*/ | sed "s|/\$||" | sort -V | tail -n 1; }
       for bin in rheo-bin rheo-latest; do
         echo "=== contents-panel under $bin ==="
         (export PATH="$PWD/typst-x86_64-unknown-linux-musl:$PWD/$bin:$PATH"
-         cd "$(latest contents-panel)" && just check)
+         cd contents-panel && just check)
       done

@@ -82,5 +82,5 @@ steps:
 
         rm "$archive"
 
-      done < <(find . -name typst.toml -not -path "./.git/*" | sort)
+      done < <(find . -mindepth 2 -maxdepth 2 -name typst.toml | sort)
       '

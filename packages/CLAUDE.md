@@ -3,9 +3,9 @@
 These packages live in `packages/` of `https://tangled.org/fcl.ohrg.org/rheo`. Paths below are relative to `<rheo checkout>/packages`.
 
 A collection of [Rheo](https://rheo.ohrg.org) Typst packages published under the
-`@rheo` namespace. Each package lives in `<name>/<version>/` (e.g.
-`blogfeed/0.1.1/`) and mirrors the same layout: `typst.toml`, `src/`, a
-`Justfile` that builds `dist/` (the published entrypoint), and `flake.nix`.
+`@rheo` namespace. Each package lives in `<name>/` (e.g. `blogfeed/`), at
+the version its `typst.toml` declares, and mirrors the same layout:
+`typst.toml`, `src/`, a `Justfile` that builds `dist/` (the published entrypoint), and `flake.nix`.
 Most packages also ship JS via `package.json`/vite — see "Pure-Typst
 packages" below for the one that doesn't. `sitemap` is the consolidated
 spine-view package — `sitemap`, `blogfeed` and `sidebar` views built on one
@@ -19,14 +19,14 @@ a git-backed namespace. See that repo's `CLAUDE.md` and this repo's
 `rheo-packages-prerelease-coords` decision record (`br show
 rheo-packages-prerelease-coords-c48`) for why. Nothing in this repo imports
 across that boundary any more — `feeds`'s demo used to source a second feed
-from `@rookery/core`'s `ideas(tagged:)`; see `feeds/0.1.3/readme.md`,
+from `@rookery/core`'s `ideas(tagged:)`; see `feeds/readme.md`,
 "Sourcing from another package", for where that worked example lives on.
 
 ## Build
 
-- Per package: `cd <name>/<version> && just build` (copies/bundles `src/` into
+- Per package: `cd <name> && just build` (copies/bundles `src/` into
   `dist/`). `dist/` is gitignored — it is a build artifact.
-- All packages: `just build` at the repo root (walks every nested `Justfile`).
+- All packages: `just build` at the repo root (runs each package's `Justfile`).
 - There is no separate linter. "Lint" = the package builds and its demo/test
   project compiles with `rheo compile`.
 - Every devShell sets `npm_config_manage_package_manager_versions=false`. Without it,
@@ -37,47 +37,51 @@ from `@rookery/core`'s `ideas(tagged:)`; see `feeds/0.1.3/readme.md`,
 ## Local development against a live rheo project
 
 `@rheo/<pkg>` resolves from the Typst package cache
-(`~/.cache/typst/packages/rheo/<pkg>/<version>`).
-
-**`~/.cache/typst/packages/rheo` IS A REAL DIRECTORY ON THIS MACHINE, not a
-symlink to this repo, and its contents are a MIX.** An earlier version of this
-section claimed the whole namespace was symlinked at once so that every package
-and every version directory resolved live out of the repo with no per-package
-step. That was false, and the falsehood is what made a whole class of bug
-invisible: some version directories in there are symlinks into this repo, and
-others are DOWNLOADED COPIES of a published release. A downloaded copy wins
-silently — you edit `src/`, nothing changes in the build, and there is no error
-anywhere saying you are compiling against a tarball from three months ago.
-
-So a package that is renumbered, newly cut, or being edited needs its own cache
-entry checked BY HAND:
+(`~/.cache/typst/packages/rheo/<pkg>/<version>`). The repo holds one flat
+`<pkg>/` per package, with its version declared only in `typst.toml`, so
+the cache cannot point at the tree directly. `just namespace-view` builds
+`.namespace/rheo/<pkg>/<version>`, a symlink farm over every package at the
+version its manifest declares, and prints its path. Link that as the whole
+namespace:
 
 ```sh
-ls -la ~/.cache/typst/packages/rheo/<pkg>/     # symlink, or a real directory?
-ln -s "<rheo checkout>/packages/<pkg>/<version>" ~/.cache/typst/packages/rheo/<pkg>/<version>
+just namespace-view
+ln -s "<rheo checkout>/packages/.namespace/rheo" ~/.cache/typst/packages/rheo
 ```
 
-Note the link path ends in the VERSION and must not exist yet. `ln -sfn TARGET
-DIR` where `DIR` already exists as a directory writes the link *inside* it,
-leaving a self-referential nested symlink that jj then reports as a new file in
-the repo — so `rm -rf` the stale entry first rather than trying to overwrite it,
-and run `jj status` afterwards to confirm nothing landed in the tree.
+The view names versions, so re-run `just namespace-view` after a bump. Link
+the view, never a single package: Typst looks one directory down for the
+version, and a package directory has none.
 
-The rookery family's four entries (`rookery`, `rookery-search`,
-`rookery-timeline`, `rookery-todos`) were removed from this cache namespace
-entirely when the family moved to its own repository — see the top of this
-file. It now resolves under a SEPARATE `rookery` namespace directory
+**Check what `~/.cache/typst/packages/rheo` is before linking.** If it is a
+real directory, some entries in it may be DOWNLOADED COPIES of a published
+release. A downloaded copy wins silently — you edit `src/`, nothing changes
+in the build, and there is no error anywhere saying you are compiling against
+a tarball from three months ago. Move such a directory aside first; `ln -s`
+onto an existing directory writes the link *inside* it, which leaves a
+self-referential link rather than replacing anything.
+
+rheo itself needs none of this: a project whose `rheo.toml` sets
+`[packages.rheo] path` to this directory reads the flat `<pkg>/` layout
+directly, which is how every demo here resolves its own package.
+
+The rookery family resolves under a SEPARATE `rookery` namespace directory
 (`~/.cache/typst/packages/rookery/<pkg>/<version>`), set up per that repo's
-own `CLAUDE.md`. The `blogfeed`, `contents-panel`, `feeds`, `justify`,
-`sidebar`, `slides` and `tooltip` entries under THIS `rheo` namespace are set
-up and working; do not relink the namespace wholesale, which would clobber
-them.
+own `CLAUDE.md`.
 
 Then `just build` the package (skip this for a dist-less pure-Typst package —
 see "Pure-Typst packages" below) and `rheo compile` a test project that
 imports it. No per-package devShell needed either: this repo's own root
 `flake.nix`/`.envrc` provide `just` and `typst`, and direnv finds them by
 walking up from anywhere under the repo.
+
+## Releasing
+
+Only the newest version of each package is in the tree. A release is
+`just bump <pkg> <old> <new>`, which moves the package to the new version in
+place, pushed to `main`; `.tangled/workflows/packages-publish.yml` then
+publishes every `<name>-<version>` not already on releases.ohrg.org. Every
+version published before stays downloadable there.
 
 ## Pattern: consuming the injected `rheo-context`
 
@@ -150,7 +154,7 @@ rheo present at all.
   #let rheo-context() = sys.inputs.at("rheo-context", default: (spine-flat: ()))
   ```
 
-  (`blogfeed/0.1.1/src/lib.typ:32`.) Falls back to an empty/absent spine when
+  (`blogfeed/src/lib.typ:32`.) Falls back to an empty/absent spine when
   built without rheo — no assert, no error, because running without rheo is
   the primary supported mode for this kind of package. For the exact keys
   `sys.inputs.rheo-context` carries and their stability, see rheo core's
@@ -171,9 +175,9 @@ rheo" (A) or "works standalone, rheo optionally enhances it" (B).
 
 ## Consolidation into `@rheo/sitemap`
 
-`@rheo/sitemap` (`sitemap/0.1.0/`) owns the shared spine walk —
+`@rheo/sitemap` (`sitemap/`) owns the shared spine walk —
 `context-of()`, `spine()`, `entries()`, `walk()`, `segment()`, `handle-url()`,
-`current-handle()`, all in `sitemap/0.1.0/src/core.typ` — and exports three
+`current-handle()`, all in `sitemap/src/core.typ` — and exports three
 views built on it: `sitemap`, `blogfeed` (ported from `@rheo/blogfeed`) and
 `sidebar` (ported from `@rheo/sidebar`). Any new view over the spine belongs
 in this package, not a package of its own.
@@ -229,7 +233,7 @@ and `dist/` (the JS bundle).
 A package can contribute data to another package it has no import
 relationship with, in either direction, by emitting a `#metadata((..))
 <label>` beacon and letting the other side `query()` for it back.
-`@rheo/feeds`'s `<feeds:item>` protocol (`feeds/0.1.3/src/lib.typ`'s
+`@rheo/feeds`'s `<feeds:item>` protocol (`feeds/src/lib.typ`'s
 `items()`/`item()`) is the first instance of this pattern in the repo: any
 vertebra, or any package, can emit `#metadata((title: ..., ...))
 <feeds:item>`, and its `items()` source reads every one of them back

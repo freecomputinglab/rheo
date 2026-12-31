@@ -7,7 +7,8 @@ priority: 3
 labels:
 - chore-flatten-packages
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T17:06:55+01:00
 ---
 ## Why
 

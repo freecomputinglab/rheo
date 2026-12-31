@@ -20,3 +20,6 @@ result-*
 
 # br doctor per-run artifacts
 .doctor/
+
+# Generated @rheo namespace view (packages/scripts/namespace-view.sh)
+packages/.namespace/
