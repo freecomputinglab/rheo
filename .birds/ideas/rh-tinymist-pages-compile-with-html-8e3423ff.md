@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-lsp-package-diagnostics
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:00:54+01:00
 ---
 # Compiles tinymist's pages with the html feature
 

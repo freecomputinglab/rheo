@@ -615,6 +615,7 @@ impl EditorSession {
             self.initialize_id = message.get("id").map(Value::to_string);
             let mut message = Self::utf16_initialize(message);
             Self::add_package_path(&mut message, &project.package_path());
+            Self::add_features(&mut message);
             Self::add_inputs(&mut message, &project.build().project().config.inputs);
             return Some(message);
         }
@@ -809,6 +810,35 @@ impl EditorSession {
                 if let Some(at) = theirs.iter().position(|a| a == "--package-path") {
                     theirs.drain(at..(at + 2).min(theirs.len()));
                 }
+                theirs.extend(ours);
+            }
+            _ => {
+                options.insert("typstExtraArgs".into(), Value::Array(ours.into()));
+            }
+        }
+    }
+
+    /// Enables Typst's `html` and `bundle` features in tinymist, as rheo's
+    /// own world does, so a page whose prelude calls `html.elem(…)`
+    /// evaluates. An editor's own `--features` is replaced.
+    fn add_features(message: &mut Value) {
+        let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let options = params.entry("initializationOptions").or_insert(Value::Null);
+        if !options.is_object() {
+            *options = json!({});
+        }
+        let Some(options) = options.as_object_mut() else {
+            return;
+        };
+        let ours = [json!("--features"), json!("html,bundle")];
+        match options.get_mut("typstExtraArgs") {
+            Some(Value::Array(theirs)) => {
+                if let Some(at) = theirs.iter().position(|a| a == "--features") {
+                    theirs.drain(at..(at + 2).min(theirs.len()));
+                }
+                theirs.retain(|a| !a.as_str().is_some_and(|a| a.starts_with("--features=")));
                 theirs.extend(ours);
             }
             _ => {
@@ -1630,6 +1660,23 @@ mod tests {
         let mut empty = initialize(Value::Null);
         EditorSession::add_inputs(&mut empty, &HashMap::new());
         assert_eq!(empty, initialize(Value::Null));
+    }
+
+    #[test]
+    fn add_features_replaces_editor_features() {
+        let mut bare = initialize(Value::Null);
+        EditorSession::add_features(&mut bare);
+        assert_eq!(
+            bare["params"]["initializationOptions"]["typstExtraArgs"],
+            json!(["--features", "html,bundle"])
+        );
+        let mut with =
+            initialize(json!({"typstExtraArgs": ["--features", "a11y-extras", "--root", "/x"]}));
+        EditorSession::add_features(&mut with);
+        assert_eq!(
+            with["params"]["initializationOptions"]["typstExtraArgs"],
+            json!(["--root", "/x", "--features", "html,bundle"])
+        );
     }
 
     fn watched(path: &Path, kind: u64) -> Value {
