@@ -5,7 +5,7 @@ title = "@rheo/contents-panel demo"
 exclude = []
 auto_index = false
 
-# Resolve `@rheo/*` from this checkout (`<root>/<name>/<version>`) rather than
+# Resolve `@rheo/*` from this checkout (the `just namespace-view` farm) rather than
 # the downloaded copy in the typst package cache, so the demo builds the edits.
 [packages.rheo]
-path = "../../.."
+path = "../../../.namespace/rheo"

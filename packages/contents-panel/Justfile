@@ -8,7 +8,7 @@ build:
 # The rheo half of this package's coverage: the demo's page carries enough
 # real headings, including two identical ones, to exercise slug derivation
 # and dedup, and per-section scroll progress against the actual spine.
-demo:
+demo: namespace-view
     rheo compile demo/rheo
 
 # Asserts on the OUTPUT — that the contents box, its layout wrapper, and every
@@ -16,3 +16,8 @@ demo:
 # and that the responsive `<style>` was hoisted into `<head>`.
 check: build demo
     ./demo/rheo/check.sh
+
+# `demo/rheo.toml` resolves @rheo through `packages/.namespace/rheo`.
+[private]
+namespace-view:
+    @../scripts/namespace-view.sh >/dev/null

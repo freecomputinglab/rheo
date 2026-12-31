@@ -24,7 +24,7 @@ test:
 # It proves the headline capability — a project minting an Atom feed from its
 # own marrow. A second feed, sourced from another package's accessor, is the
 # readme's "Sourcing from another package: the `ideas(tags:)` recipe" section.
-demo:
+demo: namespace-view
     rheo compile demo
 
 # Asserts on the OUTPUT, not merely that the build succeeded: `demo/check.sh`
@@ -42,5 +42,10 @@ check: demo
 # alongside `check`. Each fixture's rheo.toml pins `[packages.rheo] path` to
 # this checkout, so no rheo cache link is needed. `verify/run.sh` builds the
 # fixtures itself, since some of them are SUPPOSED to fail.
-verify:
+verify: namespace-view
     ./verify/run.sh
+
+# The fixtures' `rheo.toml`s resolve @rheo through `packages/.namespace/rheo`.
+[private]
+namespace-view:
+    @../scripts/namespace-view.sh >/dev/null

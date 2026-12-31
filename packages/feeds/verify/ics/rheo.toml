@@ -5,6 +5,7 @@ version = "0.6.0"
 content_dir = "content"
 formats = ["html"]
 
-# Builds the in-tree @rheo/feeds, released or not.
+# Builds the in-tree @rheo/feeds, released or not, through the versioned
+# `just namespace-view` farm: rheo below 0.7.2 cannot read a flat package dir.
 [packages.rheo]
-path = "../../.."
+path = "../../../.namespace/rheo"
