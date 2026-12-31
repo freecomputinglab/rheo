@@ -13,7 +13,7 @@
 // about-the-author note beside a homepage, say — had to restate all of it. So
 // it is a function here, and `contents` is one caller of it:
 //
-//     #import "@rheo/contents-panel:0.2.4": frame, stack
+//     #import "@rheo/contents-panel:0.2.5": frame, stack
 //     #stack(frame(title: "about the author")[
 //       Lachlan Kermode writes here.
 //     ])
@@ -83,7 +83,7 @@
 // in the markup only as the `data-panel` index its hat and body share. See
 // `docs/spikes/contents-stack/readme.md`.
 //
-//     #import "@rheo/contents-panel:0.2.4": frame, stack
+//     #import "@rheo/contents-panel:0.2.5": frame, stack
 //     #stack(frame(title: "about the author")[Some prose.])
 //
 // The keys are `rheo-panel` (a marker `stack` checks), `hat` (`none`, or
@@ -243,7 +243,7 @@
         })
       }
     },
-    body: (index, hat-id, place: (:)) => {
+    body: (index, hat-id, place: (:)) => if body == none { none } else {
       let state = state-in(place)
       let attrs = (class: _classes("rheo-panel-body", body-class, class, folded-in(place)), "data-panel": str(index))
       if state != none { attrs.insert("data-state", state) }

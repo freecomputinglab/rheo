@@ -6,7 +6,7 @@
 // asserts on `fit.html` through `stack-test.js` (`?test=fit`) in headless
 // Chromium.
 #set document(title: "Fit")
-#import "@rheo/contents-panel:0.2.4": panel, stack
+#import "@rheo/contents-panel:0.2.5": panel, stack
 
 #stack(
   panel(

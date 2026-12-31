@@ -8,7 +8,8 @@ labels:
 - fix-contents-panel-empty-body
 deps:
 - blocked-by:rh-flatten-rheo-packages-to-the-latest-c9453f76
-closed: false
+closed: true
+closed-at: 2026-12-31T17:08:18+01:00
 ---
 ## Why
 

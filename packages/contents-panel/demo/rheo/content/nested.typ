@@ -3,7 +3,7 @@
 // follow and numbered beneath it (1.1.1), since a reader cannot jump to an
 // entry that is not listed.
 #set document(title: "Nested demo")
-#import "@rheo/contents-panel:0.2.4": contents
+#import "@rheo/contents-panel:0.2.5": contents
 
 #show: contents
 

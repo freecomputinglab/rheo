@@ -4,7 +4,7 @@
 // re-emits each title as raw HTML. `@rheo/contents-panel` cannot see those with
 // `query(heading)`, so the box is pointed at what they ARE instead.
 #set document(title: "Sections demo")
-#import "@rheo/contents-panel:0.2.4": contents
+#import "@rheo/contents-panel:0.2.5": contents
 
 #let section(name, body) = figure(kind: "demo-section", supplement: none, caption: name, body)
 

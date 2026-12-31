@@ -7,7 +7,7 @@
 //
 // The three pages are written to one pattern; edit them together.
 #set document(title: "Book three")
-#import "@rheo/contents-panel:0.2.4": contents, panel, stack
+#import "@rheo/contents-panel:0.2.5": contents, panel, stack
 
 // A short stack, so it overflows and has to scroll, pile and follow.
 #context if target() == "html" { html.elem("style", "@media not all and (max-width: 64rem) { .rheo-stack-scroll { max-height: 16rem; } }") }

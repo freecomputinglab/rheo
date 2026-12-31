@@ -10,7 +10,7 @@
 // attributes appear, since a panel carrying half of them would be styled by
 // half the stylesheet and picked up by a script with nothing to do to it.
 #set document(title: "Frame only")
-#import "@rheo/contents-panel:0.2.4": frame, stack
+#import "@rheo/contents-panel:0.2.5": frame, stack
 
 = A frame around anything
 

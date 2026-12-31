@@ -9,7 +9,7 @@
 // content, so `reserve`'s `auto` resolves to none here and an explicit
 // selector is refused (see `src/lib.typ`'s assertion).
 #set document(title: "Wrapped")
-#import "@rheo/contents-panel:0.2.4": contents, stack
+#import "@rheo/contents-panel:0.2.5": contents, stack
 
 #show: contents.with(
   stack: stack.with(wrap: body => html.elem("div", attrs: (class: "demo-wrap"), body)),

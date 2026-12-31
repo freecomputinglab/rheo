@@ -4,7 +4,7 @@
 // target were on the page: `Concealed`, below, is wrapped in a `display: none`
 // div, and the runtime pass in `contents.js` is what hides its row in turn.
 #set document(title: "Hidden demo")
-#import "@rheo/contents-panel:0.2.4": contents
+#import "@rheo/contents-panel:0.2.5": contents
 
 #show: contents
 

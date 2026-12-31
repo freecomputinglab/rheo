@@ -5,7 +5,7 @@
 // and turns read. `check.sh` asserts on `one-book.html`, statically and
 // through `stack-test.js` in headless Chromium.
 #set document(title: "One book")
-#import "@rheo/contents-panel:0.2.4": panel, stack
+#import "@rheo/contents-panel:0.2.5": panel, stack
 
 // A short stack, so it overflows and has to scroll, pile and follow.
 #context if target() == "html" { html.elem("style", "@media not all and (max-width: 64rem) { .rheo-stack-scroll { max-height: 16rem; } }") }

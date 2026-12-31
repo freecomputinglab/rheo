@@ -1,6 +1,6 @@
 #set document(title: "Contents demo")
 
-#import "@rheo/contents-panel:0.2.4": contents
+#import "@rheo/contents-panel:0.2.5": contents
 #show: contents
 
 = Getting started
@@ -17,7 +17,7 @@ collapse to nothing extra when the viewport is too narrow for it.
 
 == Installing the package
 
-Add `@rheo/contents-panel:0.2.4` to a vertebra's imports and apply it with
+Add `@rheo/contents-panel:0.2.5` to a vertebra's imports and apply it with
 `#show: contents`. The template reads the current file's own heading tree —
 nothing else needs to be passed in, and nothing about the surrounding spine
 changes.

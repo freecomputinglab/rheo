@@ -11,7 +11,7 @@
 // child of `.rheo-stack-scroll` — since that is what lets the stack pin
 // the hats with `position: sticky`. `check.sh` asserts it.
 #set document(title: "Stack demo")
-#import "@rheo/contents-panel:0.2.4": contents, panel, stack
+#import "@rheo/contents-panel:0.2.5": contents, panel, stack
 
 #let before = (
   panel(

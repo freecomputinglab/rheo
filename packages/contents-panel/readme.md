@@ -5,7 +5,7 @@ reader moves through the section it names. One `#show` rule at the top of a
 vertebra, and nothing else:
 
 ```typst
-#import "@rheo/contents-panel:0.2.4": contents
+#import "@rheo/contents-panel:0.2.5": contents
 
 #show: contents
 ```
@@ -149,7 +149,7 @@ That shape is a function, and `contents` is one caller of it. A frame is a
 panel, and a panel is drawn by putting it in a stack:
 
 ```typst
-#import "@rheo/contents-panel:0.2.4": frame, stack
+#import "@rheo/contents-panel:0.2.5": frame, stack
 
 #stack(frame(title: "about the author")[
   Prose the page hands it, rather than a list the package derived.
@@ -202,7 +202,7 @@ below its `min-entries`, is skipped, and a stack with nothing left emits
 nothing, not even its responsive rules.
 
 ```typst
-#import "@rheo/contents-panel:0.2.4": frame, stack
+#import "@rheo/contents-panel:0.2.5": frame, stack
 
 #stack(
   frame(title: "first")[Some prose.],
@@ -246,11 +246,11 @@ hand-built stack, and `contents.with(stack: site-stack)` for a page's own.
 
 ```typst
 // site.typ
-#import "@rheo/contents-panel:0.2.4": stack
+#import "@rheo/contents-panel:0.2.5": stack
 #let site-stack = stack.with(side: left, offset-selector: ".site-header", bar: [contents])
 
 // a vertebra
-#import "@rheo/contents-panel:0.2.4": contents
+#import "@rheo/contents-panel:0.2.5": contents
 #import "site.typ": site-stack
 #show: contents.with(stack: site-stack)
 ```
@@ -923,7 +923,7 @@ that page's sections. `stack(panel(..))` is the way to draw rows given as data;
 `contents` takes no `entries:`.
 
 ```typ
-#import "@rheo/contents-panel:0.2.4": panel, stack
+#import "@rheo/contents-panel:0.2.5": panel, stack
 
 #stack(panel(
   title: "Chapter two",

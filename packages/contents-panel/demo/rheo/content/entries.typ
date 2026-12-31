@@ -4,7 +4,7 @@
 // entry says depth 4 straight after a depth-1 row and must land exactly one
 // level deeper, under "Alpha elsewhere".
 #set document(title: "Entries demo")
-#import "@rheo/contents-panel:0.2.4": panel, stack
+#import "@rheo/contents-panel:0.2.5": panel, stack
 
 #stack(panel(
   title: [Entries demo],

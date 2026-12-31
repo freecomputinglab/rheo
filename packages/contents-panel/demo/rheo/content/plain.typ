@@ -4,7 +4,7 @@
 // other page in this demo carries a breakpoint rule and a `reserve` padding
 // rule.
 #set document(title: "No breakpoint")
-#import "@rheo/contents-panel:0.2.4": contents, stack
+#import "@rheo/contents-panel:0.2.5": contents, stack
 
 #show: contents.with(stack: stack.with(breakpoint: none))
 

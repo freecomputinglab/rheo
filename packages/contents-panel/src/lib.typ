@@ -2,7 +2,7 @@
 //
 // Applied per vertebra as a document show rule:
 //
-//     #import "@rheo/contents-panel:0.2.4": contents
+//     #import "@rheo/contents-panel:0.2.5": contents
 //     #show: contents
 //
 // This is NOT a view over the spine, which is why it is not a fourth view in

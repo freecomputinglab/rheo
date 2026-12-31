@@ -4,7 +4,7 @@
 // `check.sh` asserts on `still.html`, statically and through `stack-test.js` in
 // headless Chromium.
 #set document(title: "Still")
-#import "@rheo/contents-panel:0.2.4": panel, stack
+#import "@rheo/contents-panel:0.2.5": panel, stack
 
 #stack(
   panel(

@@ -340,19 +340,23 @@ if sh is not None:
         fail(f"stack.html: expected three rheo-panel-header, found {len(hats)}")
     stacks = scroll_children(sh)
     kids = stacks[0] if stacks else []
-    if [t for t, _ in kids] != ["div"] * 6:
-        fail(f"stack.html: the scroller's children should be six divs, got {[t for t, _ in kids]}")
+    if [t for t, _ in kids] != ["div"] * 5:
+        fail(f"stack.html: the scroller's children should be five divs, got {[t for t, _ in kids]}")
+    # A panel with no rows has a hat and no body.
     want = [("rheo-panel-header", "0"), ("rheo-panel-body", "0"), ("rheo-panel-header", "1"),
-            ("rheo-panel-body", "1"), ("rheo-panel-header", "2"), ("rheo-panel-body", "2")]
+            ("rheo-panel-body", "1"), ("rheo-panel-header", "2")]
     got = [(next((c for c in classes(a) if c in ("rheo-panel-header", "rheo-panel-body")), None),
             a.get("data-panel")) for _, a in kids]
     if got != want:
-        fail(f"stack.html: not a flat run of hat, body per panel: {got}")
+        fail(f"stack.html: not a flat run of hat, body per panel (the last panel has no body): {got}")
     # Each body is labelled by its own hat.
-    for i in range(0, len(kids) - 1, 2):
-        hat, body = kids[i][1], kids[i + 1][1]
-        if not hat.get("id") or body.get("aria-labelledby") != hat.get("id"):
-            fail(f"stack.html: panel {i // 2}'s body is not aria-labelledby its hat")
+    hat_of = {a.get("data-panel"): a for _, a in kids if "rheo-panel-header" in classes(a)}
+    for _, body in kids:
+        if "rheo-panel-body" not in classes(body):
+            continue
+        hat = hat_of.get(body.get("data-panel"))
+        if hat is None or not hat.get("id") or body.get("aria-labelledby") != hat.get("id"):
+            fail(f"stack.html: panel {body.get('data-panel')}'s body is not aria-labelledby its hat")
     # Panel order: Earlier, the page's own, Later.
     titles = re.findall(r'<span class="rheo-panel-title">(?:<a [^>]*>)?([^<]*)', sh)
     if titles != ["Earlier", "Stack demo", "Later"]:
@@ -361,11 +365,8 @@ if sh is not None:
     if len(re.findall(r'rheo-contents-hat', sh)) != 1:
         fail("stack.html: rheo-contents-hat should be on the page's own hat only")
     # The third panel: a hat and no rows.
-    m = re.search(r'<div class="rheo-panel-body[^"]*" data-panel="2"[^>]*>(.*?)</div>\s*</nav>', sh, re.S)
-    if not m:
-        fail("stack.html: no body for the third panel")
-    elif "rheo-contents-item" in m.group(1):
-        fail("stack.html: the third panel has rows")
+    if re.search(r'rheo-panel-body[^>]*data-panel="2"', sh):
+        fail("stack.html: the third panel, with no rows, has a body")
     # "Earlier"'s hat links to the page its rows come from.
     if not re.search(r'<span class="rheo-panel-title"><a href="entries-target\.html#', sh):
         fail("stack.html: the Earlier hat does not link to entries-target.html")
@@ -400,13 +401,14 @@ if b2 is not None:
     states = [a.get("data-state") for a in hats]
     if states != ["read", "read", "current", "unread", "unread"]:
         fail(f"book-2.html: hat states should be read, read, current, unread, unread — got {states}")
-    if [a.get("data-state") for a in bodies] != states:
+    # Preface and Appendix have no rows, so a hat and no body.
+    if [a.get("data-state") for a in bodies] != states[1:4]:
         fail("book-2.html: a body's data-state differs from its hat's")
     labels = [a.get("data-label") for a in hats]
     if labels != ["Preface", "Book one", "Book two", "Book three", "Appendix"]:
         fail(f"book-2.html: hats out of order, or a data-label missing: {labels}")
     folded = [("rheo-panel-folded" in classes(a)) for a in bodies]
-    if folded != [True, True, False, True, True]:
+    if folded != [True, False, True]:
         fail(f"book-2.html: only the page's own body should be open, folded = {folded}")
     strips = [("rheo-panel-strip" in classes(a)) for a in hats]
     if strips != [True, False, False, False, True]:
@@ -448,10 +450,11 @@ if ob is not None:
     states = [a.get("data-state") for a in hats]
     if states != ["current", "unread", "unread", "unread"]:
         fail(f"one-book.html: hat states should be current, unread, unread, unread — got {states}")
-    if [a.get("data-state") for a in bodies] != states:
+    # End has no rows, so a hat and no body.
+    if [a.get("data-state") for a in bodies] != states[:3]:
         fail("one-book.html: a body's data-state differs from its hat's")
     folded = [("rheo-panel-folded" in classes(a)) for a in bodies]
-    if folded != [False, True, True, True]:
+    if folded != [False, True, True]:
         fail(f"one-book.html: only the first body should be open, folded = {folded}")
     # No live markup on a stack that is not live.
     for page in ("book-2.html", "stack.html", "index.html"):
