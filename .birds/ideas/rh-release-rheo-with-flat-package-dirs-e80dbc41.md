@@ -8,7 +8,8 @@ labels:
 - release
 - human
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:43:35+01:00
 ---
 rheo's `main` resolves flat package directories (`<name>/` as well as `<name>/<version>/`) for `path` and `git` namespaces, and in the tinymist `--package-path` view. The changelog lists this under `# Unreleased — user-visible changes`. It is not in any release yet. rookery's flatten waits on it: rookery bird `rookery-pin-ci-to-a-rheo-that-resolves-flat-dirs-e9438650` pins CI to the release that carries it, and `rookery-flatten-packages-to-one-dir-each-c24a7b92` depends on that bird.
 
