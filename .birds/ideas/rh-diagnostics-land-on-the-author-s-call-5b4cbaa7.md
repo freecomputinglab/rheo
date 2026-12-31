@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-lsp-package-diagnostics
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:00:10+01:00
 ---
 # Puts a rheo diagnostic on the author's call site
 

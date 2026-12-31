@@ -6,7 +6,7 @@
 
 use super::proxy::ReferenceIndex;
 use super::uri::FileUri;
-use rheo_core::diagnostics::report::{DiagnosticReport, Severity, SourceFile};
+use rheo_core::diagnostics::report::{Diagnostic, DiagnosticReport, Severity, SourceFile};
 use rheo_core::label_cache::CacheKey;
 use rheo_core::labels::LabelIndex;
 use rheo_core::{Buffers, Build, CheckSession};
@@ -246,11 +246,17 @@ impl<'a> RheoDiagnostics<'a> {
                 Severity::Error => 1,
                 Severity::Warning => 2,
             };
-            let span = diagnostic
+            let own = diagnostic
                 .span
                 .as_ref()
                 .map(|span| (&report.files()[span.file], span.range.clone()));
-            let (uri, range, elsewhere) = self.locate(span);
+            let (uri, range, elsewhere) = match Self::authored(report, diagnostic) {
+                Some(call_site) => {
+                    let (uri, range, _) = self.locate(Some(call_site));
+                    (uri, range, own.as_ref().map(|(file, _)| file.name.as_str()))
+                }
+                None => self.locate(own),
+            };
             if let Some(name) = elsewhere {
                 message = format!("{name}: {message}");
             }
@@ -260,6 +266,26 @@ impl<'a> RheoDiagnostics<'a> {
                 .push(Self::lsp(severity, message, range));
         }
         by_uri
+    }
+
+    /// Where the author wrote the code behind a diagnostic whose own span is
+    /// not in their file: the innermost trace point in one. `None` when the
+    /// span is already authored, or no trace point is.
+    fn authored<'f>(
+        report: &'f DiagnosticReport,
+        diagnostic: &Diagnostic,
+    ) -> Option<(&'f SourceFile, Range<usize>)> {
+        let is_authored = |file: &SourceFile| !file.generated && !file.name.starts_with('@');
+        if let Some(span) = &diagnostic.span
+            && is_authored(&report.files()[span.file])
+        {
+            return None;
+        }
+        diagnostic.trace.iter().find_map(|point| {
+            let span = point.span.as_ref()?;
+            let file = &report.files()[span.file];
+            is_authored(file).then(|| (file, span.range.clone()))
+        })
     }
 
     /// The URI and range a diagnostic spanning `span` goes on, plus the name
@@ -488,6 +514,7 @@ impl ProjectView {
 mod tests {
     use super::*;
     use crate::lsp::synth::RheoProject;
+    use rheo_core::diagnostics::report::{Span, TracePoint};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -591,6 +618,69 @@ mod tests {
         assert_eq!(((uri, range), name), (top, None));
         assert_eq!(Utf16Text(&own.text).position(99), (1, 1));
         assert_eq!(Utf16Text("é\nb").position(1), (0, 0));
+    }
+
+    fn trace_report(trace: &[usize]) -> DiagnosticReport {
+        let file = |name: &str, generated, text: &str| SourceFile {
+            name: name.into(),
+            text: text.into(),
+            generated,
+        };
+        let files = vec![
+            file("@rheo/x:1.0.0/lib.typ", false, "boom"),
+            file("@rheo/x:1.0.0/other.typ", false, "x"),
+            file("content/a.typ", false, "l0\nl1\n#call()"),
+            file("main.typ", true, "gen"),
+        ];
+        let point = |file: usize, start: usize| TracePoint {
+            message: "called".into(),
+            span: Some(Span {
+                file,
+                range: start..start + 1,
+            }),
+        };
+        let starts = [0, 0, 6, 0];
+        DiagnosticReport::new(
+            files,
+            vec![Diagnostic {
+                severity: Severity::Error,
+                message: "bad".into(),
+                hints: vec![],
+                span: Some(Span {
+                    file: 0,
+                    range: 0..1,
+                }),
+                trace: trace.iter().map(|&f| point(f, starts[f])).collect(),
+            }],
+        )
+    }
+
+    #[test]
+    fn a_package_diagnostic_lands_on_the_authors_call_site() {
+        let request = CheckRequest {
+            buffers: Buffers::default(),
+            uris: HashMap::new(),
+            trigger: "file:///p/content/t.typ".into(),
+        };
+        let rheo = RheoDiagnostics::new(Path::new("/p"), &request);
+        let by_uri = rheo.convert(&trace_report(&[1, 2, 3]));
+        let found = &by_uri["file:///p/content/a.typ"][0];
+        assert_eq!(found["range"]["start"]["line"], 2);
+        assert_eq!(found["message"], "@rheo/x:1.0.0/lib.typ: bad");
+    }
+
+    #[test]
+    fn a_package_diagnostic_without_an_authored_trace_stays_on_the_trigger() {
+        let request = CheckRequest {
+            buffers: Buffers::default(),
+            uris: HashMap::new(),
+            trigger: "file:///p/content/t.typ".into(),
+        };
+        let rheo = RheoDiagnostics::new(Path::new("/p"), &request);
+        let by_uri = rheo.convert(&trace_report(&[1, 3]));
+        let found = &by_uri["file:///p/content/t.typ"][0];
+        assert_eq!(found["range"]["start"]["line"], 0);
+        assert_eq!(found["message"], "@rheo/x:1.0.0/lib.typ: bad");
     }
 
     #[test]

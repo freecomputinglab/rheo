@@ -67,6 +67,14 @@ pub struct DiagnosticReport {
 }
 
 impl DiagnosticReport {
+    /// A report assembled from parts already resolved against `files`.
+    ///
+    /// Public (not `cfg(test)`) so other crates' tests can build one with a
+    /// chosen trace; the spans' file indices must point into `files`.
+    pub fn new(files: Vec<SourceFile>, diagnostics: Vec<Diagnostic>) -> Self {
+        Self { files, diagnostics }
+    }
+
     /// Resolve `diagnostics` against the world that produced them.
     pub fn detach(world: &RheoWorld, diagnostics: &[SourceDiagnostic]) -> Self {
         let mut report = Self::default();
