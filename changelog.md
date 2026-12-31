@@ -1,3 +1,26 @@
+# 0.7.3 — user-visible changes
+
+## `rheo lsp` puts package errors on the line you wrote
+
+An error raised inside a package (a failed `assert` in `@rookery/core`, say)
+now shows on the call in your own page that led to it, preferring the page
+you are editing, and names the package file it came from. Previously it went
+to a nonexistent file at the project root and the editor showed nothing.
+Diagnostics from packages are also named `@ns/name:version/path` everywhere,
+including `rheo compile`'s output.
+
+## Pages using `html.elem` compile under `rheo lsp`
+
+The language server now runs tinymist with Typst's `html` and `bundle`
+features, as `rheo compile` does, so a page whose prelude calls `html.elem`
+is checked instead of stopping at `unknown variable: html`.
+
+## Trace frames in a page no longer show as rheo-generated
+
+A page that a template had already `read()` lost its source map, so every
+frame inside it was reported as `<page> (rheo-generated)` at a synthesized
+line. It now resolves to the page and line you wrote.
+
 # 0.7.2 — user-visible changes
 
 ## Package directories can be flat
