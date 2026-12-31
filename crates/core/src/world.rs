@@ -414,11 +414,20 @@ impl RheoWorld {
         // `watch` rebuild, and re-parsing a vertebra whose moulded text is
         // byte-for-byte what it was is what that costs.
         let source = crate::parser::cache::source(id, text);
-        self.slots.lock().entry(id).or_insert_with(|| FileSlot {
-            source: Some(source.clone()),
+        // A slot may already exist holding only the file's bytes, left by a
+        // `read()` of this file before Typst asked for its source. Fill that
+        // slot rather than skip it, or the source goes uncached and its map
+        // stays empty, so every span in it reports as rheo-generated.
+        let mut slots = self.slots.lock();
+        let slot = slots.entry(id).or_insert_with(|| FileSlot {
+            source: None,
             file: None,
-            map,
+            map: SourceMap::default(),
         });
+        if slot.source.is_none() {
+            slot.source = Some(source.clone());
+            slot.map = map;
+        }
         source
     }
 
@@ -963,6 +972,54 @@ mod tests {
         // The prelude is prepended ahead of the file's own body.
         assert!(text.contains("#let rheo-context() = (handle: \"intro\""));
         assert!(text.find("rheo-context").unwrap() < text.find("= Intro").unwrap());
+    }
+
+    /// A vertebra a template `read()`s before Typst evaluates it (a spine
+    /// index scanning every page's text, say) still resolves its own spans
+    /// to the authored file: the bytes-only slot `read()` leaves behind must
+    /// not keep the later source's map from being cached.
+    #[test]
+    fn vertebra_read_as_bytes_first_still_resolves_as_authored() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let body = "= Intro\n\n#boom(x: 1)\n";
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        std::fs::write(root.join("content/intro.typ"), body).unwrap();
+        let mut rheo_context = HashMap::new();
+        rheo_context.insert(
+            "content/intro.typ".to_string(),
+            VertebraInjection {
+                generated: "#let rheo-context() = (handle: \"intro\")".to_string(),
+                project_prelude: Some((
+                    "_lib/prelude.typ".to_string(),
+                    "#let boom(..args) = assert(false)".into(),
+                )),
+                epilogue: "\n#metadata((handle: \"intro\")) <rheo-meta:intro>\n".to_string(),
+            },
+        );
+        let world = RheoWorld::new_for_bundle(
+            root,
+            "#document(\"intro.html\", format: \"html\")[]".to_string(),
+            WorldSpec {
+                rheo_context: Arc::new(rheo_context),
+                format_name: Some("html".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let id = RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new("content/intro.typ").unwrap(),
+        )
+        .intern();
+        World::file(&world, id).unwrap();
+        let text = World::source(&world, id).unwrap().text().to_string();
+        let at = text.find("#boom").unwrap();
+        let map = world.source_map(id);
+        let (file, range) = map.resolve(&(at..at + 5)).expect("authored segment");
+        assert_eq!(file.name, "content/intro.typ");
+        assert_eq!(range.start, body.find("#boom").unwrap());
     }
 
     #[test]

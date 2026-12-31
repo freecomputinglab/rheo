@@ -8,7 +8,8 @@ labels:
 - fix-lsp-package-diagnostics
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:25:32+01:00
 ---
 # Resolves a vertebra's own frames to the authored file
 
