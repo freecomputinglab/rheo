@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-lsp-package-diagnostics
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:01:03+01:00
 ---
 # Keeps the package name on a package file's synthesized source
 

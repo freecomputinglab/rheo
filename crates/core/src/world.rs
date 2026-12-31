@@ -626,11 +626,19 @@ impl RheoWorld {
         // main) as its own module so the `IndexHelper` `#import` reaches
         // `rheo-index-at` — evaluated fresh on import, so its top-level
         // `#show`/`#set` rules never style the importer.
-        let rel = id
-            .vpath()
-            .get_with_slash()
-            .trim_start_matches('/')
-            .to_string();
+        //
+        // A package file is keyed by its package-qualified name, never its
+        // bare vpath: the leading `@` keeps it out of the project-relative
+        // template, overlay, buffer and injection namespaces, and names it
+        // correctly in diagnostics.
+        let rel = match id.root() {
+            VirtualRoot::Package(spec) => format!("{spec}{}", id.vpath().get_with_slash()),
+            _ => id
+                .vpath()
+                .get_with_slash()
+                .trim_start_matches('/')
+                .to_string(),
+        };
         if let Some(template) = injector.template_at(&rel) {
             return Ok(template);
         }
@@ -795,6 +803,60 @@ mod tests {
     use crate::synth::typst_source::TypstStmt;
     use crate::util::constants::METADATA_MODULE_PATH;
     use tempfile::TempDir;
+
+    /// A file served out of a package is synthesized under its
+    /// package-qualified name, not its bare vpath.
+    #[test]
+    fn package_file_keeps_its_package_name() {
+        use crate::config::{NamespaceEntry, NamespaceSource, PathSource};
+        use crate::packages::PackageResolver;
+        use typst_syntax::package::PackageSpec;
+
+        let tmp = TempDir::new().unwrap();
+        let pkgs = tmp.path().join("pkgs");
+        std::fs::create_dir_all(pkgs.join("core/src")).unwrap();
+        std::fs::write(
+            pkgs.join("core/typst.toml"),
+            "[package]\nname = \"core\"\nversion = \"0.2.2\"\n",
+        )
+        .unwrap();
+        std::fs::write(pkgs.join("core/src/lib.typ"), "#let x = 1\n").unwrap();
+        let resolver = PackageResolver::new(&HashMap::from([(
+            "ns".to_string(),
+            NamespaceEntry::new(
+                NamespaceSource::Path(PathSource {
+                    root: pkgs,
+                    subdir: String::new(),
+                }),
+                None,
+            ),
+        )]));
+
+        let root = tmp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let world = RheoWorld::new_for_bundle(
+            &root,
+            "#document(\"a.html\", format: \"html\")[]".to_string(),
+            WorldSpec {
+                format_name: Some("html".to_string()),
+                packages: Some(Arc::new(resolver)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let spec: PackageSpec = "@ns/core:0.2.2".parse().unwrap();
+        let id = RootedPath::new(
+            VirtualRoot::Package(spec),
+            VirtualPath::new("src/lib.typ").unwrap(),
+        )
+        .intern();
+        let text = World::source(&world, id).unwrap().text().to_string();
+        let at = text.find("#let x").unwrap();
+        let map = world.source_map(id);
+        let (file, _) = map.resolve(&(at..at + 1)).expect("authored segment");
+        assert_eq!(file.name, "@ns/core:0.2.2/src/lib.typ");
+    }
 
     /// A bundle world compiling `main` with `ligaments` fed back.
     fn ligament_world(root: &Path, main: String, ligaments: Option<Ligaments>) -> RheoWorld {
