@@ -7,7 +7,8 @@ priority: 3
 labels:
 - fix-contents-panel-empty-body
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T16:57:47+01:00
 ---
 ## Why
 

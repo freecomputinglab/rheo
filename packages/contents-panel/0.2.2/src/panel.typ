@@ -243,7 +243,7 @@
         })
       }
     },
-    body: (index, hat-id, place: (:)) => {
+    body: (index, hat-id, place: (:)) => if body == none { none } else {
       let state = state-in(place)
       let attrs = (class: _classes("rheo-panel-body", body-class, class, folded-in(place)), "data-panel": str(index))
       if state != none { attrs.insert("data-state", state) }
