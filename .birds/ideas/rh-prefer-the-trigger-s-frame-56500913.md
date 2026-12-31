@@ -8,7 +8,8 @@ labels:
 - fix-lsp-package-diagnostics
 - austringer
 deps: []
-closed: false
+closed: true
+closed-at: 2026-12-31T15:11:40+01:00
 ---
 # Prefers the triggering page's frame when placing a rheo diagnostic
 

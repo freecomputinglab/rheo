@@ -250,7 +250,7 @@ impl<'a> RheoDiagnostics<'a> {
                 .span
                 .as_ref()
                 .map(|span| (&report.files()[span.file], span.range.clone()));
-            let (uri, range, elsewhere) = match Self::authored(report, diagnostic) {
+            let (uri, range, elsewhere) = match self.authored(report, diagnostic) {
                 Some(call_site) => {
                     let (uri, range, _) = self.locate(Some(call_site));
                     (uri, range, own.as_ref().map(|(file, _)| file.name.as_str()))
@@ -269,9 +269,11 @@ impl<'a> RheoDiagnostics<'a> {
     }
 
     /// Where the author wrote the code behind a diagnostic whose own span is
-    /// not in their file: the innermost trace point in one. `None` when the
-    /// span is already authored, or no trace point is.
+    /// not in their file: the trace point in the triggering document if the
+    /// trace passes through it, else the innermost authored one. `None` when
+    /// the span is already authored, or no trace point is.
     fn authored<'f>(
+        &self,
         report: &'f DiagnosticReport,
         diagnostic: &Diagnostic,
     ) -> Option<(&'f SourceFile, Range<usize>)> {
@@ -281,11 +283,17 @@ impl<'a> RheoDiagnostics<'a> {
         {
             return None;
         }
-        diagnostic.trace.iter().find_map(|point| {
+        let mut points = diagnostic.trace.iter().filter_map(|point| {
             let span = point.span.as_ref()?;
             let file = &report.files()[span.file];
             is_authored(file).then(|| (file, span.range.clone()))
-        })
+        });
+        let first = points.next()?;
+        if self.uri(&first.0.name) == self.request.trigger {
+            return Some(first);
+        }
+        let trigger = points.find(|(file, _)| self.uri(&file.name) == self.request.trigger);
+        Some(trigger.unwrap_or(first))
     }
 
     /// The URI and range a diagnostic spanning `span` goes on, plus the name
@@ -667,6 +675,67 @@ mod tests {
         let found = &by_uri["file:///p/content/a.typ"][0];
         assert_eq!(found["range"]["start"]["line"], 2);
         assert_eq!(found["message"], "@rheo/x:1.0.0/lib.typ: bad");
+    }
+
+    fn frames_report() -> DiagnosticReport {
+        let file = |name: &str, generated, text: &str| SourceFile {
+            name: name.into(),
+            text: text.into(),
+            generated,
+        };
+        let point = |file: usize, start: usize| TracePoint {
+            message: "called".into(),
+            span: Some(Span {
+                file,
+                range: start..start + 1,
+            }),
+        };
+        DiagnosticReport::new(
+            vec![
+                file("@rheo/x:1.0.0/lib.typ", false, "boom"),
+                file("content/lib.typ", false, "a\nb\nc\nd"),
+                file("content/t.typ", false, "l0\nl1\n#call()"),
+                file("main.typ", true, "gen"),
+            ],
+            vec![Diagnostic {
+                severity: Severity::Error,
+                message: "bad".into(),
+                hints: vec![],
+                span: Some(Span {
+                    file: 0,
+                    range: 0..1,
+                }),
+                trace: vec![point(1, 6), point(2, 6), point(3, 0)],
+            }],
+        )
+    }
+
+    #[test]
+    fn a_package_diagnostic_prefers_the_triggers_frame() {
+        let request = CheckRequest {
+            buffers: Buffers::default(),
+            uris: HashMap::new(),
+            trigger: "file:///p/content/t.typ".into(),
+        };
+        let rheo = RheoDiagnostics::new(Path::new("/p"), &request);
+        let by_uri = rheo.convert(&frames_report());
+        assert_eq!(by_uri.len(), 1);
+        let found = &by_uri["file:///p/content/t.typ"][0];
+        assert_eq!(found["range"]["start"]["line"], 2);
+    }
+
+    #[test]
+    fn a_package_diagnostic_without_the_trigger_in_its_trace_takes_the_innermost() {
+        let request = CheckRequest {
+            buffers: Buffers::default(),
+            uris: HashMap::new(),
+            trigger: "file:///p/content/other.typ".into(),
+        };
+        let rheo = RheoDiagnostics::new(Path::new("/p"), &request);
+        let by_uri = rheo.convert(&frames_report());
+        assert_eq!(by_uri.len(), 1);
+        let found = &by_uri["file:///p/content/lib.typ"][0];
+        assert_eq!(found["range"]["start"]["line"], 3);
     }
 
     #[test]
