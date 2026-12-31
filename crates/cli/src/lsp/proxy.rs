@@ -794,57 +794,27 @@ impl EditorSession {
     /// build's do; [`ChildInput::rewrite_initialize`] then extends the same
     /// `typstExtraArgs`. An editor's own `--package-path` is replaced.
     fn add_package_path(message: &mut Value, dir: &Path) {
-        let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
+        let Some(theirs) = extra_args_mut(message) else {
             return;
         };
-        let options = params.entry("initializationOptions").or_insert(Value::Null);
-        if !options.is_object() {
-            *options = json!({});
+        if let Some(at) = theirs.iter().position(|a| a == "--package-path") {
+            theirs.drain(at..(at + 2).min(theirs.len()));
         }
-        let Some(options) = options.as_object_mut() else {
-            return;
-        };
-        let ours = [json!("--package-path"), json!(dir.to_string_lossy())];
-        match options.get_mut("typstExtraArgs") {
-            Some(Value::Array(theirs)) => {
-                if let Some(at) = theirs.iter().position(|a| a == "--package-path") {
-                    theirs.drain(at..(at + 2).min(theirs.len()));
-                }
-                theirs.extend(ours);
-            }
-            _ => {
-                options.insert("typstExtraArgs".into(), Value::Array(ours.into()));
-            }
-        }
+        theirs.extend([json!("--package-path"), json!(dir.to_string_lossy())]);
     }
 
     /// Enables Typst's `html` and `bundle` features in tinymist, as rheo's
     /// own world does, so a page whose prelude calls `html.elem(…)`
     /// evaluates. An editor's own `--features` is replaced.
     fn add_features(message: &mut Value) {
-        let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
+        let Some(theirs) = extra_args_mut(message) else {
             return;
         };
-        let options = params.entry("initializationOptions").or_insert(Value::Null);
-        if !options.is_object() {
-            *options = json!({});
+        if let Some(at) = theirs.iter().position(|a| a == "--features") {
+            theirs.drain(at..(at + 2).min(theirs.len()));
         }
-        let Some(options) = options.as_object_mut() else {
-            return;
-        };
-        let ours = [json!("--features"), json!("html,bundle")];
-        match options.get_mut("typstExtraArgs") {
-            Some(Value::Array(theirs)) => {
-                if let Some(at) = theirs.iter().position(|a| a == "--features") {
-                    theirs.drain(at..(at + 2).min(theirs.len()));
-                }
-                theirs.retain(|a| !a.as_str().is_some_and(|a| a.starts_with("--features=")));
-                theirs.extend(ours);
-            }
-            _ => {
-                options.insert("typstExtraArgs".into(), Value::Array(ours.into()));
-            }
-        }
+        theirs.retain(|a| !a.as_str().is_some_and(|a| a.starts_with("--features=")));
+        theirs.extend([json!("--features"), json!("html,bundle")]);
     }
 
     /// Appends one `--input KEY=VALUE` pair per entry of the project's
@@ -854,27 +824,15 @@ impl EditorSession {
         if inputs.is_empty() {
             return;
         }
-        let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
-            return;
-        };
-        let options = params.entry("initializationOptions").or_insert(Value::Null);
-        if !options.is_object() {
-            *options = json!({});
-        }
-        let Some(options) = options.as_object_mut() else {
+        let Some(theirs) = extra_args_mut(message) else {
             return;
         };
         let mut keys: Vec<_> = inputs.keys().collect();
         keys.sort();
-        let ours = keys
-            .into_iter()
-            .flat_map(|k| [json!("--input"), json!(format!("{k}={}", inputs[k]))]);
-        match options.get_mut("typstExtraArgs") {
-            Some(Value::Array(theirs)) => theirs.extend(ours),
-            _ => {
-                options.insert("typstExtraArgs".into(), Value::Array(ours.collect()));
-            }
-        }
+        theirs.extend(
+            keys.into_iter()
+                .flat_map(|k| [json!("--input"), json!(format!("{k}={}", inputs[k]))]),
+        );
     }
 
     fn utf16_initialize(message: &Value) -> Value {
@@ -1059,24 +1017,31 @@ impl ChildInput {
     /// extended, any other value is replaced. `typstExtraArgs` carries
     /// `--input rheo-version=...` so tinymist's world matches a build's.
     fn rewrite_initialize(request: &mut Value) {
-        let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
-            return;
-        };
-        let options = params.entry("initializationOptions").or_insert(Value::Null);
-        if !options.is_object() {
-            *options = json!({});
-        }
-        let Some(options) = options.as_object_mut() else {
+        let Some(theirs) = extra_args_mut(request) else {
             return;
         };
         let version = concat!("rheo-version=", env!("CARGO_PKG_VERSION"));
-        match options.get_mut("typstExtraArgs") {
-            Some(Value::Array(theirs)) => theirs.extend([json!("--input"), json!(version)]),
-            _ => {
-                options.insert("typstExtraArgs".into(), json!(["--input", version]));
-            }
-        }
+        theirs.extend([json!("--input"), json!(version)]);
     }
+}
+
+/// Reaches the `typstExtraArgs` array of an `initialize` request's
+/// `initializationOptions`, creating the options object and the array
+/// as needed. A non-object `initializationOptions` or a non-array
+/// `typstExtraArgs` is replaced. Returns `None` when the request has no
+/// `params` object.
+fn extra_args_mut(message: &mut Value) -> Option<&mut Vec<Value>> {
+    let params = message.get_mut("params")?.as_object_mut()?;
+    let options = params.entry("initializationOptions").or_insert(Value::Null);
+    if !options.is_object() {
+        *options = json!({});
+    }
+    let options = options.as_object_mut()?;
+    let args = options.entry("typstExtraArgs").or_insert(json!([]));
+    if !args.is_array() {
+        *args = json!([]);
+    }
+    args.as_array_mut()
 }
 
 /// A value several threads share. For a writer, [`Shared::send`] holds the
@@ -1676,6 +1641,16 @@ mod tests {
         assert_eq!(
             with["params"]["initializationOptions"]["typstExtraArgs"],
             json!(["--root", "/x", "--features", "html,bundle"])
+        );
+    }
+
+    #[test]
+    fn add_package_path_replaces_a_non_array_extra_args() {
+        let mut message = initialize(json!({"typstExtraArgs": "oops"}));
+        EditorSession::add_package_path(&mut message, Path::new("/pkgs"));
+        assert_eq!(
+            message["params"]["initializationOptions"]["typstExtraArgs"],
+            json!(["--package-path", "/pkgs"])
         );
     }
 
